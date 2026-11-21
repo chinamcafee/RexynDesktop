@@ -46,11 +46,12 @@ const DIRECT_BRANCH_EXPECTED_PROVIDER_TOOL_ORDER = [
   "WebSearch",
   "Write",
   "DeferredToolCall",
+  // 名单外工具按注册顺序排列，与 src/tool/handlers/index.ts 的 builtInTools 顺序一致。
   "RexynProjectCreate",
   "RexynProjectBindCluster",
-  "RexynProviderStatus",
   "RexynCloudPlan",
   "RexynCloudExecute",
+  "RexynProviderStatus",
   "ReadTopicResource",
   // "ReplyToChannel",
   "CreateWorkflow",
@@ -144,6 +145,9 @@ function getSchemaPath(schema: unknown, path: readonly string[]): unknown {
 
 describe("tool contract declarations", () => {
   it("orders shared provider-visible tool contracts by source name sort before appending local-only tools", () => {
+    // RexynProject*/RexynCloud* 只在本地 Bridge 可达时注册，否则期望名单必然不成立。
+    // 钉住一个 URL，让本用例断言顺序本身而不是开发机的环境变量。
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:8787");
     const directRegistry = createToolRegistry();
     registerBuiltInTools(directRegistry, {
       includeAgent: true,
@@ -172,6 +176,7 @@ describe("tool contract declarations", () => {
     expect(
       orderProviderVisibleToolContracts(embeddedRegistry.toContracts()).map((tool) => tool.name),
     ).toEqual(EMBEDDED_SEARCH_EXPECTED_PROVIDER_TOOL_ORDER);
+    vi.unstubAllEnvs();
   });
 
   it("orders shared provider tools before preserving local-only relative order", () => {

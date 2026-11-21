@@ -3,193 +3,230 @@ name: rexyn-compute-provision
 description: "Provision flexible cloud compute for a RexynOps DeploymentProject: HA K3s, single-node K3s, Linux hosts with Docker, or bare Linux hosts. Use when the user asks to add compute resources through the provider API or logged-in cloud console. A project may combine and repeatedly add any of these resource kinds. The first adapter is Tencent Cloud CVM; keep provider-specific logic in the adapter section."
 ---
 
-# RexynOps Cloud Console → HA K3s
+# RexynOps 计算资源开通与集群引导
 
-Use this skill only after the user has authorized a paid, pay-as-you-go purchase for a specific deployment project. If no project exists yet, use `rexyn-project-create` first. Use the embedded browser (Browser Use / IAB). Do not use the user's external browser, do not store passwords, and do not read browser cookies or credentials.
+在用户已授权为指定 DeploymentProject 采购按量付费资源后使用本技能。若还没有项目，先用 `rexyn-project-create`。
 
-## Conversation continuity
+本技能的目标是**一次说清楚、按顺序做完**，不靠现场试错。下面每一条都对应 2026-11-21 那次真实部署暴露过的问题。
 
-If this skill is invoked from a Vibe project-creation conversation, continue in that **same Vibe conversation**. Do not tell the user to switch to the RexynOps tab. Use the project id and provider already established in the conversation; RexynOps is an optional monitoring view. Keep option cards, plan approval, price confirmation, and execution in Vibe.
+## 会话连续性
 
-## Preconditions
+若从 Vibe 项目创建会话进入，**留在同一个 Vibe 对话**里继续。不要要求用户切到 RexynOps 标签页。项目 id 与 provider 沿用会话中已确定的值；RexynOps 只是可选监控视图。
 
-Confirm with the user before any purchase:
+## 总流程（固定顺序）
 
-- Deployment project and environment (`dev`/`test`/`prod`).
-- The selected provider account is already logged in in the visible embedded browser. Provider selection comes from the deployment project; do not assume Tencent for all projects.
-- **Resource shape**: one of `k3s-ha`, `k3s-single`, `docker`, `linux-bare`. A project can combine these and add more later; never assume a fixed combination.
-- Region and AZ; VPC/subnet; security group; public IP requirement.
-- CVM/ECS instance type, image (Ubuntu 22.04/24.04), system disk, bandwidth.
-- Host count: `k3s-ha` uses exactly 3 servers plus optional agents; other modes use `host_count` Linux hosts.
-- Maximum budget and maximum instance count.
-- SSH login: existing key pair name and the local private key path. Never type or store a console password.
-- For K3s modes only: K3s version, TLS SAN, cluster CIDR, service CIDR.
+1. **凭证就绪检查** → 缺则一次性开通（见“凭证开通”）。
+2. **实时发现** → `GET /api/providers/discover`（可用区、可售机型、镜像、VPC/子网/安全组/密钥对）。
+3. **网络就绪** → `POST /api/providers/tencent/network/ensure`（子网 + 安全组 + 固定端口规则，含出站）。
+4. **SSH 访问方式三选一** → 按选择创建/导入密钥或生成密码。
+5. **出采购计划** → `RexynCloudPlan`（真实询价，超出预算即拒绝）。
+6. **人工审批** → 用户在 RexynOps 界面确认；agent 不得自行签发 approval。
+7. **执行** → `RexynCloudExecute`，回读校验 VPC/子网/安全组/计费方式/密钥。
+8. **引导集群** → `scripts/k3s-bootstrap.sh`（镜像链 + 版本策略 + 一致 join 参数）。
+9. **可选 Headlamp** → `scripts/headlamp-install.sh`（离线镜像 + 固定参数）。
+10. **绑定并报告** → `RexynProjectBindCluster`，输出证据与遗留项。
 
-If any of these are missing, ask with option cards. Do not guess a paid resource shape.
+## 必须先问的事项（且只问这些）
 
-## Preferred API adapter path
+- 付费授权与**预算上限**（按量付费也是付费）。
+- 计算资源形态：`k3s-ha` / `k3s-single` / `docker` / `linux-bare`（可多选，后续可再加）。
+- 项目名不合法时：给 2–3 个规范前缀让用户选。
+- **SSH 访问方式**：三种选一（见下）。
+- 用户明确要求固定地域/可用区/机型/版本时才问细节。
 
-When a provider API adapter is configured, prefer the typed tools over console automation:
+不要问：provider（项目已定）、可用区（用实时库存自动挑并报告）、VPC/子网（能自动建就自动建）、安全组规则、Ubuntu 镜像、系统盘、带宽、是否要公网 IP（默认要，用于 SSH）。
 
-1. Call **`RexynCloudPlan`** with the project, provider, region, `deployment_mode`, `host_count` (or `servers`/`agents` for `k3s-ha`), instance type/image, VPC/subnet/security-group ids, SSH key ids, public-IP intent and a hard budget in cents. Never put private key contents in the tool input.
-2. Show the returned estimated cost and wait for explicit approval in RexynOps.
-3. Only with the issued approval id, call **`RexynCloudExecute`** with `plan_id` and `approval_id`.
-4. Read `result.resources`; each CVM/ECS resource exposes `labels.public_ip` and `labels.private_ip`. If any required IP is missing, stop and ask the user; do not guess.
-5. Continue with the mode-specific bootstrap below. The Bridge records the applied resource group on the DeploymentProject automatically; call `RexynProjectBindCluster` only for `k3s-ha` or `k3s-single`.
+## 凭证开通（一次性，自动）
 
-Do not fabricate an approval id. Do not call execute before the plan is approved. If no API adapter is configured, use the console/Browser Use flow only when the user explicitly authorizes it.
+**核心原则**：本机没有该云账号的可用 API 凭证时，不是让用户去控制台翻菜单手工配，而是「在内置浏览器登录 → Rexyn 自动把子账号 + 最小但不重不漏的权限一次建好 → 凭证落盘 → 之后全部走 API」。
 
-## Browser rules
+1. 调 **`RexynProviderStatus`**（只读，不返回任何密钥）。
+2. `configured=true` → 直接用 API，不进控制台。
+3. `configured=false` 且 `can_create=true`（首版腾讯云）→ 用 `AskUserQuestion` **只问一次**：
+   - **在内置浏览器登录并自动开通（推荐）**：Rexyn 建子账号 + 最小权限策略，之后实时数据与采购都走 API。
+   - **不建凭证，走控制台实时读取**：保留兜底，不阻塞。
+   - **稍后手动配置**：本轮走控制台。
+4. 用户同意后，按固定脚本执行：
 
-1. Load the `control-browser` skill/API documentation before browser work.
-2. Reuse the visible embedded tab. If the provider login page appears, stop and ask the user to complete login/MFA in that tab; wait for explicit confirmation.
-3. Snapshot before each action. Use visible labels and one state-changing action per observation. Do not loop over guessed URLs.
-4. Screenshot the configuration summary and the order/instance result. Record instance IDs, names, region/AZ, and public IPs in the project workspace.
-5. Before clicking the final purchase/开通/提交订单 control, present the exact count, instance type, billing mode, region, and estimated cost, then wait for explicit user confirmation. Pay-as-you-go is still a paid resource.
+   ```bash
+   # 1) 取策略文档（含策略名与权限分组）
+   curl -s "http://127.0.0.1:8787/api/providers/tencent/cam-policy?profile=provision&prefix=<项目前缀>"
+   ```
+   - 在内置浏览器打开 `https://console.cloud.tencent.com/cam`，请用户完成登录（含 MFA/图片验证码，**不得代答验证码**）。
+   - 创建子用户：用户名 `<项目前缀>-rexyn-svc`，访问方式**仅编程访问**。
+   - 用上一步返回的 `document_text` 新建自定义策略，策略名用返回的 `policy_name`，关联给该子用户。
+   - **支付权限**：按量付费下单仍需要支付权限，而腾讯云只有预设策略 `QCloudFinanceFullAccess`（含开票）。把它作为**限时租约**授予，采购与校验完成后立即解绑，并向用户说明这一条。
+   - 创建 API 密钥，**优先用“下载 CSV”**（不要手抄）。下载落在 `~/.RexynDesktop/downloads`。
+5. 落盘（密钥不经过对话）：
 
-## Resource naming
+   ```bash
+   bash scripts/import-tencent-credential.sh --csv <刚下载的 csv 路径> --region <region>
+   ```
+   脚本会从 CSV 读取 SecretId/SecretKey，直接 `POST /api/providers/credentials`（`confirm=true`、`verify=true`），由 Bridge 用 `cvm:DescribeZones` **先验证再写 0600 文件**。返回值里只有 `secret_id_suffix`，没有任何密钥内容。
+6. 确认 `RexynProviderStatus` 变为 `configured=true, source=file`，再继续。
+7. 用户拒绝 → 本轮不再重复询问，走“控制台实时读取”。
 
-- Never put the word `Rexyn` in a customer-visible cloud resource name. Names must use the user's project name/keyword instead.
-- Derive a short prefix from the project name (ASCII letters/digits/hyphen, lowercase, 3–24 chars).
-- If the project name is already suitable, use it directly.
-- If it is too long, contains Chinese/punctuation, or is not a valid cloud name, propose 2–3 normalized prefixes with an `AskUserQuestion` card and let the user choose or supply their own prefix. Do not silently invent one.
-- Apply the approved prefix consistently to VPC, subnet, security group, key pair, instances, snapshots and future resources. For example: `<prefix>-vpc`, `<prefix>-subnet`, `<prefix>-sg`, `<prefix>-key`, `<prefix>-k3s-server-1`.
-- Before creating VPC/subnet/security group/key pair, search existing resources by the exact prefix and reuse the matching resource. Never create a second resource with the same prefix because a previous click did not visibly respond. If duplicates already exist, stop and report them; deleting any duplicate requires explicit destructive-action confirmation.
-- Existing resources created with the old `rexyn-*` prefix are not renamed automatically; report them and follow the user's cleanup/retention decision.
+**禁止**：把 SecretKey 贴进对话、写进项目文件、写进截图、写进日志；把主账号密钥写在任何地方。
 
-## DOM/CUA fallback for custom controls
+## 实时信息优先
 
-Virtualized dropdowns (Tencent availability zone, security group, key pair) may render options in a portal that the DOM snapshot never sees. Treat this as a **capability boundary**, not a bug to retry indefinitely.
+不要凭模型记忆列可用区、机型、库存、镜像或价格。
 
-Fallback protocol:
-1. One fresh `domSnapshot()` and one rebuild of the locator. If the options still do not appear, stop DOM retries.
-2. Switch to `tab.cua`: get a fresh CUA app/window state and prefer an `element_token`/accessibility element whose label matches the option; click that token. Only if no token exists, take a screenshot and click the option by coordinates. Then verify the selected value via screenshot or a fresh DOM read.
-3. Scroll the dropdown with `cua.scroll` when the option is below the visible list.
-4. Only if CUA also fails after 2 attempts, report the exact control and screenshots and ask the user. Never choose "manual completion" while an untried CUA path exists.
-5. Record the fallback in the project evidence so later automation can reuse the same control path.
+- 有凭证：`/api/providers/discover?provider=tencent&region=<region>&zone=<zone>` 是唯一事实来源。它按段独立失败，`errors` 字段会指出缺哪条权限。
+- 无凭证：**先进控制台**读实时创建页，再向用户提问。不要在没读实时页面前声称“参数已齐全”。
+- 服务端静态 catalog 只作辅助，永不覆盖实时结果。
 
-## Provider API credentials first
-
-Before live console discovery or any resource planning:
-
-1. Call **`RexynProviderStatus`**. It is read-only and never returns SecretId/SecretKey values.
-2. If the project provider is `configured=true`, prefer the Provider API (`RexynCloudPlan`/`RexynCloudExecute`) for live regions, zones, instance types, stock, pricing and provisioning. Do not enter the console unless the API lacks a needed capability.
-3. If credentials are missing and `can_create=true` (first version: Tencent CAM sub-user API key), ask the user once with `AskUserQuestion`:
-   - **创建 Provider API 凭证（推荐）**：后续实时读取云资源信息并优先走 API 采购/查询。
-   - **暂不创建，使用控制台实时读取**：保留现有兜底，不阻塞任务。
-   - **稍后手动配置**：本轮先走控制台。
-4. If the user agrees to create credentials:
-   - Guide them to create a least-privilege Tencent CAM sub-user/API key (CVM/VPC/CLB/CBS read and the explicitly approved provisioning actions; no admin keys).
-   - Do **not** ask the user to paste SecretKey into chat, logs, screenshots or project files.
-   - Store the key only in the local secure credential file `~/.RexynDesktop/credentials/providers.json` with mode `0600`, or process env `TENCENTCLOUD_SECRET_ID`/`TENCENTCLOUD_SECRET_KEY`. Bridge reads the file on next start; tell the user a Bridge restart is required if it was already running.
-   - Verify `RexynProviderStatus` shows `configured=true` before relying on API priority. If it still shows missing, continue with console fallback rather than blocking.
-5. If the user declines, never repeat the credential request in the same turn; use the console live-information fallback below.
-
-## Live information first
-
-Do not enumerate availability zones, instance types, images, prices or stock from model memory. Those values change.
-
-- Prefer the provider API adapter (`RexynCloudPlan`) when credentials exist; the provider response is the live source.
-- Without API credentials, **enter the provider console first** and read the live create page before asking the user for zone/spec choices. Do not claim "parameters are complete" or present a static list of zones/specs before this read.
-- If the user has not fixed an instance type or AZ, choose a live available/recommended option that fits the approved budget and dedicated network; report the choice. Ask only when the live options differ in price/budget or the user explicitly requires a fixed AZ/spec.
-- A server-side cached catalog is optional; it can speed up suggestions but must never override the live console/API facts. Do not build a large static catalog as the primary source.
-
-## Autonomy defaults
-
-Ask only questions that are genuinely user-owned:
-- **Must ask**: paid-resource authorization/budget, a non-derivable name prefix when the project name is invalid, and SSH private-key availability if no usable key exists.
-- **Do not ask**: which provider when the project already has one; region/AZ when the instance type has a valid available AZ; VPC/subnet when a dedicated network can be created within budget; security-group rules, Ubuntu image, disk, or public-IP defaults.
-- If a chosen instance type is unavailable in the existing subnet's AZ, automatically choose a supported AZ and create a dedicated VPC/subnet, then report the change. Do not block on an AZ question unless the user explicitly fixed a region/AZ or the change affects price/approved budget.
-- Reuse an existing SSH key only if its private key exists locally; otherwise generate a dedicated ed25519 key pair and import the public key. Never use a password login.
-- Ask the user at most once for a naming prefix; persist it in the project workspace for later resources.
-
-## Purchase flow
-
-1. Open the selected provider's compute entry in the embedded browser. Use the provider catalog, not a hardcoded provider:
-   - tencent console: `https://console.cloud.tencent.com/cvm/instance/index`
-   - tencent CVM purchase: `https://buy.cloud.tencent.com/cvm`
-   - aliyun: `https://ecs.console.aliyun.com`
-   - volcano: `https://console.volcengine.com/ecs`
-   - jdcloud: `https://console.jdcloud.com`
-   The old `console.cloud.tencent.com/cvm/cvm/create` URL is retired. Do not use the generic "立即选购" card button: on Tencent's empty instance page the adjacent Lighthouse card has the same label and can mis-purchase a Lighthouse instance. Open the CVM purchase URL directly or use the CVM card only after verifying it is not Lighthouse.
-   Only adapters marked available in the deployment project may proceed. Other providers must stop with "provider adapter not available"; never silently fall back to Tencent.
-2. In the provider adapter, switch from quick configuration to **custom configuration** when quick mode lacks SSH key or instance selection. Choose **pay-as-you-go**, the confirmed or auto-selected region/AZ, instance type, Ubuntu image, system disk, public IP/bandwidth, VPC/subnet, security group, and SSH key.
-3. Set quantity from the approved resource group: `k3s-ha` = 3 servers + approved agents; `k3s-single` / `docker` / `linux-bare` = approved `host_count`. Name/tag resources with the user's project keyword prefix (see "Resource naming"), plus `rexyn-project=<project-id>`, `rexyn-env=<environment>`, `rexyn-provider=<provider-id>` and `rexyn-mode=<deployment_mode>`.
-4. Verify the summary and price. If price, stock, region, quantity, or provider differs from the approved plan, stop and report.
-5. After explicit confirmation, submit the order and complete any non-password confirmation. Do not buy extra resources.
-6. Collect the instance IDs and public IPs from the console. Save a JSON file in the project workspace (no passwords, no private keys). If a control is missing from the DOM snapshot, canvas/custom-drawn, or a virtualized dropdown whose options never appear in the DOM, immediately fall back to `tab.cua` with screenshot evidence; do not keep retrying the same DOM locator and do not stop for human interaction while a CUA path is available.
-7. Return a concise purchase report with evidence references.
-
-## Downloads and native Save dialogs
-
-Tencent console frequently downloads SSH private keys (`.pem`) through a browser download action.
-
-1. For the embedded IAB, RexynDesktop auto-saves downloads into `~/.RexynDesktop/downloads` by default. After triggering a download, wait for the download event/path, verify the file exists with `ls -l`, move it into the project workspace under a private directory, and `chmod 600`. Do not claim "private key not downloaded" until both the download path and filesystem are checked.
-2. If a native Save dialog appears (external browser, auto-save disabled, or a provider that forces a dialog), immediately switch to Computer Use:
-   - list windows and capture the Save dialog;
-   - focus the filename/path field;
-   - press `Cmd+Shift+G` (macOS) or `Ctrl+L` (Windows/Linux) to open the path entry;
-   - type the absolute target directory and press Enter;
-   - click Save, then verify the file exists with `ls -l`.
-3. If the target directory does not exist, create it first or save to the nearest existing parent; never leave the private key in a browser temp/download folder.
-4. Record the final absolute path, permissions and checksum in the project evidence. Never print private key contents.
-
-## Mode-specific bootstrap
-
-Use the IPs returned by `RexynCloudExecute` and the `deployment_mode` recorded in the plan.
-
-### k3s-ha (preferred main topology)
-
-From the project workspace, run:
+## 网络就绪（API 优先，不再手工点控制台）
 
 ```bash
-bash scripts/k3s-ha-bootstrap.sh \
-  --servers <ip1,ip2,ip3> \
-  --agents <ip4,...> \
-  --ssh-user <user> \
-  --ssh-key <local-private-key-path> \
-  --k3s-version <version> \
-  --tls-san <san> \
-  --cluster-cidr <cidr> \
-  --service-cidr <cidr> \
-  --output ./cluster-bootstrap.json
+curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/network/ensure \
+  -H 'Content-Type: application/json' -d '{
+    "region":"ap-guangzhou","vpc_id":"vpc-xxx","zone":"ap-guangzhou-6",
+    "name":"<项目前缀>-test-k3s","vpc_cidr":"10.10.0.0/16",
+    "ssh_cidr":"<操作者公网 IP>/32","expose_node_ports":false
+  }'
 ```
 
-The script installs the first server with `--cluster-init`, joins the other two servers and agents, writes a local kubeconfig, and verifies nodes. Run this as a **long-running background Bash task** (`run_in_background: true`, timeout >= 900000ms), immediately give the user the task id, and poll its output at least every 30 seconds. If there is no new output for 60 seconds, inspect `k3s kubectl get nodes`, the SSH reachability and the current step instead of waiting silently. Every step prints a timestamp; a six-minute silent dialog is a failure of monitoring, not a reason to start over. Require all three servers `Ready` before declaring success. Then bind the cluster with **`RexynProjectBindCluster`** using `project_id`, `name`, `provider`, `region`, `k8s_version`, `kubeconfig_path`, `api_endpoint` and `node_ips`. Do not use Bash/curl for binding.
+返回 `subnet`（复用或新建的 /24）与 `security_group`（含新增规则数与出站状态）。
 
-### k3s-single
+固定规则集（`k3s-ha`/`k3s-single` 都必须有，缺一个就会表现为“集群只起一台”）：
 
-Install K3s on the single host (or first host), write the kubeconfig locally, verify nodes, then bind with **`RexynProjectBindCluster`** using `node_ips` containing that host. Do not claim HA.
+| 方向 | 来源 | 协议:端口 | 用途 |
+| --- | --- | --- | --- |
+| 入站 | ssh_cidr | TCP:22 | SSH |
+| 入站 | VPC CIDR | TCP:6443 | K3s API |
+| 入站 | VPC CIDR | UDP:8472 | flannel VXLAN |
+| 入站 | VPC CIDR | TCP:10250 | kubelet |
+| 入站 | VPC CIDR | TCP:2379-2380 | etcd |
+| 出站 | 0.0.0.0/0 | ALL | 出站必须非空 |
 
-### docker
+**出站为空 = 拒绝所有出站**。`ModifySecurityGroupPolicies` 是整体替换语义，只传 Ingress 会把 Egress 清空，导致节点之间连 ICMP 都不通，join 报 `cacerts: context deadline exceeded`。本仓库的 `network/ensure` 已封装成“先读后合并、并强制保留出站”，不要自己手写该 API 调用。
 
-Install Docker Engine and the Compose plugin on every host in the group, verify `docker version` and `docker compose version`, then stop. Do not bind a K3s cluster.
+`ssh_cidr` 默认取操作者出口 IP。用户要求临时全开 `0.0.0.0/0` 时：执行、提示一次风险、并在报告里列为待回收项，不重复劝说。
 
-### linux-bare
+## SSH 访问方式（三选一，由用户决定）
 
-Prepare only the Linux hosts requested by the user (base packages, directories, firewall/SSH reachability). Do not install Docker or K3s unless the user adds a Docker/K3s resource group.
+必须用一张 `AskUserQuestion` 问一次，三个选项：
 
-For every mode:
-- Preserve exact failure output and stop; do not delete servers or reset clusters.
-- Record IPs, resource ids, provider, mode and verification evidence in the deployment project.
-- Never put join tokens, private keys or passwords in tool inputs, project files, or chat.
-- Bridge records the applied resource group automatically; subsequent Vibe turns can add another resource group to the same project.
+1. **本机生成密钥对（推荐）**：私钥从不离开本机。
+   ```bash
+   ssh-keygen -t ed25519 -N '' -C "<项目前缀>@rexynops" -f <workspace>/ssh/<项目前缀>_ed25519
+   curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/keypairs \
+     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat <workspace>/ssh/<项目前缀>_ed25519.pub)\"}"
+   # 返回 key_id，填入 RexynCloudPlan 的 key_ids
+   ```
+2. **腾讯云侧创建密钥对**：用户在控制台创建并下载私钥；或用 API 让腾讯云生成（私钥只返回一次，Bridge 会写成 0600 文件并只返回路径）：
+   ```bash
+   curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/keypairs \
+     -H 'Content-Type: application/json' -d '{"action":"create","region":"<region>","name":"<项目前缀>_k3s","output_dir":"<workspace>/ssh"}'
+   ```
+   若用户在控制台创建：提醒「私钥只在创建时能下载一次」，并核对 `DescribeKeyPairs` 里该密钥对本机是否真的持有私钥。**不要在未核对前断言“私钥没落盘”**。
+3. **账号密码**：`RexynCloudPlan` 传 `ssh_access_mode=password`（且不传 `key_ids`）。Bridge 生成强密码、写 0600 文件、只把路径放进计划，密码不出现在计划正文与响应里。
+   ```bash
+   # 引导阶段用密码换密钥：装一次公钥后即可改用密钥
+   bash scripts/k3s-bootstrap.sh ... --ssh-password-file <password_file>
+   ```
 
-## Provider adapters
+**已有实例补绑密钥**（例如购买时漏了）：`POST /api/providers/tencent/keypairs`，`action=attach`。Bridge 会自动「普通关机 → 绑定 → 启动」，并提示**公网 IP 可能变化**。不要自己按 Stop/Start，尤其不要用 `STOP_CHARGING`（该模式不支持绑定密钥）。
 
-The product is cloud-neutral. UI and project metadata carry `provider`; adding Aliyun, Volcano Engine or JD Cloud means adding an adapter and console recipe, not a provider-specific first-class button.
+## 出采购计划
 
-| provider | console | current status |
-| --- | --- | --- |
-| tencent | console `https://console.cloud.tencent.com/cvm/instance/index` · purchase `https://buy.cloud.tencent.com/cvm` | first adapter |
-| aliyun | `https://ecs.console.aliyun.com` | adapter contract exists; console recipe pending |
-| volcano | `https://console.volcengine.com/ecs` | planned |
-| jdcloud | `https://console.jdcloud.com` | planned |
+`RexynCloudPlan` 必填：project、provider、region、zone、`deployment_mode`、host 数（`k3s-ha` 固定 3 server + 可选 agent）、`instance_type`、`image`、`vpc_id`、`subnet_id`、`security_group_ids`、`key_ids` 或 `ssh_access_mode=password`、`budget_cents`、`actor`。
 
-## Safety boundaries
+- 成本口径必须按计费方式表达：**¥/小时 + 按 N 小时约 ¥Y**，不要只给“月”数字。计划正文已写 `instance_charge_type`。
+- 询价失败 → 计划必须失败（fail-closed），绝不接受占位价。
+- 演示模式（`--demo-tools`）**不能**产出可采购计划，会直接 409。
 
-- No autonomous spend beyond the approved budget/count.
-- No password entry, cookie export, or credential capture.
-- No production purchase without an explicit human confirmation.
-- No deletion or modification of existing cloud resources.
-- No claiming success without live node/API verification.
+## 审批与执行
+
+- 审批必须由用户在界面完成。agent 不得调用 `/api/plans/approve` 自行签发；L2 计划要求创建者 ≠ 审批者。
+- 用户说“其它我都同意”之类的话**只覆盖它所在的那一段**，不能扩大解释为“同意采购”。
+- 执行后必须核对返回值：`result.status`、每台实例的 `labels.public_ip/private_ip`、以及回读的 `vpc_id/subnet_id/instance_charge_type`。
+- 若返回 `APPLIED_UNVERIFIED` 或 502 且带 `partial_result`：**实例已存在且计费**，必须把实例 ID 记到项目里并告知用户，再决定修复或释放。
+
+## 集群引导
+
+集群版本策略：**默认最新稳定版**，允许用户指定。脚本会实时解析 `latest`，并保留用户指定值。
+
+```bash
+bash scripts/k3s-bootstrap.sh \
+  --servers <ip1,ip2,ip3> \
+  --ssh-user ubuntu \
+  --ssh-key <workspace>/ssh/<前缀>_ed25519 \
+  --k3s-version latest \
+  --tls-san k3s.<项目>.internal \
+  --artifact-dir <workspace>/.k3s-artifacts \
+  --output <workspace>/cluster-bootstrap.json \
+  --with-headlamp
+```
+
+要点：
+
+- 5 台以上写 `--servers` 会报错：K3s 内置 etcd 只支持 1 或 3 个 server。要更多节点请用 `--agents`。
+- 制品全部在**本机**下载后 SCP 上机并校验 sha256；节点不需要访问 GitHub。镜像链：`rancher-mirror.rancher.cn`（官方国内镜像，实测覆盖 v1.20.15 → v1.37.2，路径把 `+` 换成 `-`，install.sh 在 `/k3s/k3s-install.sh`）→ `files.m.daocloud.io`（GitHub release 全版本代理，用于补齐官方源零星缺口）→ 兰州大学/南京大学（**仅 `LatestRelease/`，只能满足最新版**）→ GitHub。
+- **不要用 404 反推版本不存在**：官方国内源对个别确实存在的 tag（实测 `v1.26.0+k3s1`）也返回 404。判定「版本不存在」必须先对齐上游 GitHub tag。
+- airgap 包会被放到 `/var/lib/rancher/k3s/agent/images/` 并**保留原扩展名**（`.tar.gz` / `.tar.zst`）。K3s 按后缀 glob，改名成 `.tar` 会被静默忽略 → 节点 `Ready` 但系统 Pod 全在 `ImagePullBackOff`。
+- 只预下载不上机：`--fetch-only --target-arch amd64`。适合先把 235MB 制品进缓存，或在受限网络里提前备料。
+- **目标架构必须显式正确**：默认从第一台主机 `uname -m` 探测。在 Apple Silicon 上给 amd64 主机准备 arm64 制品，会得到 `content digest ... not found`，那不是格式问题。
+- join 参数与首台**完全一致**（脚本已保证）。不一致会报 `critical configuration value mismatch between servers`。
+- kubeconfig 默认写成 `https://127.0.0.1:6443` 并输出隧道命令；要直连就显式给 `--api-endpoint`，并确认安全组放通了 6443。
+
+运行方式：作为**长任务后台执行**（`run_in_background: true`，timeout ≥ 900000ms），立刻把 task id 给用户，**至少每 30 秒轮询一次输出**。60 秒无新输出就主动查 `k3s kubectl get nodes`、SSH 连通性与当前步骤，不要静默等待。每步都有时间戳；长时间无输出是监控失职，不是重装的理由。
+
+三种形态：
+
+- `k3s-ha`：`--servers` 三台；全部 `Ready` 后 `RexynProjectBindCluster`。
+- `k3s-single`：`--servers` 一台，**不要**声称 HA。
+- `docker`：只装 Docker Engine + compose 插件，`docker version` 与 `docker compose version` 都通过即止，不绑定集群。
+- `linux-bare`：只做基础准备，不装 Docker/K3s。
+
+## Headlamp（可选）
+
+```bash
+bash scripts/headlamp-install.sh --ssh-host <server1> --ssh-key <key> --ssh-user ubuntu
+```
+
+- 镜像必须是 `linux/amd64`：脚本用 `docker pull --platform linux/amd64` 并校验 `Os/Arch`，或直接用 `--image-archive`。
+- 通过 `m.daocloud.io/ghcr.io/...` 前缀拉取（国内可达）。
+- 清单已固化：`-in-cluster -enable-dynamic-clusters`、**不设** `HEADLAMP_CONFIG_BASE_URL`、kubeconfig 以 ConfigMap 挂到 `/home/headlamp/.config/Headlamp/kubeconfigs/config`、NodePort 30466。
+- 访问走 SSH 隧道，不要把 30466 开到公网——Headlamp 绑定的是 cluster-admin。
+- **不要用 RexynDesktop 内置浏览器验证 Headlamp**：内置浏览器 UA 含 `Electron/`，Headlamp 会走桌面分支并显示 “No data to be shown”。用用户自己的浏览器（Edge/Chrome）验证，或在隧道里用系统浏览器。
+
+## 控制台兜底（仅在无凭证或 API 缺能力时）
+
+1. 先加载 `control-browser` 文档。
+2. 复用可见的内置标签页；出现登录页就停下请用户完成登录/MFA，等明确确认。
+3. 腾讯云 CVM 入口：`https://console.cloud.tencent.com/cvm/instance/index`；采购页 `https://buy.cloud.tencent.com/cvm`。旧的 `/cvm/cvm/create` 已废弃。不要点通用的“立即选购”卡片——空实例页上相邻的轻量应用服务器卡片同名，会买错产品。
+4. 自定义配置：按量付费、区域/可用区、机型、Ubuntu 镜像、系统盘、公网带宽、VPC/子网、安全组、密钥。
+5. 提交前把数量、机型、计费方式、区域、预估价格念给用户，等明确确认。
+6. 缺 DOM 可见性的控件 → 立刻按下面的 CUA 兜底，不要反复重试同一个 locator。
+
+## DOM/CUA 兜底
+
+虚拟化下拉（可用区、安全组、密钥对）可能把选项渲染在快照看不到的 portal 里。这是**能力边界**，不是 bug。
+
+1. 一次新鲜 `domSnapshot()` + 一次重建 locator；仍看不到选项就停止 DOM 重试。
+2. 切 `tab.cua`：优先 `element_token`/可访问性元素按标签点；没有再截图按坐标点；点完用截图或新 DOM 复核选中值。
+3. 选项在可视区外就 `cua.scroll`。
+4. CUA 两次仍失败才上报具体控件与截图，请人介入。存在未尝试的 CUA 路径时不许说“需要手动完成”。
+5. 把这条兜底路径记进项目证据。
+
+原生下载框：IAB 默认自动保存到 `~/.RexynDesktop/downloads`；出现原生保存对话框时切 CUA，`Cmd+Shift+G`（macOS）/`Ctrl+L` 输路径。**在核对下载路径与文件系统之前，不得断言“私钥没有落盘”。**
+
+## 资源命名
+
+- 客户可见的云资源名**不得含 `Rexyn`**，用用户项目前缀。
+- 前缀：小写 ASCII 字母/数字/连字符，3–24 字符；项目名不合适时给 2–3 个候选让用户选。
+- 统一应用到 `<前缀>-vpc/subnet/sg/key/k3s-server-N`。
+- 建资源前先按前缀查重并复用，不要因为“点了没反应”就建第二份。
+- 历史 `rexyn-*` 资源不自动改名，报告并交给用户决定。
+
+## 完成后必须报告
+
+- 采购：实例 ID、公网/内网 IP、计费方式、实时单价与小时成本。
+- 网络：VPC/子网 CIDR/安全组 ID 与规则摘要（含 SSH 来源）。
+- SSH：方式、私钥路径（不打印内容）、指纹。
+- 集群：形态、K3s 版本、节点 Ready 数、kubeconfig 路径、访问方式（直连或隧道）。
+- 遗留：权限回收项（支付策略、临时 0.0.0.0/0 SSH）、未验证项（真实流量、真实扩容）。
+
+不得在未验证时声称成功；不得在无审批时采购；不得删除或修改既有云资源（除非用户明确要求且逐项确认）。

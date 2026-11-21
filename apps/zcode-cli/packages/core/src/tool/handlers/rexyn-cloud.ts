@@ -116,6 +116,10 @@ const rexynCloudPlanHandler: ToolHandler = async (input, context) => {
       key_ids: parsed.key_ids ?? [],
       public_ip: parsed.public_ip ?? false,
       internet_max_bandwidth_out: parsed.internet_max_bandwidth_out ?? 5,
+      ssh_access_mode: parsed.ssh_access_mode ?? "local_keypair",
+      instance_name: parsed.instance_name ?? "",
+      system_disk_size_gb: parsed.system_disk_size_gb ?? 0,
+      system_disk_type: parsed.system_disk_type ?? "",
       actor: parsed.actor ?? "rexyn-agent@local",
     },
     context,
@@ -127,7 +131,10 @@ const rexynCloudPlanHandler: ToolHandler = async (input, context) => {
     throw createCoreError(
       CoreErrorType.ToolExecutionFailed,
       `RexynBridge returned an invalid cloud plan: ${error instanceof Error ? error.message : String(error)}`,
-      { context: { toolCallId: context.toolCallId, toolName: REXYN_CLOUD_PLAN_TOOL_NAME }, recoverable: true },
+      {
+        context: { toolCallId: context.toolCallId, toolName: REXYN_CLOUD_PLAN_TOOL_NAME },
+        recoverable: true,
+      },
     );
   }
 };
@@ -160,14 +167,23 @@ const rexynCloudExecuteHandler: ToolHandler = async (input, context) => {
 
 function formatCloudPlanModelContent(output: unknown): string {
   const parsed = RexynCloudPlanOutputSchema.parse(output);
-  return [
+  const lines = [
     `Created cloud plan ${parsed.plan.id} (${parsed.plan.state}).`,
     `Provider: ${parsed.cloud_plan.provider}`,
     `Region: ${parsed.cloud_plan.region}`,
     `Estimated: ${parsed.estimated.currency ?? "CNY"} ${((parsed.estimated.delta_cents ?? 0) / 100).toFixed(2)}`,
     `Budget cap: ${parsed.cloud_plan.budget_cents} cents`,
-    "The plan must be approved in RexynOps before execution.",
-  ].join("\n");
+  ];
+  if (parsed.ssh_access) {
+    lines.push(`SSH access: ${parsed.ssh_access.mode}`);
+    if (parsed.ssh_access.password_file) {
+      lines.push(`Password file (0600): ${parsed.ssh_access.password_file}`);
+      lines.push("Read the password from that file; never print it to the user or into logs.");
+    }
+    if (parsed.ssh_access.note) lines.push(parsed.ssh_access.note);
+  }
+  lines.push("The plan must be approved in RexynOps before execution.");
+  return lines.join("\n");
 }
 
 function formatCloudExecuteModelContent(output: unknown): string {
@@ -224,7 +240,12 @@ export const rexynCloudPlanToolEntry: ToolEntry = {
     cleanup: "none",
     userVisibleMessage: "Cloud plan creation was cancelled before RexynBridge returned",
   },
-  trace: { required: true, propagateToAdapters: false, recordInput: "summary", recordOutput: "summary" },
+  trace: {
+    required: true,
+    propagateToAdapters: false,
+    recordInput: "summary",
+    recordOutput: "summary",
+  },
 };
 
 export const rexynCloudExecuteToolEntry: ToolEntry = {
@@ -272,5 +293,10 @@ export const rexynCloudExecuteToolEntry: ToolEntry = {
     cleanup: "none",
     userVisibleMessage: "Cloud execution was cancelled; verify resource state before retrying",
   },
-  trace: { required: true, propagateToAdapters: false, recordInput: "summary", recordOutput: "summary" },
+  trace: {
+    required: true,
+    propagateToAdapters: false,
+    recordInput: "summary",
+    recordOutput: "summary",
+  },
 };
