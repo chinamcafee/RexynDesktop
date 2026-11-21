@@ -55,7 +55,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
    - 在内置浏览器打开 `https://console.cloud.tencent.com/cam`，请用户完成登录（含 MFA/图片验证码，**不得代答验证码**）。
    - 创建子用户：用户名 `<项目前缀>-rexyn-svc`，访问方式**仅编程访问**。
    - 用上一步返回的 `document_text` 新建自定义策略，策略名用返回的 `policy_name`，关联给该子用户。
-   - **支付权限**：按量付费下单仍需要支付权限，而腾讯云只有预设策略 `QCloudFinanceFullAccess`（含开票）。把它作为**限时租约**授予，采购与校验完成后立即解绑，并向用户说明这一条。
+   - **支付权限**：按量付费下单仍需要支付权限，而腾讯云只有预设策略 `QCloudFinanceFullAccess`（含开票）。把它作为**限时租约**授予，采购与校验完成后立即解绑，并向用户说明这一条。更细粒度的财务方案仍在调研中，不要向用户承诺“可以只给最小支付权限”。
    - 创建 API 密钥，**优先用“下载 CSV”**（不要手抄）。下载落在 `~/.RexynDesktop/downloads`。
 5. 落盘（密钥不经过对话）：
 
@@ -83,9 +83,11 @@ curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/network/ensure \
   -H 'Content-Type: application/json' -d '{
     "region":"ap-guangzhou","vpc_id":"vpc-xxx","zone":"ap-guangzhou-6",
     "name":"<项目前缀>-test-k3s","vpc_cidr":"10.10.0.0/16",
-    "ssh_cidr":"<操作者公网 IP>/32","expose_node_ports":false
+    "ssh_cidr":"<操作者公网 IP>/32"
   }'
 ```
+
+`expose_node_ports` 省略即**默认放开** `30000-32767`。不要为了“更安全”主动传 `false`：装完打不开服务的集群算没装完，而让用户回控制台补规则正是本流程要消灭的人工步骤。只有用户明确要求封闭集群时才传 `false`。
 
 返回 `subnet`（复用或新建的 /24）与 `security_group`（含新增规则数与出站状态）。
 
@@ -98,11 +100,14 @@ curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/network/ensure \
 | 入站 | VPC CIDR | UDP:8472 | flannel VXLAN |
 | 入站 | VPC CIDR | TCP:10250 | kubelet |
 | 入站 | VPC CIDR | TCP:2379-2380 | etcd |
+| 入站 | VPC CIDR + ssh_cidr | TCP:30000-32767 | NodePort（两者相同则去重为一条） |
 | 出站 | 0.0.0.0/0 | ALL | 出站必须非空 |
 
 **出站为空 = 拒绝所有出站**。`ModifySecurityGroupPolicies` 是整体替换语义，只传 Ingress 会把 Egress 清空，导致节点之间连 ICMP 都不通，join 报 `cacerts: context deadline exceeded`。本仓库的 `network/ensure` 已封装成“先读后合并、并强制保留出站”，不要自己手写该 API 调用。
 
 `ssh_cidr` 默认取操作者出口 IP。用户要求临时全开 `0.0.0.0/0` 时：执行、提示一次风险、并在报告里列为待回收项，不重复劝说。
+
+NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.0/0` 一条了事：VPC CIDR 那条是**正确性**需要（kube-proxy DNAT 后流量可能落到另一台节点），`ssh_cidr` 那条是**可用性**需要（运维本机浏览器要能打开 NodePort 暴露的面板）。响应里的 `node_ports{exposed, range, cidrs}` 就是回显这个决定，报告时直接引用。
 
 ## SSH 访问方式（三选一，由用户决定）
 
@@ -126,6 +131,7 @@ curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/network/ensure \
    # 引导阶段用密码换密钥：装一次公钥后即可改用密钥
    bash scripts/k3s-bootstrap.sh ... --ssh-password-file <password_file>
    ```
+   本机没有 `sshpass` 时，脚本会打印 `ssh-copy-id` 命令并**退出码 3**（不是失败，是“需要人工一步”）。请用户执行一次，然后**原样重跑同一条命令**：脚本会先验证私钥能否登录全部主机，能就自动继续，不需要 `--ssh-key`、不需要改参数。不要把退出码 3 当错误上报，也不要建议用户去装 `sshpass`。
 
 **已有实例补绑密钥**（例如购买时漏了）：`POST /api/providers/tencent/keypairs`，`action=attach`。Bridge 会自动「普通关机 → 绑定 → 启动」，并提示**公网 IP 可能变化**。不要自己按 Stop/Start，尤其不要用 `STOP_CHARGING`（该模式不支持绑定密钥）。
 
@@ -162,7 +168,7 @@ bash scripts/k3s-bootstrap.sh \
 
 要点：
 
-- 5 台以上写 `--servers` 会报错：K3s 内置 etcd 只支持 1 或 3 个 server。要更多节点请用 `--agents`。
+- `--servers` 只接受 1 或 3。K3s 内置 etcd 只支持 1 或 3 个 server，**3 就是产品上限**（已决策不做 5：收益有限，成本与故障面都翻倍）。要更多算力请加 `--agents`，不要试图绕开这个校验。
 - 制品全部在**本机**下载后 SCP 上机并校验 sha256；节点不需要访问 GitHub。镜像链：`rancher-mirror.rancher.cn`（官方国内镜像，实测覆盖 v1.20.15 → v1.37.2，路径把 `+` 换成 `-`，install.sh 在 `/k3s/k3s-install.sh`）→ `files.m.daocloud.io`（GitHub release 全版本代理，用于补齐官方源零星缺口）→ 兰州大学/南京大学（**仅 `LatestRelease/`，只能满足最新版**）→ GitHub。
 - **不要用 404 反推版本不存在**：官方国内源对个别确实存在的 tag（实测 `v1.26.0+k3s1`）也返回 404。判定「版本不存在」必须先对齐上游 GitHub tag。
 - airgap 包会被放到 `/var/lib/rancher/k3s/agent/images/` 并**保留原扩展名**（`.tar.gz` / `.tar.zst`）。K3s 按后缀 glob，改名成 `.tar` 会被静默忽略 → 节点 `Ready` 但系统 Pod 全在 `ImagePullBackOff`。
