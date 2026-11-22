@@ -169,9 +169,13 @@ bash scripts/k3s-bootstrap.sh \
 要点：
 
 - `--servers` 只接受 1 或 3。K3s 内置 etcd 只支持 1 或 3 个 server，**3 就是产品上限**（已决策不做 5：收益有限，成本与故障面都翻倍）。要更多算力请加 `--agents`，不要试图绕开这个校验。
-- 制品全部在**本机**下载后 SCP 上机并校验 sha256；节点不需要访问 GitHub。镜像链：`rancher-mirror.rancher.cn`（官方国内镜像，实测覆盖 v1.20.15 → v1.37.2，路径把 `+` 换成 `-`，install.sh 在 `/k3s/k3s-install.sh`）→ `files.m.daocloud.io`（GitHub release 全版本代理，用于补齐官方源零星缺口）→ 兰州大学/南京大学（**仅 `LatestRelease/`，只能满足最新版**）→ GitHub。
+- **镜像地址不在脚本里。** `scripts/k3s-bootstrap.sh` 与 `scripts/headlamp-install.sh` 都从 `artifact-sources.conf` 读源（`configs/artifact-sources.conf`，或与脚本同目录的一份）。脚本找不到配置会**直接失败**，不会静默用内置地址。因此调用前先确认配置已随脚本一起就位（Bridge 会把两者一起装进 `scripts/`）。
+- 切换源用参数，不要改文件、不要改代码：`--mirror public`（跳过私有源，私有源故障时用）、`--mirror mirror`（只用私有源，未配置则报错）、`--mirror daocloud`（钉死单源定位问题）、`--mirror none`（不联网）。`--artifact-config PATH` 可指定另一份配置。
+- 制品全部在**本机**下载后 SCP 上机并校验 sha256；节点不需要访问 GitHub。镜像链（配置里的默认顺序）：`rancher-mirror.rancher.cn`（官方国内镜像，实测覆盖 v1.20.15 → v1.37.2，路径把 `+` 换成 `-`，install.sh 在 `/k3s/k3s-install.sh`）→ `files.m.daocloud.io`（GitHub release 全版本代理，用于补齐官方源零星缺口）→ 兰州大学/南京大学（**仅 `LatestRelease/`，只能满足最新版**）→ GitHub。
 - **不要用 404 反推版本不存在**：官方国内源对个别确实存在的 tag（实测 `v1.26.0+k3s1`）也返回 404。判定「版本不存在」必须先对齐上游 GitHub tag。
 - airgap 包会被放到 `/var/lib/rancher/k3s/agent/images/` 并**保留原扩展名**（`.tar.gz` / `.tar.zst`）。K3s 按后缀 glob，改名成 `.tar` 会被静默忽略 → 节点 `Ready` 但系统 Pod 全在 `ImagePullBackOff`。
+- **「完全离线」不是硬要求。** airgap 取不到时脚本进入在线模式并 `WARN`，不会失败（除非显式 `--airgap yes`）。这种情况下要告诉用户「本次依赖节点能访问 registry」，不要报成部署失败。
+- **但节点上永不执行远程脚本。** `install.sh` 一律本机取回、SCP、节点本地执行。不要为了省事改成在节点上 `curl ... | sh`：管道会吞掉 `curl` 的失败，结果是「安装成功但什么也没装」，且 sha256 也无法证明脚本本身可信。
 - 只预下载不上机：`--fetch-only --target-arch amd64`。适合先把 235MB 制品进缓存，或在受限网络里提前备料。
 - **目标架构必须显式正确**：默认从第一台主机 `uname -m` 探测。在 Apple Silicon 上给 amd64 主机准备 arm64 制品，会得到 `content digest ... not found`，那不是格式问题。
 - join 参数与首台**完全一致**（脚本已保证）。不一致会报 `critical configuration value mismatch between servers`。
