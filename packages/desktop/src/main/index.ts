@@ -216,6 +216,13 @@ import {
   registerDeepLinkProtocol,
   resolveExternalWorkspaceOpenDialogCopy,
 } from "./desktopOAuthDeepLink.js";
+import {
+  handleRexynAuthCallback,
+  isRexynAuthCallback,
+  registerRexynAuthIpc,
+  registerRexynProtocol,
+  type RexynAuthResult,
+} from "./desktopRexynAuth.js";
 import { handleSecondInstanceWorkspaceRequest } from "./desktopSecondInstanceDeepLink.js";
 import { installFinderOpenFolderWorkflow } from "./desktopFinderOpenFolderWorkflow.js";
 import { installWindowsOpenFolderContextMenu } from "./desktopWindowsOpenFolderContextMenu.js";
@@ -2182,8 +2189,22 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
 }
 
 registerDeepLinkProtocol(logger, { iconPath: linuxDesktopIntegrationIconPath });
+// Rexyn account sign-in uses its own scheme: `zcode://` predates Rexyn and a
+// product-specific scheme is what makes the OS hand the callback to this app.
+registerRexynProtocol(logger);
+registerRexynAuthIpc();
 app.on("open-url", (event, url) => {
   event.preventDefault();
+  if (isRexynAuthCallback(url)) {
+    // Fire and forget: the Bridge answers asynchronously and the console window
+    // polls /local/session, so blocking the event handler buys nothing.
+    void handleRexynAuthCallback(url, logger).then((result: RexynAuthResult) => {
+      if (!result.ok) {
+        logger.warn("[rexyn-auth] 登录未完成", { error: result.error });
+      }
+    });
+    return;
+  }
   const workspacePath = extractOpenWorkspacePathFromDeepLinkUrl(url);
   if (workspacePath && forceUpdateMainWindowCreationBlocked) {
     logger.warn("[force-update] 已忽略强制升级期间的 open-url workspace 请求");
@@ -2209,6 +2230,11 @@ if (!gotTheLock) {
   app.quit();
 }
 app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
+  const rexynCallback = argv.find((arg) => arg.startsWith("rexyn://"));
+  if (rexynCallback && isRexynAuthCallback(rexynCallback)) {
+    void handleRexynAuthCallback(rexynCallback, logger);
+    return;
+  }
   if (
     handleSecondInstanceWorkspaceRequest({
       additionalData,

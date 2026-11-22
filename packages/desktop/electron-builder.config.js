@@ -943,7 +943,10 @@ export default {
       // 协议处理器的展示名之前使用小写 scheme，打包产物里的协议描述无法体现产品名。
       // 展示名跟随安装包身份；scheme 仍保持 zcode，因此两个应用中最后注册者会成为默认 handler。
       name: desktopProductIdentity.productName,
-      schemes: ["zcode"],
+      // Two schemes on purpose: `zcode` stays for the fork's legacy workspace
+      // links, `rexyn` is the account callback registered by
+      // desktopRexynAuth.ts. Removing `zcode` would break existing installs.
+      schemes: ["zcode", "rexyn"],
     },
   ],
   mac: {

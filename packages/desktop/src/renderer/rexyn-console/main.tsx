@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
+import { KnowledgeView, VaultView } from "./vault-knowledge.js";
 
 interface ConsoleBridge {
   request(input: { path: string; method?: "GET" | "POST"; body?: unknown }): Promise<{
@@ -147,6 +148,8 @@ const TABS = [
   ["topology", "拓扑"],
   ["incidents", "事件"],
   ["plans", "计划 / 审批"],
+  ["vault", "项目文件"],
+  ["knowledge", "知识库"],
   ["evidence", "证据"],
   ["cost", "成本"],
   ["agent", "AI 运维"],
@@ -382,6 +385,8 @@ function App(): JSX.Element {
         {tab === "plans" ? (
           <PlansView plans={today?.plans ?? []} approvals={approvals} onApprove={approve} onApply={apply} clusterName={clusterName} />
         ) : null}
+        {tab === "vault" ? <VaultView /> : null}
+        {tab === "knowledge" ? <KnowledgeView /> : null}
         {tab === "evidence" ? <EvidenceView evidence={evidence} /> : null}
         {tab === "cost" ? <CostView data={cost} /> : null}
         {tab === "agent" ? (

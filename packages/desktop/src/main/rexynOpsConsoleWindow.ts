@@ -83,7 +83,17 @@ function parseConsoleRequest(raw: unknown): ConsoleRequest | { error: string } {
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("..") || path.includes("\\")) {
     return { error: "invalid Bridge path" };
   }
-  if (!(path === "/healthz" || path.startsWith("/api/") || path.startsWith("/v1/"))) {
+  // `/local/` covers the device-local surface: project vault, server session and
+  // knowledge proxy. All of it is token-guarded on the Bridge side; this list is
+  // about blast radius, not authentication.
+  if (
+    !(
+      path === "/healthz" ||
+      path.startsWith("/api/") ||
+      path.startsWith("/v1/") ||
+      path.startsWith("/local/")
+    )
+  ) {
     return { error: "Bridge path is not allowed" };
   }
   return { path, method, body: input["body"] };
