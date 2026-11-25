@@ -127,6 +127,7 @@ export function RexynKkRepoDeployPanel(): ReactElement {
     database_name: "kkrepo",
     ssh_user: "ubuntu",
     ssh_key_path: "",
+    budget_cents: 0,
   });
 
   const set = (key: keyof typeof form, value: string | number) =>
@@ -190,6 +191,7 @@ export function RexynKkRepoDeployPanel(): ReactElement {
         operator_cidr: form.operator_cidr,
         ssh_user: form.ssh_user,
         ssh_key_path: form.ssh_key_path,
+        budget_cents: form.budget_cents,
         database: {
           mode: form.database_mode,
           host: form.database_host,
@@ -205,6 +207,23 @@ export function RexynKkRepoDeployPanel(): ReactElement {
       setSelected(planned.deployment);
       setFormOpen(false);
       setNotice(`报价完成：${money(planned.deployment.cost_cents)}。确认后点"审批"，再点"执行"。`);
+      await refresh();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function replan(deployment: EnvDeployment) {
+    setBusy("replan");
+    setError("");
+    try {
+      const payload = await bridge<{ deployment: EnvDeployment }>("/api/kkrepo/deployments/plan", "POST", {
+        deployment_id: deployment.id,
+      });
+      setSelected(payload.deployment);
+      setNotice("已重新报价，确认后点「审批」。");
       await refresh();
     } catch (cause) {
       setError(errorText(cause));
@@ -439,6 +458,10 @@ export function RexynKkRepoDeployPanel(): ReactElement {
               <Field label="SSH 私钥路径" hint="不填则安装步骤会停在 BLOCKED 并给出脚本">
                 <input className={inputClass} value={form.ssh_key_path} onChange={(event) => set("ssh_key_path", event.target.value)} placeholder="~/.ssh/tencent.pem" />
               </Field>
+              <Field label="预算上限（分）" hint="留 0 表示以报价为上限">
+                <input type="number" min={0} className={inputClass} value={form.budget_cents}
+                  onChange={(event) => set("budget_cents", Number(event.target.value))} />
+              </Field>
               <div className="flex items-end">
                 <Button onClick={() => void createAndPlan()} disabled={!form.name || busy === "plan"}>
                   {busy === "plan" ? "报价中…" : "保存并报价"}
@@ -502,9 +525,14 @@ export function RexynKkRepoDeployPanel(): ReactElement {
                   {busy === "apply" ? "执行中…" : "执行"}
                 </Button>
               ) : null}
-              {current.state === "FAILED" || current.state === "BLOCKED" ? (
+              {current.state === "BLOCKED" ? (
                 <Button variant="ghost" size="sm" onClick={() => void apply(current)} disabled={busy === "apply"}>
-                  重试执行
+                  继续执行
+                </Button>
+              ) : null}
+              {current.state === "FAILED" ? (
+                <Button variant="ghost" size="sm" onClick={() => void replan(current)} disabled={busy === "replan"}>
+                  重新报价
                 </Button>
               ) : null}
               <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>关闭</Button>
