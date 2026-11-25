@@ -1,28 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cloudProviderStatusLabel, getCloudProvider } from "@/rexyn/providers.js";
 import { cn } from "@/components/lib/utils.js";
-
-interface RexynBridgeRequest {
-  path: string;
-  method?: "GET" | "POST";
-  body?: unknown;
-}
-
-interface RexynBridgeResponse {
-  status: number;
-  body: string;
-  error?: string;
-}
-
-declare global {
-  interface Window {
-    rexyn?: {
-      request(input: RexynBridgeRequest): Promise<RexynBridgeResponse>;
-    };
-  }
-}
+import { bridge } from "./bridge.js";
+import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
+import { RexynSessionsPanel } from "./RexynSessionsPanel.js";
+import { RexynKnowledgePanel } from "./RexynKnowledgePanel.js";
+import { RexynVaultPanel } from "./RexynVaultPanel.js";
+import { RexynKkRepoDeployPanel } from "./RexynKkRepoDeployPanel.js";
+import { Panel, Stat } from "./ui.js";
 
 interface DeploymentProject {
   id: string;
@@ -126,9 +113,14 @@ interface AgentResult {
 
 const TABS = [
   ["today", "今日运维"],
+  ["deploy", "从零部署"],
+  ["sessions", "会话"],
   ["topology", "拓扑"],
   ["incidents", "事件"],
   ["plans", "计划 / 审批"],
+  ["vault", "文件保险箱"],
+  ["knowledge", "知识库"],
+  ["handoff", "跨设备流转"],
   ["evidence", "证据"],
   ["cost", "成本"],
   ["agent", "AI 运维"],
@@ -136,17 +128,6 @@ const TABS = [
 ] as const;
 
 type Tab = (typeof TABS)[number][0];
-
-async function bridge<T>(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<T> {
-  if (!window.rexyn) {
-    throw new Error("当前窗口未连接 RexynBridge preload");
-  }
-  const response = await window.rexyn.request({ path, method, body });
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(response.error || response.body || `Bridge 返回 ${response.status}`);
-  }
-  return JSON.parse(response.body) as T;
-}
 
 function badgeTone(value: string): string {
   switch (value) {
@@ -179,32 +160,18 @@ function fmtCents(cents: number, currency: string): string {
   return `${currency} ${(cents / 100).toFixed(2)}`;
 }
 
-function Panel({ title, children, className }: { title: string; children: ReactNode; className?: string }): ReactElement {
-  return (
-    <section className={cn("rounded-xl border border-border bg-surface p-4", className)}>
-      <h2 className="mb-3 text-sm font-semibold text-foreground">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-function Stat({ label, value, hint }: { label: string; value: string; hint: string }): ReactElement {
-  return (
-    <div className="rounded-xl border border-border bg-surface p-4">
-      <div className="text-[11px] uppercase tracking-wide text-foreground-subtle">{label}</div>
-      <div className="mt-1.5 text-2xl font-semibold text-foreground">{value}</div>
-      <div className="mt-1 truncate text-xs text-foreground-subtle">{hint}</div>
-    </div>
-  );
-}
-
 export function RexynOpsPage({
   projectId,
+  activeTaskId,
   onStartVibe,
   onOpenCreateProject,
   onOpenBrowser,
+  onOpenSession,
+  onCreateSession,
+  onSelectProject,
 }: {
   projectId?: string;
+  activeTaskId?: string;
   onStartVibe?: (
     prompt: string,
     mention?: import("@/store/zcodeSessionStoreTypes.js").ComposerMentionPrefill,
@@ -213,6 +180,12 @@ export function RexynOpsPage({
   ) => void;
   onOpenCreateProject: () => void;
   onOpenBrowser?: (url: string) => void;
+  /** 打开某个部署项目下的历史会话（会话按项目 workspace 归档）。 */
+  onOpenSession?: (workspacePath: string, taskId: string) => void;
+  /** 在当前项目里新开一个会话（切换项目 = 新会话）。 */
+  onCreateSession?: (project: DeploymentProject) => void;
+  /** 未指定项目时，从已有部署项目里选一个进入它的运维面板。 */
+  onSelectProject?: (project: DeploymentProject) => void;
 }): ReactElement {
   const [tab, setTab] = useState<Tab>("today");
   const [today, setToday] = useState<TodayData | null>(null);
@@ -389,21 +362,69 @@ export function RexynOpsPage({
           </div>
         </header>
         {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
-        <section className="rounded-2xl border border-border bg-surface px-6 py-10 text-center">
-          <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-border bg-background text-lg text-foreground-subtle">
-            +
-          </div>
-          <h2 className="mt-4 text-sm font-semibold text-foreground">还没有部署项目</h2>
-          <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-foreground-subtle">
-            部署项目对应一个环境，可组合多种 Linux 计算资源（HA K3s、单机 K3s、Docker、裸机）。创建统一通过 Vibe 选项卡片完成，dev / test / prod 分别创建。
-          </p>
-          <div className="mt-5 flex flex-wrap justify-center gap-2">
-            <Button size="sm" className="gap-1.5" onClick={onOpenCreateProject}>
-              <Plus className="size-3.5" aria-hidden="true" />
-              新建部署项目
-            </Button>
-          </div>
-        </section>
+        {projectList.length > 0 ? (
+          <section className="rounded-2xl border border-border bg-surface p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">选择一个部署项目</h2>
+                <p className="mt-1 text-xs leading-relaxed text-foreground-subtle">
+                  侧栏「部署项目」与此处读同一份列表；选中后展示该项目的运维面板与会话。
+                </p>
+              </div>
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={onOpenCreateProject}>
+                <Plus className="size-3.5" aria-hidden="true" />
+                新建部署项目
+              </Button>
+            </div>
+            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+              {projectList.map((project) => (
+                <button
+                  key={project.id}
+                  type="button"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/40 px-3 py-2.5 text-left transition-colors hover:border-border hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                  onClick={() => onSelectProject?.(project)}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-foreground">
+                      {project.name}
+                    </span>
+                    <span className="mt-0.5 block truncate text-[11px] text-foreground-subtle">
+                      {project.cluster_id || "待绑定集群"} · {project.profile || "未配置 profile"}
+                    </span>
+                  </span>
+                  <span
+                    className={cn(
+                      "shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase",
+                      project.environment === "prod"
+                        ? "border-destructive/40 text-destructive"
+                        : project.environment === "dev"
+                          ? "border-border text-foreground-subtle"
+                          : "border-warning/40 text-warning",
+                    )}
+                  >
+                    {project.environment}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <section className="rounded-2xl border border-border bg-surface px-6 py-10 text-center">
+            <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-border bg-background text-lg text-foreground-subtle">
+              +
+            </div>
+            <h2 className="mt-4 text-sm font-semibold text-foreground">还没有部署项目</h2>
+            <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-foreground-subtle">
+              部署项目对应一个环境，可组合多种 Linux 计算资源（HA K3s、单机 K3s、Docker、裸机）。创建统一通过 Vibe 选项卡片完成，dev / test / prod 分别创建。
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <Button size="sm" className="gap-1.5" onClick={onOpenCreateProject}>
+                <Plus className="size-3.5" aria-hidden="true" />
+                新建部署项目
+              </Button>
+            </div>
+          </section>
+        )}
       </div>
     );
   }
@@ -573,6 +594,19 @@ export function RexynOpsPage({
           <PlanTable plans={today?.plans ?? []} approvals={approvals} clusterName={clusterName} onApprove={approve} onApply={apply} />
         </Panel>
       ) : null}
+
+      {tab === "deploy" ? <RexynKkRepoDeployPanel /> : null}
+      {tab === "sessions" && selectedProject ? (
+        <RexynSessionsPanel
+          project={selectedProject}
+          activeTaskId={activeTaskId}
+          onOpenSession={onOpenSession}
+          onCreateSession={onCreateSession ? () => onCreateSession(selectedProject) : undefined}
+        />
+      ) : null}
+      {tab === "vault" ? <RexynVaultPanel project={selectedProject} /> : null}
+      {tab === "knowledge" ? <RexynKnowledgePanel project={selectedProject} /> : null}
+      {tab === "handoff" ? <RexynHandoffPanel project={selectedProject} /> : null}
 
       {tab === "evidence" ? (
         <Panel title="证据">
