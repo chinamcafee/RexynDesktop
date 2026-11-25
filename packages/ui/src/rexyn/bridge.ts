@@ -1,0 +1,78 @@
+/**
+ * Bridge access for the RexynOps panels inside the main window.
+ *
+ * The preload exposes one allowlisted request channel (`/api/*`, `/v1/*`,
+ * `/local/*`), guarded by the loopback token the main process discovered. The
+ * panels therefore talk to the Bridge exactly like the rest of the RexynOps
+ * page — no server token, no direct network access.
+ */
+
+export interface RexynBridgeRequest {
+  path: string;
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  body?: unknown;
+}
+
+export interface RexynBridgeResponse {
+  status: number;
+  body: string;
+  error?: string;
+}
+
+declare global {
+  interface Window {
+    rexyn?: {
+      request(input: RexynBridgeRequest): Promise<RexynBridgeResponse>;
+      /** Menu → "RexynOps 运维" switches the main window to this view. */
+      onOpenOps?: (callback: () => void) => () => void;
+    };
+  }
+}
+
+export async function bridge<T>(
+  path: string,
+  method: "GET" | "POST" | "PATCH" | "DELETE" = "GET",
+  body?: unknown,
+): Promise<T> {
+  if (!window.rexyn) {
+    throw new Error("当前窗口未连接 RexynBridge preload");
+  }
+  const response = await window.rexyn.request({ path, method, body });
+  if (response.status < 200 || response.status >= 300) {
+    let detail = response.body;
+    try {
+      const parsed = JSON.parse(response.body) as {
+        error?: string;
+        message?: string;
+        reason?: string;
+        next_step?: string;
+      };
+      // Every /api endpoint returns {code, reason, next_step}; show the operator
+      // the actionable half instead of a bare code.
+      detail = parsed.reason
+        ? `${parsed.reason}${parsed.next_step ? `（下一步：${parsed.next_step}）` : ""}`
+        : parsed.message || parsed.error || detail;
+    } catch {
+      // A proxy error or an HTML error page is not JSON; surface it verbatim.
+    }
+    throw new Error(response.error || detail || `Bridge 返回 ${response.status}`);
+  }
+  return JSON.parse(response.body) as T;
+}
+
+export function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+export function formatBytes(value: number): string {
+  if (!value) return "—";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+export function formatTime(value?: string): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
+}

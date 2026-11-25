@@ -1,0 +1,126 @@
+import { BrowserWindow, ipcMain, net } from "electron";
+import { resolveBridgeToken } from "./desktopRexynAuth.js";
+
+const CONSOLE_CHANNEL = "rexyn:console:request";
+const OPEN_OPS_CHANNEL = "rexyn:open-ops";
+const DEFAULT_BRIDGE_ORIGIN = "http://127.0.0.1:8787";
+const MAX_RESPONSE_BYTES = 2 << 20;
+
+/**
+ * Loopback Bridge proxy for the RexynOps page in the main window.
+ *
+ * The renderer never holds the Bridge token and cannot open arbitrary URLs: this
+ * handler only forwards paths under /healthz, /api/, /v1/ and /local/, and it
+ * attaches the token after discovery. Every RexynOps panel (including the vault,
+ * knowledge and handoff panels that used to live in a separate window) goes
+ * through here.
+ */
+interface ConsoleRequest {
+  path: string;
+  method: "GET" | "POST" | "PATCH" | "DELETE";
+  body?: unknown;
+}
+
+let ipcRegistered = false;
+
+export function registerRexynBridgeIpc(): void {
+  if (ipcRegistered) return;
+  ipcRegistered = true;
+  ipcMain.handle(CONSOLE_CHANNEL, async (_event, raw: unknown) => {
+    const request = parseConsoleRequest(raw);
+    if ("error" in request) {
+      return { status: 0, body: "", error: request.error };
+    }
+    const origin = (process.env["REXYN_BRIDGE_URL"] || DEFAULT_BRIDGE_ORIGIN).replace(/\/+$/, "");
+    const url = `${origin}${request.path}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (request.method !== "GET") headers["Content-Type"] = "application/json";
+      // Same discovery order as the auth flow: env, then the bridge data dir,
+      // then the two conventional install locations. Without this fallback the
+      // page can only talk to the Bridge if the launcher exported a token.
+      const token = resolveBridgeToken();
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const response = await net.fetch(url, {
+        method: request.method,
+        headers,
+        body: request.method !== "GET" ? JSON.stringify(request.body ?? {}) : undefined,
+        signal: controller.signal,
+      });
+      const body = await response.text();
+      if (Buffer.byteLength(body, "utf8") > MAX_RESPONSE_BYTES) {
+        return { status: 0, body: "", error: "Bridge response exceeds 2 MiB" };
+      }
+      return { status: response.status, body };
+    } catch (error) {
+      return { status: 0, body: "", error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
+
+function parseConsoleRequest(raw: unknown): ConsoleRequest | { error: string } {
+  if (!raw || typeof raw !== "object") return { error: "request must be an object" };
+  const input = raw as Record<string, unknown>;
+  const path = typeof input["path"] === "string" ? input["path"] : "";
+  const method =
+    input["method"] === "POST" || input["method"] === "PATCH" || input["method"] === "DELETE"
+      ? input["method"]
+      : "GET";
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("..") || path.includes("\\")) {
+    return { error: "invalid Bridge path" };
+  }
+  // `/local/` covers the device-local surface: project vault, server session,
+  // knowledge proxy and cross-device handoff. All of it is token-guarded on the
+  // Bridge side; this list is about blast radius, not authentication.
+  if (
+    !(
+      path === "/healthz" ||
+      path.startsWith("/api/") ||
+      path.startsWith("/v1/") ||
+      path.startsWith("/local/")
+    )
+  ) {
+    return { error: "Bridge path is not allowed" };
+  }
+  return { path, method, body: input["body"] };
+}
+
+/**
+ * Brings the main window forward and asks its renderer to switch to RexynOps.
+ *
+ * There is no separate console window any more: vault, knowledge and handoff are
+ * tabs on the project's ops page, so the menu only has to move focus and send one
+ * event the renderer already listens for.
+ */
+export function openRexynOpsView(): void {
+  const target = BrowserWindow.getAllWindows().find(
+    (win) => !win.isDestroyed() && isMainWindowURL(win.webContents.getURL()),
+  );
+  if (!target) return;
+  if (target.isMinimized()) target.restore();
+  target.show();
+  target.focus();
+  target.webContents.send(OPEN_OPS_CHANNEL);
+}
+
+/**
+ * Dev loads the Vite root (`http://localhost:5174/`), production loads
+ * `.../renderer/index.html`. Matching only the production shape would make the
+ * menu do nothing in dev — which is exactly the bug this function replaces.
+ */
+function isMainWindowURL(raw: string): boolean {
+  if (!raw) return false;
+  if (raw.includes("/renderer/index.html")) return true;
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "file:") return url.pathname.endsWith("/index.html");
+    const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    return loopback && (url.pathname === "/" || url.pathname === "/index.html");
+  } catch {
+    return false;
+  }
+}

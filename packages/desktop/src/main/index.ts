@@ -125,7 +125,8 @@ import { createAppTelemetryRuntime } from "./appTelemetryRuntime.js";
 import { createRendererActionTraceBroker } from "./rendererActionTraceBroker.js";
 import { createRendererActionTraceExporter } from "./rendererActionTraceExporter.js";
 import { registerRendererActionTraceIpc } from "./rendererActionTraceIpc.js";
-import { registerRexynConsoleIpc } from "./rexynOpsConsoleWindow.js";
+import { registerRexynBridgeIpc } from "./rexynBridgeIpc.js";
+import { startRexynConsoleExecutor } from "./rexynConsoleExecutor.js";
 import { createRendererActionTraceRollout } from "./rendererActionTraceRollout.js";
 import {
   resolveAppShutdownPolicy,
@@ -2507,7 +2508,10 @@ app.whenReady().then(async () => {
   }
 
   registerAppControlNavigationIpc(ipcMain, (contents) => BrowserWindow.fromWebContents(contents));
-  registerRexynConsoleIpc();
+  registerRexynBridgeIpc();
+  // Layer 2's browser/computer channel: the Bridge queues console tasks and this
+  // process drives the window. It is a no-op until a task is queued.
+  startRexynConsoleExecutor();
   registerPlatformIpcHandlers({
     fetchHelpConfig: readHelpConfig,
     logger,

@@ -8,7 +8,9 @@ import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
 import { RexynSessionsPanel } from "./RexynSessionsPanel.js";
 import { RexynKnowledgePanel } from "./RexynKnowledgePanel.js";
 import { RexynVaultPanel } from "./RexynVaultPanel.js";
-import { RexynKkRepoDeployPanel } from "./RexynKkRepoDeployPanel.js";
+import { RexynCloudPanel } from "./RexynCloudPanel.js";
+import { RexynMachinesPanel } from "./RexynMachinesPanel.js";
+import { RexynAppDeployPanel } from "./RexynAppDeployPanel.js";
 import { Panel, Stat } from "./ui.js";
 
 interface DeploymentProject {
@@ -113,7 +115,9 @@ interface AgentResult {
 
 const TABS = [
   ["today", "今日运维"],
-  ["deploy", "从零部署"],
+  ["cloud", "接管云"],
+  ["machines", "机器"],
+  ["deploy", "部署应用"],
   ["sessions", "会话"],
   ["topology", "拓扑"],
   ["incidents", "事件"],
@@ -595,7 +599,9 @@ export function RexynOpsPage({
         </Panel>
       ) : null}
 
-      {tab === "deploy" ? <RexynKkRepoDeployPanel /> : null}
+      {tab === "cloud" ? <RexynCloudPanel /> : null}
+      {tab === "machines" ? <RexynMachinesPanel /> : null}
+      {tab === "deploy" ? <RexynAppDeployPanel /> : null}
       {tab === "sessions" && selectedProject ? (
         <RexynSessionsPanel
           project={selectedProject}

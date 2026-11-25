@@ -1,0 +1,589 @@
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { Button } from "@/components/ui/button.js";
+import { cn } from "@/components/lib/utils.js";
+import { bridge, errorText, formatTime } from "./bridge.js";
+import { Empty, Field, Notice, Panel, TABLE_CELL, TABLE_HEAD } from "./ui.js";
+
+/**
+ * 部署应用（第 4 层）。
+ *
+ * recipe 只是"一串在已有机器上执行的脚本"。页面不认识 kkRepo / k3s / Devtron，
+ * 它只按 recipe 声明的输入渲染表单、按拓扑校验机器数量、按步骤展示进度。
+ * 新增一个软件 = 新增一个 recipe，这一页不需要改。
+ */
+
+interface InputField {
+  key: string;
+  label: string;
+  type: string;
+  required: boolean;
+  default?: string;
+  options?: string[];
+  help?: string;
+  secret?: boolean;
+  advanced?: boolean;
+}
+
+interface Topology {
+  min_targets: number;
+  max_targets: number;
+  role_hint?: string[];
+}
+
+interface RecipeDescriptor {
+  id: string;
+  title: string;
+  description: string;
+  version: string;
+  category: string;
+  docs?: string;
+  topology: Topology;
+  inputs: InputField[];
+  outputs?: { key: string; label: string; secret?: boolean }[];
+  hints?: string[];
+  estimated_minutes?: number;
+}
+
+interface MachineTarget {
+  id: string;
+  name: string;
+  host: string;
+  user: string;
+  status: string;
+  source: string;
+}
+
+interface Check {
+  name: string;
+  status: string;
+  detail: string;
+  next_step?: string;
+}
+
+interface DeploymentStep {
+  id: string;
+  title: string;
+  status?: string;
+  detail?: string;
+  next_steps?: string[];
+  scope?: string;
+  targets?: string[];
+  skipped?: boolean;
+  reason?: string;
+}
+
+interface Deployment {
+  id: string;
+  recipe_id: string;
+  recipe_title: string;
+  name: string;
+  target_ids: string[];
+  inputs?: Record<string, string>;
+  steps: DeploymentStep[];
+  state: string;
+  outputs?: Record<string, string>;
+  checks?: Check[];
+  ready: boolean;
+  last_error?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+const inputClass =
+  "w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary/60";
+
+const STATE_TONE: Record<string, string> = {
+  SUCCEEDED: "border-emerald-500/40 bg-emerald-500/10 text-emerald-600",
+  RUNNING: "border-primary/40 bg-primary/10 text-primary",
+  PLANNED: "border-border bg-background text-foreground-subtle",
+  APPROVED: "border-primary/40 bg-primary/10 text-primary",
+  FAILED: "border-destructive/40 bg-destructive/10 text-destructive",
+  BLOCKED: "border-amber-500/40 bg-amber-500/10 text-amber-600",
+  DRAFT: "border-border bg-background text-foreground-subtle",
+};
+
+const STEP_TONE: Record<string, string> = {
+  DONE: "border-emerald-500/40 bg-emerald-500/10 text-emerald-600",
+  RUNNING: "border-primary/40 bg-primary/10 text-primary",
+  FAILED: "border-destructive/40 bg-destructive/10 text-destructive",
+  SKIPPED: "border-border bg-background text-foreground-subtle",
+  PENDING: "border-border bg-background text-foreground-subtle",
+};
+
+function badge(label: string, tone?: string): ReactElement {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium",
+        tone ? STATE_TONE[tone] || STEP_TONE[tone] : "border-border bg-background text-foreground-subtle",
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
+export function RexynAppDeployPanel(): ReactElement {
+  const [recipes, setRecipes] = useState<RecipeDescriptor[]>([]);
+  const [machines, setMachines] = useState<MachineTarget[]>([]);
+  const [deployments, setDeployments] = useState<Deployment[]>([]);
+  const [recipeId, setRecipeId] = useState("");
+  const [targetIds, setTargetIds] = useState<string[]>([]);
+  const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [current, setCurrent] = useState<Deployment | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const recipe = useMemo(() => recipes.find((item) => item.id === recipeId), [recipes, recipeId]);
+
+  const refreshLists = useCallback(async () => {
+    try {
+      const [recipePayload, machinePayload, deploymentPayload] = await Promise.all([
+        bridge<{ recipes: RecipeDescriptor[] }>("/api/deploy/recipes"),
+        bridge<{ machines: MachineTarget[] }>("/api/machines"),
+        bridge<{ deployments: Deployment[] }>("/api/deployments"),
+      ]);
+      setRecipes(recipePayload.recipes || []);
+      setMachines(machinePayload.machines || []);
+      setDeployments(deploymentPayload.deployments || []);
+      setError("");
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLists();
+  }, [refreshLists]);
+
+  // Recipe change resets the form to that recipe's declared defaults. Keeping
+  // stale values would silently send inputs the new recipe never declared.
+  useEffect(() => {
+    if (!recipe) return;
+    const next: Record<string, string> = {};
+    for (const field of recipe.inputs) {
+      next[field.key] = field.default || "";
+    }
+    setInputs(next);
+    setCurrent(null);
+    setNotice("");
+  }, [recipe?.id]);
+
+  // Poll while a plan or apply is running. Both run asynchronously because they
+  // can take minutes (SSH probe, package install) and the desktop proxy times out
+  // long before that.
+  useEffect(() => {
+    if ((busy !== "plan" && busy !== "apply") || !current) return;
+    const deploymentId = current.id;
+    const timer = window.setInterval(async () => {
+      try {
+        const payload = await bridge<{ deployment: Deployment }>(
+          `/api/deployments?id=${encodeURIComponent(deploymentId)}`,
+        );
+        setCurrent(payload.deployment);
+        if (busy === "plan" && ["PLANNED", "FAILED"].includes(payload.deployment.state)) {
+          setBusy("");
+          setNotice(payload.deployment.ready ? "检查通过，可以审批。" : "检查未通过，请看 FAIL 项。");
+        }
+        if (busy === "apply" && ["SUCCEEDED", "FAILED", "BLOCKED"].includes(payload.deployment.state)) {
+          setBusy("");
+          setNotice(
+            payload.deployment.state === "SUCCEEDED"
+              ? "部署完成。"
+              : payload.deployment.state === "BLOCKED"
+                ? "部署停在需要人工输入的步骤。"
+                : "部署失败；已完成的步骤会保留，可直接重试。",
+          );
+          void refreshLists();
+        }
+      } catch (cause) {
+        setError(errorText(cause));
+        setBusy("");
+      }
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [busy, current?.id, refreshLists]);
+
+  function setInput(key: string, value: string) {
+    setInputs((current) => ({ ...current, [key]: value }));
+  }
+
+  function toggleTarget(id: string) {
+    setTargetIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }
+
+  async function createDeployment() {
+    if (!recipe) return;
+    setBusy("create");
+    setError("");
+    setNotice("");
+    try {
+      const payload = await bridge<{ deployment: Deployment }>("/api/deployments", "POST", {
+        recipe_id: recipe.id,
+        target_ids: targetIds,
+        inputs,
+      });
+      setCurrent(payload.deployment);
+      setNotice("草稿已创建。下一步点「检查」：它会 SSH 探活并按 recipe 要求校验容量。");
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function plan() {
+    if (!current) return;
+    setBusy("plan");
+    setError("");
+    setNotice("");
+    try {
+      await bridge(`/api/deployments/plan?async=1`, "POST", { deployment_id: current.id });
+    } catch (cause) {
+      setError(errorText(cause));
+      setBusy("");
+    }
+  }
+
+  async function approve() {
+    if (!current) return;
+    setBusy("approve");
+    setError("");
+    try {
+      const payload = await bridge<{ deployment: Deployment; error?: { reason?: string } }>(
+        "/api/deployments/approve",
+        "POST",
+        { deployment_id: current.id, actor: "desktop" },
+      );
+      setCurrent(payload.deployment);
+      setNotice("已审批。执行会真正改动机器，确认后再点「执行」。");
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function apply() {
+    if (!current) return;
+    if (!window.confirm("执行会在选中机器上运行安装脚本，可能改变系统状态。继续？")) return;
+    setBusy("apply");
+    setError("");
+    setNotice("");
+    try {
+      await bridge(`/api/deployments/apply?async=1`, "POST", { deployment_id: current.id, actor: "desktop" });
+    } catch (cause) {
+      setError(errorText(cause));
+      setBusy("");
+    }
+  }
+
+  async function openDeployment(id: string) {
+    setBusy("load");
+    try {
+      const payload = await bridge<{ deployment: Deployment }>(`/api/deployments?id=${encodeURIComponent(id)}`);
+      setCurrent(payload.deployment);
+      setRecipeId(payload.deployment.recipe_id);
+      setTargetIds(payload.deployment.target_ids || []);
+      setNotice("");
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const visibleInputs = recipe?.inputs.filter((field) => !field.advanced) || [];
+  const advancedInputs = recipe?.inputs.filter((field) => field.advanced) || [];
+
+  return (
+    <div className="flex flex-col gap-3">
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      {notice ? <Notice tone="ok">{notice}</Notice> : null}
+
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <Panel title="选择 recipe" description="recipe 只描述「在已有 Linux 上装什么」，不创建云资源。">
+          <div className="grid gap-2 md:grid-cols-2">
+            {recipes.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setRecipeId(item.id)}
+                className={cn(
+                  "rounded-xl border p-3 text-left transition",
+                  item.id === recipeId ? "border-primary/60 bg-selected" : "border-border bg-surface hover:border-border-strong",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-foreground">{item.title}</span>
+                  <span className="text-[10px] uppercase tracking-wide text-foreground-subtle">{item.category}</span>
+                </div>
+                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-foreground-subtle">{item.description}</p>
+                <div className="mt-1.5 text-[11px] text-foreground-subtle">
+                  {item.topology.min_targets === item.topology.max_targets
+                    ? `${item.topology.min_targets} 台机器`
+                    : `${item.topology.min_targets}–${item.topology.max_targets} 台机器`}
+                  {item.estimated_minutes ? ` · 约 ${item.estimated_minutes} 分钟` : ""}
+                </div>
+              </button>
+            ))}
+          </div>
+        </Panel>
+
+        <Panel title="部署记录" description="点击可查看步骤与恢复执行。">
+          {deployments.length === 0 ? (
+            <Empty>还没有部署记录。</Empty>
+          ) : (
+            <div className="max-h-72 space-y-1.5 overflow-y-auto">
+              {deployments.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => void openDeployment(item.id)}
+                  className={cn(
+                    "w-full rounded-lg border px-2.5 py-2 text-left",
+                    current?.id === item.id ? "border-primary/50 bg-selected" : "border-border bg-background",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-medium text-foreground">{item.name}</span>
+                    {badge(item.state, item.state)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-foreground-subtle">
+                    {item.recipe_title} · {formatTime(item.updated_at)}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      {recipe ? (
+        <Panel
+          title={`${recipe.title} · 参数`}
+          description={recipe.description}
+          actions={
+            recipe.docs ? (
+              <span className="text-[11px] text-foreground-subtle">{recipe.docs}</span>
+            ) : undefined
+          }
+        >
+          <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {visibleInputs.map((field) => (
+              <RecipeField key={field.key} field={field} value={inputs[field.key] || ""} onChange={setInput} />
+            ))}
+          </div>
+          {advancedInputs.length ? (
+            <div className="mt-2">
+              <button
+                type="button"
+                className="text-[11px] text-primary hover:underline"
+                onClick={() => setShowAdvanced((value) => !value)}
+              >
+                {showAdvanced ? "收起高级参数" : `展开高级参数（${advancedInputs.length}）`}
+              </button>
+              {showAdvanced ? (
+                <div className="mt-2 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                  {advancedInputs.map((field) => (
+                    <RecipeField key={field.key} field={field} value={inputs[field.key] || ""} onChange={setInput} />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="mt-3">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-xs text-foreground-subtle">
+                目标机器（按勾选顺序，第一台是 leader）
+              </span>
+              <span className="text-[11px] text-foreground-subtle">
+                需要 {recipe.topology.min_targets}
+                {recipe.topology.max_targets !== recipe.topology.min_targets ? `–${recipe.topology.max_targets}` : ""} 台
+              </span>
+            </div>
+            {machines.length === 0 ? (
+              <Notice>还没有机器。先到「机器」页登记或接管一台。</Notice>
+            ) : (
+              <div className="grid gap-1.5 md:grid-cols-2 xl:grid-cols-3">
+                {machines.map((machine) => {
+                  const index = targetIds.indexOf(machine.id);
+                  return (
+                    <button
+                      key={machine.id}
+                      type="button"
+                      onClick={() => toggleTarget(machine.id)}
+                      className={cn(
+                        "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left",
+                        index >= 0 ? "border-primary/50 bg-selected" : "border-border bg-background",
+                      )}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs text-foreground">{machine.name}</span>
+                        <span className="block truncate text-[11px] text-foreground-subtle">
+                          {machine.host} · {machine.status}
+                        </span>
+                      </span>
+                      {index >= 0 ? badge(index === 0 ? "leader" : `#${index + 1}`, "READY") : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {recipe.hints?.length ? (
+            <ul className="mt-3 list-disc space-y-1 rounded-lg border border-border bg-background px-4 py-2 text-[11px] text-foreground-subtle">
+              {recipe.hints.map((hint) => (
+                <li key={hint}>{hint}</li>
+              ))}
+            </ul>
+          ) : null}
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => void createDeployment()} disabled={busy === "create" || targetIds.length === 0}>
+              1. 创建草稿
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void plan()}
+              disabled={!current || busy === "plan" || busy === "create"}
+            >
+              2. 检查（探活 + 容量）
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void approve()}
+              disabled={!current || current.state !== "PLANNED" || !current.ready || busy === "approve"}
+            >
+              3. 审批
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void apply()}
+              disabled={
+                !current ||
+                !["APPROVED", "FAILED", "BLOCKED"].includes(current.state) ||
+                busy === "apply"
+              }
+            >
+              4. 执行
+            </Button>
+            {busy === "plan" || busy === "apply" ? (
+              <span className="text-[11px] text-foreground-subtle">
+                {busy === "plan" ? "正在探活与校验…" : "正在机器上执行脚本…"}
+              </span>
+            ) : null}
+          </div>
+        </Panel>
+      ) : null}
+
+      {current ? (
+        <div className="grid gap-3 xl:grid-cols-2">
+          <Panel
+            title="执行计划与步骤"
+            description={current.ready ? "检查通过。" : "有检查项未通过，执行会被拒绝。"}
+            actions={badge(current.state, current.state)}
+          >
+            {current.checks?.length ? (
+              <div className="mb-2 space-y-1">
+                {current.checks.map((check, index) => (
+                  <div key={`${check.name}-${index}`} className="flex items-start justify-between gap-2 text-[11px]">
+                    <span className="min-w-0 truncate text-foreground-subtle" title={check.detail}>
+                      {check.name}：{check.detail}
+                    </span>
+                    {badge(check.status, check.status === "PASS" ? "SUCCEEDED" : check.status === "FAIL" ? "FAILED" : undefined)}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <div className="space-y-1.5">
+              {current.steps.map((step) => (
+                <div key={step.id} className="rounded-lg border border-border bg-background px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-foreground">{step.title}</span>
+                    {badge(step.status || (step.skipped ? "SKIPPED" : "PENDING"), step.status || (step.skipped ? "SKIPPED" : "PENDING"))}
+                  </div>
+                  {step.detail ? <p className="mt-0.5 text-[11px] text-foreground-subtle">{step.detail}</p> : null}
+                  {step.reason ? <p className="mt-0.5 text-[11px] text-amber-700">{step.reason}</p> : null}
+                  {step.next_steps?.length ? (
+                    <ul className="mt-1 list-disc pl-4 text-[11px] text-amber-700">
+                      {step.next_steps.map((next) => (
+                        <li key={next}>{next}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+            {current.last_error ? <Notice tone="error">{current.last_error}</Notice> : null}
+          </Panel>
+
+          <Panel title="产出" description="secret 类产出在记录里打码；真实值只在机器上。">
+            {current.outputs && Object.keys(current.outputs).length ? (
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr>
+                    <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>键</th>
+                    <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>值</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(current.outputs).map(([key, value]) => (
+                    <tr key={key}>
+                      <td className={cn(TABLE_CELL, "px-2 py-1")}>{key}</td>
+                      <td className={cn(TABLE_CELL, "px-2 py-1 break-all")}>{value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <Empty>执行完成后这里会显示 recipe 声明的产出。</Empty>
+            )}
+          </Panel>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RecipeField(props: {
+  field: InputField;
+  value: string;
+  onChange: (key: string, value: string) => void;
+}): ReactElement {
+  const { field, value, onChange } = props;
+  return (
+    <Field label={`${field.label}${field.required ? " *" : ""}`} hint={field.help}>
+      {field.type === "select" ? (
+        <select className={inputClass} value={value} onChange={(event) => onChange(field.key, event.target.value)}>
+          {(field.options || []).map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      ) : field.type === "textarea" ? (
+        <textarea
+          className={cn(inputClass, "min-h-24 font-mono")}
+          value={value}
+          onChange={(event) => onChange(field.key, event.target.value)}
+        />
+      ) : (
+        <input
+          className={inputClass}
+          type={field.type === "password" ? "password" : field.type === "int" ? "number" : "text"}
+          value={value}
+          onChange={(event) => onChange(field.key, event.target.value)}
+        />
+      )}
+    </Field>
+  );
+}
