@@ -32,6 +32,28 @@ export const REXYN_PROJECT_CREATE_VIBE_MENTION: ComposerMentionPrefill = {
  * 计划与执行），没有需要临场判断的步骤。写清顺序与费用确认点，比让模型自己挑
  * 技能更稳，也不会在技能未安装时给出一个点不动的 mention。
  */
+/**
+ * kkRepo 提示词里要渲染成工具 chip 的 MCP 工具名。
+ *
+ * 只影响编辑器展示：这些名字在正文里保持裸名（没有 `$`），模型读到的是工具调用名，
+ * 不会被误当成技能引用。
+ */
+export const REXYN_KKREPO_DEPLOY_TOOL_MENTIONS = [
+  "rexyn_cloud_save_key",
+  "rexyn_cloud_attach_console",
+  "rexyn_cloud_task_advance",
+  "rexyn_cloud_quote",
+  "rexyn_cloud_approve",
+  "rexyn_cloud_buy",
+  "rexyn_cloud_instances",
+  "rexyn_cloud_adopt",
+  "rexyn_machine_probe",
+  "rexyn_deploy_recipes",
+  "rexyn_deploy_plan",
+  "rexyn_deploy_apply",
+  "rexyn_deploy_status",
+] as const;
+
 export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `请在腾讯云从零部署一套 fork 版 kkRepo（Rexyn 的制品源），全程留在当前 Vibe 对话，不要要求我切换到 RexynOps Tab。
 
 按下面顺序执行，遇到付费步骤必须先报金额并等我确认：

@@ -231,6 +231,7 @@ export function useRootWorkspaceActions({
       if (initialPrompt?.trim()) {
         const mention = options?.initialPromptMention;
         const skillMentions = options?.initialPromptSkillMentions;
+        const toolMentions = options?.initialPromptToolMentions;
         persistV4ComposerDraft(
           workspacePath,
           workspaceIdentity,
@@ -241,6 +242,7 @@ export function useRootWorkspaceActions({
             taskGroupId,
             ...(mention ? { mention } : {}),
             ...(skillMentions?.length ? { skillMentions } : {}),
+            ...(toolMentions?.length ? { toolMentions } : {}),
             ...(options?.rexynPhase ? { rexynPhase: options.rexynPhase, mode: "build" as const } : {}),
           },
           scope,
@@ -254,6 +256,7 @@ export function useRootWorkspaceActions({
             mention,
             undefined,
             skillMentions,
+            toolMentions,
           );
       }
     },

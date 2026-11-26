@@ -28,6 +28,8 @@ export interface V4ComposerDraft {
   mention?: ComposerMentionPrefill;
   /** 多个 skill 预填时必须保留全部 chip，不能在重挂载后退化为纯文本。 */
   skillMentions?: string[];
+  /** MCP 工具名：只影响 chip 渲染，消息正文仍是裸工具名。 */
+  toolMentions?: string[];
   /** 有合法 mode 表示已经初始化；没有模型仍是明确空态，不能按旧文本草稿补默认。 */
   mode?: SubmissionMode;
   planEnabled?: boolean;
@@ -297,6 +299,10 @@ function readDraft(value: unknown): V4ComposerDraft | null {
     ...(Array.isArray(value.skillMentions) &&
     value.skillMentions.every((item) => typeof item === "string")
       ? { skillMentions: value.skillMentions as string[] }
+      : {}),
+    ...(Array.isArray(value.toolMentions) &&
+    value.toolMentions.every((item) => typeof item === "string")
+      ? { toolMentions: value.toolMentions as string[] }
       : {}),
     ...(mode.success ? { mode: mode.data === "plan" ? ("build" as const) : mode.data } : {}),
     ...(typeof value.planEnabled === "boolean"

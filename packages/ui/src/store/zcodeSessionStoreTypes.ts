@@ -264,6 +264,7 @@ export interface ZCodeSessionStoreState {
     mention?: ComposerMentionPrefill,
     mode?: "replace" | "prepend-if-missing",
     skillMentions?: string[],
+    toolMentions?: string[],
   ) => number;
   clearComposerTextInsertRequest: (
     workspacePath: string,

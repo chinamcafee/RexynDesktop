@@ -58,6 +58,7 @@ import { ZCODE_PRODUCT_DOCS_URL } from "@/lib/productDocs.js";
 import { resolveTheme } from "@/useTheme.js";
 import { WorkspaceShellLayout } from "@/app-shell/WorkspaceShellLayout.js";
 import {
+  REXYN_KKREPO_DEPLOY_TOOL_MENTIONS,
   REXYN_KKREPO_DEPLOY_VIBE_PROMPT,
   REXYN_PROJECT_CREATE_VIBE_MENTION,
   REXYN_PROJECT_CREATE_VIBE_PROMPT,
@@ -1037,6 +1038,7 @@ export function App({
       options?: {
         bindProject?: boolean;
         workspace?: { workspacePath: string; workspaceIdentity?: string };
+        toolMentions?: readonly string[];
       },
     ) => {
       preserveNextSettingsExit();
@@ -1053,6 +1055,9 @@ export function App({
         initialPrompt: prompt,
         ...(mention ? { initialPromptMention: mention } : {}),
         ...(skillMentions?.length ? { initialPromptSkillMentions: skillMentions } : {}),
+        ...(options?.toolMentions?.length
+          ? { initialPromptToolMentions: [...options.toolMentions] }
+          : {}),
         ...(phase ? { rexynPhase: phase } : {}),
         ...(workspace ? { targetWorkspace: workspace } : {}),
       });
@@ -1084,6 +1089,7 @@ export function App({
     const start = (workspace?: { workspacePath: string; workspaceIdentity?: string }) => {
       handleStartRexynVibe(REXYN_KKREPO_DEPLOY_VIBE_PROMPT, undefined, "ops", undefined, {
         bindProject: false,
+        toolMentions: REXYN_KKREPO_DEPLOY_TOOL_MENTIONS,
         ...(workspace ? { workspace } : {}),
       });
     };

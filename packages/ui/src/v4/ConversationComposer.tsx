@@ -287,6 +287,8 @@ export interface ExternalTextInsertRequest {
   text: string;
   mention?: ComposerMentionPrefill;
   skillMentions?: string[];
+  /** MCP 工具名；渲染成 chip，但序列化保留裸名。 */
+  toolMentions?: string[];
   mode?: "replace" | "prepend-if-missing";
 }
 
@@ -295,10 +297,18 @@ export function restorePersistedComposerDraftIntoInput({
   inputApi,
   onEditorStateError,
 }: {
-  draft: Pick<V4ComposerDraft, "editorStateJson" | "mention" | "skillMentions" | "text">;
+  draft: Pick<
+    V4ComposerDraft,
+    "editorStateJson" | "mention" | "skillMentions" | "toolMentions" | "text"
+  >;
   inputApi: Pick<
     LexicalChatInputHandle,
-    "getMarkdown" | "setEditorStateJson" | "setMention" | "setText" | "setTextWithSkillMentions"
+    | "getMarkdown"
+    | "setEditorStateJson"
+    | "setMention"
+    | "setText"
+    | "setTextWithSkillMentions"
+    | "setTextWithToolMentions"
   >;
   onEditorStateError?: (error: unknown) => void;
 }): string {
@@ -309,6 +319,10 @@ export function restorePersistedComposerDraftIntoInput({
     } catch (error) {
       onEditorStateError?.(error);
     }
+  }
+  if (draft.toolMentions?.length) {
+    inputApi.setTextWithToolMentions(draft.text, draft.toolMentions);
+    return draft.text;
   }
   if (draft.skillMentions?.length) {
     inputApi.setTextWithSkillMentions(draft.text, draft.skillMentions);
@@ -341,6 +355,7 @@ export function applyExternalTextInsertRequestToComposer({
     | "setText"
     | "setTextWithPluginMentions"
     | "setTextWithSkillMentions"
+    | "setTextWithToolMentions"
   > | null;
   request: ExternalTextInsertRequest | null | undefined;
   requestFocus: () => void;
@@ -364,7 +379,9 @@ export function applyExternalTextInsertRequestToComposer({
     requestFocus();
     return request.requestId;
   }
-  if (request.skillMentions?.length) {
+  if (request.toolMentions?.length) {
+    inputApi.setTextWithToolMentions(request.text, request.toolMentions);
+  } else if (request.skillMentions?.length) {
     inputApi.setTextWithSkillMentions(request.text, request.skillMentions);
   } else if (request.mention && request.text.startsWith(request.mention.markdown)) {
     // 根因：商店试用以前只传 canonical 文本，Lexical 无法知道开头链接是结构化 Plugin mention。
@@ -440,6 +457,8 @@ export interface ConversationComposerProps {
    */
   blockingRequestId?: string | null;
   disabled?: boolean;
+  /** 有内容但缺少必须的业务前置（例如未选部署项目）时，只锁发送，不锁输入。 */
+  submitBlocked?: boolean;
   modelSelectionPending?: boolean;
   onRetryInitialization?: () => void;
   onRetryError?: () => void;
@@ -592,6 +611,7 @@ function ConversationComposerImpl({
   workingDurationMs,
   blockingRequestId = null,
   disabled: disabledProp = false,
+  submitBlocked = false,
   modelSelectionPending = false,
   onRetryInitialization,
   onRetryError,
@@ -1461,6 +1481,7 @@ function ConversationComposerImpl({
   const canSend =
     !connectionPending &&
     !disabled &&
+    !submitBlocked &&
     !pending &&
     hasDraftToSubmit &&
     (canReload || (routingAllowsSend && attachmentsReady && submissionReady && !runtimeBlocked));
@@ -3024,6 +3045,7 @@ function ConversationComposerImpl({
           disabled={disabled || (mode === "reject" && !recoveryAvailable)}
           submitting={pending}
           submitDisabled={
+            submitBlocked ||
             pending ||
             connectionPending ||
             (!canReload &&

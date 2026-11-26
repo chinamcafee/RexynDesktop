@@ -90,6 +90,8 @@ export interface CreateTaskOptions {
   initialPromptMention?: ComposerMentionPrefill;
   /** 预填文本中需要渲染为 skill chip 的技能名。 */
   initialPromptSkillMentions?: string[];
+  /** 预填文本中需要渲染为工具 chip 的 MCP 工具名（正文保持裸名）。 */
+  initialPromptToolMentions?: string[];
   /** Rexyn 任务阶段；使 Composer 限制不适用权限模式并重置安全默认值。 */
   rexynPhase?: import("@/rexyn/phases.js").RexynPhase;
   /** 新任务落在哪个 workspace；缺省取活动 workspace。 */
