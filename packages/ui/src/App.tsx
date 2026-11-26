@@ -58,6 +58,7 @@ import { ZCODE_PRODUCT_DOCS_URL } from "@/lib/productDocs.js";
 import { resolveTheme } from "@/useTheme.js";
 import { WorkspaceShellLayout } from "@/app-shell/WorkspaceShellLayout.js";
 import {
+  REXYN_BUILTIN_TOOL_MENTIONS,
   REXYN_KKREPO_DEPLOY_TOOL_MENTIONS,
   REXYN_KKREPO_DEPLOY_VIBE_PROMPT,
   REXYN_PROJECT_CREATE_VIBE_MENTION,
@@ -1072,6 +1073,7 @@ export function App({
       REXYN_PROJECT_CREATE_VIBE_MENTION,
       "project-create",
       REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
+      { toolMentions: REXYN_BUILTIN_TOOL_MENTIONS },
     );
   }, [handleStartRexynVibe, preserveNextSettingsExit]);
   /**
@@ -1167,6 +1169,7 @@ export function App({
       initialPrompt: `${REXYN_PROJECT_CREATE_VIBE_PROMPT}\n\n文件保险箱路径（已选定）：${path}\n请以该目录作为新部署项目的保险箱根目录，不要另建目录。`,
       initialPromptMention: REXYN_PROJECT_CREATE_VIBE_MENTION,
       initialPromptSkillMentions: REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
+      initialPromptToolMentions: [...REXYN_BUILTIN_TOOL_MENTIONS],
       rexynPhase: "project-create",
     });
   }, [handleCreateTaskIfWritable, platform, preserveNextSettingsExit]);
@@ -1191,6 +1194,7 @@ export function App({
       initialPrompt: REXYN_PROJECT_CREATE_VIBE_PROMPT,
       initialPromptMention: REXYN_PROJECT_CREATE_VIBE_MENTION,
       initialPromptSkillMentions: REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
+      initialPromptToolMentions: [...REXYN_BUILTIN_TOOL_MENTIONS],
       rexynPhase: "project-create",
     });
   }, [

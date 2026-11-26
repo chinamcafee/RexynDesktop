@@ -38,6 +38,14 @@ export const REXYN_PROJECT_CREATE_VIBE_MENTION: ComposerMentionPrefill = {
  * 只影响编辑器展示：这些名字在正文里保持裸名（没有 `$`），模型读到的是工具调用名，
  * 不会被误当成技能引用。
  */
+/**
+ * 内置工具（不是技能，也不是 MCP 工具）：Agent 用它向用户弹选项卡片。
+ *
+ * 和 MCP 工具一样渲染成 chip，否则同一段提示词里“工具名有样式、内置工具没样式”，
+ * 读起来像两种东西。
+ */
+export const REXYN_BUILTIN_TOOL_MENTIONS = ["AskUserQuestion"] as const;
+
 export const REXYN_KKREPO_DEPLOY_TOOL_MENTIONS = [
   "rexyn_cloud_save_key",
   "rexyn_cloud_attach_console",
@@ -52,6 +60,7 @@ export const REXYN_KKREPO_DEPLOY_TOOL_MENTIONS = [
   "rexyn_deploy_plan",
   "rexyn_deploy_apply",
   "rexyn_deploy_status",
+  ...REXYN_BUILTIN_TOOL_MENTIONS,
 ] as const;
 
 export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `请在腾讯云从零部署一套 fork 版 kkRepo（Rexyn 的制品源），全程留在当前 Vibe 对话，不要要求我切换到 RexynOps Tab。
