@@ -309,6 +309,7 @@ export function restorePersistedComposerDraftIntoInput({
     | "setText"
     | "setTextWithSkillMentions"
     | "setTextWithToolMentions"
+    | "setTextWithMentionChips"
   >;
   onEditorStateError?: (error: unknown) => void;
 }): string {
@@ -320,12 +321,13 @@ export function restorePersistedComposerDraftIntoInput({
       onEditorStateError?.(error);
     }
   }
-  if (draft.toolMentions?.length) {
-    inputApi.setTextWithToolMentions(draft.text, draft.toolMentions);
-    return draft.text;
-  }
-  if (draft.skillMentions?.length) {
-    inputApi.setTextWithSkillMentions(draft.text, draft.skillMentions);
+  if (draft.skillMentions?.length || draft.toolMentions?.length) {
+    // 两类 chip 必须同批生成：分开调用会互相清空（第二次 clear root）。
+    inputApi.setTextWithMentionChips(
+      draft.text,
+      draft.skillMentions ?? [],
+      draft.toolMentions ?? [],
+    );
     return draft.text;
   }
   if (draft.mention && draft.text.startsWith(draft.mention.markdown)) {
@@ -356,6 +358,7 @@ export function applyExternalTextInsertRequestToComposer({
     | "setTextWithPluginMentions"
     | "setTextWithSkillMentions"
     | "setTextWithToolMentions"
+    | "setTextWithMentionChips"
   > | null;
   request: ExternalTextInsertRequest | null | undefined;
   requestFocus: () => void;
@@ -379,10 +382,12 @@ export function applyExternalTextInsertRequestToComposer({
     requestFocus();
     return request.requestId;
   }
-  if (request.toolMentions?.length) {
-    inputApi.setTextWithToolMentions(request.text, request.toolMentions);
-  } else if (request.skillMentions?.length) {
-    inputApi.setTextWithSkillMentions(request.text, request.skillMentions);
+  if (request.skillMentions?.length || request.toolMentions?.length) {
+    inputApi.setTextWithMentionChips(
+      request.text,
+      request.skillMentions ?? [],
+      request.toolMentions ?? [],
+    );
   } else if (request.mention && request.text.startsWith(request.mention.markdown)) {
     // 根因：商店试用以前只传 canonical 文本，Lexical 无法知道开头链接是结构化 Plugin mention。
     // request 同时携带 display-only 节点数据；发送与草稿事实源仍使用 request.text 原文。

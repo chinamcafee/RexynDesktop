@@ -118,6 +118,12 @@ export interface LexicalChatInputHandle {
   setTextWithSkillMentions: (text: string, skillNames: string[]) => void;
   /** 预填文本里的 MCP 工具名转成 chip；序列化保留裸名，模型看到的是工具而非技能。 */
   setTextWithToolMentions: (text: string, toolNames: string[]) => void;
+  /** 技能与工具同批渲染：两者都需要 chip 时必须走这一条，否则后一次会清掉前一次。 */
+  setTextWithMentionChips: (
+    text: string,
+    skillNames: string[],
+    toolNames: string[],
+  ) => void;
   setEditorStateJson: (editorStateJson: string) => void;
   setSkillMention: (skillName: string, markdown?: string, trailingText?: string) => void;
   setSlashCommandMention: (commandName: string, markdown?: string, trailingText?: string) => void;
@@ -280,12 +286,35 @@ function replaceEditorTextWithPluginMentions(editor: LexicalEditor, text: string
 
 const INLINE_SKILL_MENTION_PATTERN = /\$([a-zA-Z0-9._-]+)/g;
 
-function replaceEditorTextWithSkillMentions(
+function escapeToolRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * 一次扫描同时处理技能与工具。
+ *
+ * 两种 chip 必须同批生成：任何一方单独 `root.clear()` 都会把另一半刚建好的节点抹掉
+ * （历史 bug：工具提到优先时会话里 `$skill` 退化成纯文本）。
+ */
+function replaceEditorTextWithMentionChips(
   editor: LexicalEditor,
   text: string,
   skillNames: readonly string[],
+  toolNames: readonly string[],
 ) {
-  const allowed = new Set(skillNames);
+  const allowedSkills = new Set(skillNames);
+  const tools = [...new Set(toolNames)]
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .sort((left, right) => right.length - left.length);
+  const toolAlternation = tools.map(escapeToolRegExp).join("|");
+  const pattern = new RegExp(
+    toolAlternation
+      ? `\\$([a-zA-Z0-9._-]+)|(${toolAlternation})`
+      : "\\$([a-zA-Z0-9._-]+)",
+    "g",
+  );
+
   editor.update(
     () => {
       const root = $getRoot();
@@ -293,22 +322,35 @@ function replaceEditorTextWithSkillMentions(
       for (const line of text.split("\n\n")) {
         const paragraph = $createParagraphNode();
         let cursor = 0;
-        for (const match of line.matchAll(INLINE_SKILL_MENTION_PATTERN)) {
-          const skillName = match[1] ?? "";
-          if (!allowed.has(skillName)) continue;
+        for (const match of line.matchAll(pattern)) {
           const start = match.index ?? 0;
-          if (start > cursor) paragraph.append($createTextNode(line.slice(cursor, start)));
-          const markdown = match[0];
-          paragraph.append(
-            $createPromptMentionNode({
+          const skillName = match[1] ?? "";
+          const toolName = match[2] ?? "";
+          let node = null;
+          if (skillName) {
+            if (!allowedSkills.has(skillName)) continue;
+            node = $createPromptMentionNode({
               id: `skill:${skillName}`,
               category: "skills",
               label: skillName,
               value: skillName,
-              markdown,
-            }),
-          );
-          cursor = start + markdown.length;
+              // 技能保留 `$name`：执行层按 token 识别技能。
+              markdown: match[0],
+            });
+          } else if (toolName) {
+            node = $createPromptMentionNode({
+              id: `tool:${toolName}`,
+              category: classifyToolGroup(toolName) === "builtin" ? "builtin-tools" : "mcp-tools",
+              label: toolName,
+              value: toolName,
+              // 工具落裸名：模型要调用的是工具，不是 `$skill`。
+              markdown: toolName,
+            });
+          }
+          if (!node) continue;
+          if (start > cursor) paragraph.append($createTextNode(line.slice(cursor, start)));
+          paragraph.append(node);
+          cursor = start + match[0].length;
         }
         if (cursor < line.length || paragraph.getChildrenSize() === 0) {
           paragraph.append($createTextNode(line.slice(cursor)));
@@ -319,6 +361,14 @@ function replaceEditorTextWithSkillMentions(
     },
     { tag: PROGRAMMATIC_UPDATE_TAG },
   );
+}
+
+function replaceEditorTextWithSkillMentions(
+  editor: LexicalEditor,
+  text: string,
+  skillNames: readonly string[],
+) {
+  replaceEditorTextWithMentionChips(editor, text, skillNames, []);
 }
 
 export function replaceEditorWithMention(
@@ -390,58 +440,14 @@ export function prependEditorMentionIfMissing(
 }
 
 /**
- * 把正文里的 MCP 工具名转成 chip。
- *
- * 用 category "skills" 只为复用现有胶囊样式与图标；序列化时 markdown 保留**裸工具名**
- * （不带 `$`），所以模型读到的仍是 `rexyn_cloud_save_key`，不会被当成技能引用。
+ * 把正文里的工具名转成 chip（技能由调用方另行传入，两者同批处理）。
  */
 function replaceEditorTextWithToolMentions(
   editor: LexicalEditor,
   text: string,
   toolNames: readonly string[],
 ) {
-  const names = [...new Set(toolNames)]
-    .map((name) => name.trim())
-    .filter(Boolean)
-    .sort((left, right) => right.length - left.length);
-  if (names.length === 0) {
-    replaceEditorText(editor, text);
-    return;
-  }
-  const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`(${names.map(escapeRegExp).join("|")})`, "g");
-  editor.update(
-    () => {
-      const root = $getRoot();
-      root.clear();
-      for (const line of text.split("\n\n")) {
-        const paragraph = $createParagraphNode();
-        let cursor = 0;
-        for (const match of line.matchAll(pattern)) {
-          const toolName = match[1] ?? "";
-          const start = match.index ?? 0;
-          if (start > cursor) paragraph.append($createTextNode(line.slice(cursor, start)));
-          paragraph.append(
-            $createPromptMentionNode({
-              id: `tool:${toolName}`,
-              // MCP 与内置工具分色：面板里能区分，正文里仍然是同一个裸名。
-              category: classifyToolGroup(toolName) === "builtin" ? "builtin-tools" : "mcp-tools",
-              label: toolName,
-              value: toolName,
-              markdown: toolName,
-            }),
-          );
-          cursor = start + toolName.length;
-        }
-        if (cursor < line.length || paragraph.getChildrenSize() === 0) {
-          paragraph.append($createTextNode(line.slice(cursor)));
-        }
-        root.append(paragraph);
-      }
-      root.getLastChild()?.selectEnd();
-    },
-    { tag: PROGRAMMATIC_UPDATE_TAG },
-  );
+  replaceEditorTextWithMentionChips(editor, text, [], toolNames);
 }
 
 function replaceEditorStateJson(editor: LexicalEditor, editorStateJson: string) {
@@ -1363,6 +1369,8 @@ function E2ELexicalInputBridgePlugin({ inputTestId }: { inputTestId?: string }) 
         replaceEditorTextWithSkillMentions(editor, text, skillNames),
       setTextWithToolMentions: (text: string, toolNames: string[]) =>
         replaceEditorTextWithToolMentions(editor, text, toolNames),
+      setTextWithMentionChips: (text: string, skillNames: string[], toolNames: string[]) =>
+        replaceEditorTextWithMentionChips(editor, text, skillNames, toolNames),
       setEditorStateJson: (editorStateJson: string) =>
         replaceEditorStateJson(editor, editorStateJson),
     };
@@ -1755,6 +1763,8 @@ function EditorApiPlugin({
         replaceEditorTextWithSkillMentions(editor, text, skillNames),
       setTextWithToolMentions: (text: string, toolNames: string[]) =>
         replaceEditorTextWithToolMentions(editor, text, toolNames),
+      setTextWithMentionChips: (text: string, skillNames: string[], toolNames: string[]) =>
+        replaceEditorTextWithMentionChips(editor, text, skillNames, toolNames),
       setEditorStateJson: (editorStateJson: string) =>
         replaceEditorStateJson(editor, editorStateJson),
       setSkillMention: (skillName: string, markdown = `$${skillName}`, trailingText = " ") =>
