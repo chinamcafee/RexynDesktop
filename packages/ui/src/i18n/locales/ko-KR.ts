@@ -5126,6 +5126,11 @@ const koKR: Record<string, string> = {
   "settings.skills.removedFromCommon": "공통 스킬에서 제거했습니다.",
   "settings.skills.copyFailed": "스킬을 복사하지 못했습니다.",
   "settings.skills.removeFailed": "스킬을 제거하지 못했습니다.",
+  "settings.skills.prepackaged.title": "사전 설치된 스킬이 제거되었습니다",
+  "settings.skills.prepackaged.description":
+    "제거된 스킬은 자동으로 다시 설치되지 않습니다. 복원하면 다시 설치합니다: {skills}.",
+  "settings.skills.prepackaged.restore": "사전 설치 스킬 복원",
+  "settings.skills.prepackaged.restoring": "복원 중…",
   "settings.skills.delete.title": "스킬 삭제",
   "settings.skills.delete.description":
     '"{name}"을(를) 삭제하시겠습니까? 디스크에서 스킬 폴더가 삭제되며 되돌릴 수 없습니다.',

@@ -5128,6 +5128,11 @@ const zhCN: Record<string, string> = {
   "settings.skills.removedFromCommon": "已从通用技能移除。",
   "settings.skills.copyFailed": "复制技能失败。",
   "settings.skills.removeFailed": "移除技能失败。",
+  "settings.skills.prepackaged.title": "预装技能已被移除",
+  "settings.skills.prepackaged.description":
+    "移除后不会自动装回。恢复会重新安装：{skills}。",
+  "settings.skills.prepackaged.restore": "恢复预装技能",
+  "settings.skills.prepackaged.restoring": "正在恢复…",
   "settings.skills.delete.title": "删除技能",
   "settings.skills.delete.description": "确定删除「{name}」？将从磁盘移除该技能目录，且无法撤销。",
   "settings.skills.agent.glm": "ZCode Agent",

@@ -36,6 +36,10 @@ declare global {
       onConsoleOpen?: (callback: (payload: RexynConsoleOpenRequest) => void) => () => void;
       /** 渲染层挂载后补取启动期间错过的打开请求。 */
       drainConsoleOpens?: () => Promise<RexynConsoleOpenRequest[]>;
+      /** 预打包技能：被用户移除的条目。 */
+      getPrepackagedSkillsStatus?: () => Promise<{ installed: string[]; removed: string[] }>;
+      /** 预打包技能：恢复被移除的条目。 */
+      restorePrepackagedSkills?: () => Promise<{ removed: string[] }>;
     };
   }
 }

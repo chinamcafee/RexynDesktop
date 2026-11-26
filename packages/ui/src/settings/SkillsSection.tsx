@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Import,
   Plus,
+  RotateCcw,
   Trash2,
   UploadCloud,
   WandSparkles,
@@ -222,6 +223,9 @@ export function SkillsSection({
   const [diagnostics, setDiagnostics] = useState<SkillDiagnostic[]>([]);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
+  // 预打包技能：被用户移除的条目。只有桌面端能查；Web 远端不渲染恢复入口。
+  const [removedPrepackaged, setRemovedPrepackaged] = useState<string[]>([]);
+  const [restoringPrepackaged, setRestoringPrepackaged] = useState(false);
   const latestRequestIdRef = useRef(0);
   const activeSkillTargetKey = buildSourceSettingsProjectionKey(
     activeWorkspacePath,
@@ -374,6 +378,21 @@ export function SkillsSection({
     await loadSkills(false);
   }, [loadSkills]);
 
+  const refreshPrepackagedStatus = useCallback(async () => {
+    const api = typeof window === "undefined" ? undefined : window.rexyn;
+    if (!api?.getPrepackagedSkillsStatus) return;
+    try {
+      const status = await api.getPrepackagedSkillsStatus();
+      setRemovedPrepackaged(status.removed ?? []);
+    } catch {
+      // 状态拿不到就不显示恢复入口；技能列表本身仍然可用。
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPrepackagedStatus();
+  }, [refreshPrepackagedStatus]);
+
   const refreshSharedSkillStoreForCurrentWorkspace = useCallback(async () => {
     await refreshSharedSkillStoreForWorkspace({
       workspacePath: activeWorkspacePath,
@@ -455,6 +474,7 @@ export function SkillsSection({
           setSelectedSkill(null);
         }
         await loadSkills(false);
+        await refreshPrepackagedStatus();
       } catch (deleteError) {
         setError(deleteError instanceof Error ? deleteError.message : String(deleteError));
       }
@@ -465,6 +485,7 @@ export function SkillsSection({
       confirmDialog,
       intl,
       loadSkills,
+      refreshPrepackagedStatus,
       selectedSkill,
       skillsService,
     ],
@@ -669,6 +690,21 @@ export function SkillsSection({
     />
   );
 
+  const handleRestorePrepackaged = useCallback(async () => {
+    const api = typeof window === "undefined" ? undefined : window.rexyn;
+    if (!api?.restorePrepackagedSkills) return;
+    setRestoringPrepackaged(true);
+    try {
+      const result = await api.restorePrepackagedSkills();
+      setRemovedPrepackaged(result.removed ?? []);
+      await Promise.all([refresh(), refreshSharedSkillStoreForCurrentWorkspace()]);
+    } catch (restoreError) {
+      setError(restoreError instanceof Error ? restoreError.message : String(restoreError));
+    } finally {
+      setRestoringPrepackaged(false);
+    }
+  }, [refresh, refreshSharedSkillStoreForCurrentWorkspace]);
+
   const skillHeaderActions = (
     <SettingsResourceHeaderActions
       onRefresh={() => void Promise.all([refresh(), refreshSharedSkillStoreForCurrentWorkspace()])}
@@ -819,6 +855,38 @@ export function SkillsSection({
         />
       ) : (
         <div className="space-y-6">
+          {removedPrepackaged.length > 0 ? (
+            <div
+              data-testid="skills-prepackaged-removed"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2"
+            >
+              <div className="min-w-0 space-y-1">
+                <p className="text-ui-base font-medium">
+                  {intl.formatMessage({ id: "settings.skills.prepackaged.title" })}
+                </p>
+                <p className="text-ui-sm leading-5 text-foreground-subtle">
+                  {intl.formatMessage(
+                    { id: "settings.skills.prepackaged.description" },
+                    { skills: removedPrepackaged.join(" · ") },
+                  )}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={restoringPrepackaged}
+                onClick={() => void handleRestorePrepackaged()}
+              >
+                <RotateCcw data-icon="inline-start" aria-hidden="true" />
+                {intl.formatMessage({
+                  id: restoringPrepackaged
+                    ? "settings.skills.prepackaged.restoring"
+                    : "settings.skills.prepackaged.restore",
+                })}
+              </Button>
+            </div>
+          ) : null}
           <section className={hideInstalledGroup ? "hidden" : "space-y-4"}>
             <div data-skills-plugin-direct-actions="true">
               <SettingsResourceGroupHeader

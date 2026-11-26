@@ -39,6 +39,11 @@ interface PrepackagedSkillsState {
   removed: string[];
 }
 
+export interface PrepackagedSkillsStatus {
+  installed: string[];
+  removed: string[];
+}
+
 export interface PrepackagedSkillsResult {
   installed: string[];
   updated: string[];
@@ -209,4 +214,39 @@ export async function installPrepackagedSkills(input: {
     log(`prepackaged skill state write failed: ${String(error)}`);
   }
   return result;
+}
+
+/** 设置页用：哪些已经装好、哪些被用户移除。 */
+export async function readPrepackagedSkillsStatus(statePath: string): Promise<PrepackagedSkillsStatus> {
+  const state = await readState(statePath);
+  const removed = new Set(state.removed);
+  return {
+    // installed 里保留着历史 hash 记录（用户删掉的也在），对外只报真正在磁盘上的。
+    installed: Object.keys(state.installed)
+      .filter((name) => !removed.has(name))
+      .sort(),
+    removed: [...removed].sort(),
+  };
+}
+
+/**
+ * 设置页「恢复预装技能」：清空 removed 记录后重跑一次安装。
+ * 只恢复被移除的预装技能，不碰用户自己的技能；用户改过的预装技能仍按安装器的规则保留。
+ */
+export async function restorePrepackagedSkills(input: {
+  packRoot: string | null;
+  statePath: string;
+  skillsRoot?: string;
+  log?: (message: string) => void;
+}): Promise<PrepackagedSkillsResult> {
+  const state = await readState(input.statePath);
+  // 只清 removed 不够：安装器看到「installed 里有、磁盘上没有」仍会判定为用户删除，
+  // 于是恢复动作被自己刚清掉的记录再次拦下。把被移除条目的 installed 记录一起清掉，
+  // 它们才会被当成首次安装；仍在磁盘上的技能保持原有 hash 记录。
+  for (const name of state.removed) {
+    delete state.installed[name];
+  }
+  state.removed = [];
+  await writeState(input.statePath, state);
+  return installPrepackagedSkills(input);
 }

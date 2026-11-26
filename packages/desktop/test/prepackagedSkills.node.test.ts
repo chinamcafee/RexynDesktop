@@ -3,7 +3,11 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { installPrepackagedSkills } from "../src/main/prepackagedSkills.ts";
+import {
+  installPrepackagedSkills,
+  readPrepackagedSkillsStatus,
+  restorePrepackagedSkills,
+} from "../src/main/prepackagedSkills.ts";
 
 async function writeSkill(root: string, name: string, body: string): Promise<void> {
   await mkdir(join(root, name), { recursive: true });
@@ -69,4 +73,19 @@ test("未改动的旧版本随包更新，用户改过的保持原样", async ()
   const kept = await installPrepackagedSkills({ packRoot: pack, skillsRoot: skills, statePath: state });
   assert.deepEqual(kept.skipped, ["rexyn-project-create"]);
   assert.equal(await readFile(join(skills, "rexyn-project-create", "SKILL.md"), "utf8"), "# mine\n");
+});
+
+test("恢复：清空移除记录后重新安装，状态归零", async () => {
+  const { pack, skills, state } = await fixture();
+  await installPrepackagedSkills({ packRoot: pack, skillsRoot: skills, statePath: state });
+  await rm(join(skills, "rexyn-project-create"), { recursive: true, force: true });
+  await installPrepackagedSkills({ packRoot: pack, skillsRoot: skills, statePath: state });
+  assert.deepEqual((await readPrepackagedSkillsStatus(state)).removed, ["rexyn-project-create"]);
+
+  const restored = await restorePrepackagedSkills({ packRoot: pack, skillsRoot: skills, statePath: state });
+  assert.deepEqual(restored.installed, ["rexyn-project-create"]);
+  assert.equal(await readFile(join(skills, "rexyn-project-create", "SKILL.md"), "utf8"), "# v1\n");
+  const status = await readPrepackagedSkillsStatus(state);
+  assert.deepEqual(status.removed, []);
+  assert.deepEqual(status.installed, ["rexyn-project-create"]);
 });

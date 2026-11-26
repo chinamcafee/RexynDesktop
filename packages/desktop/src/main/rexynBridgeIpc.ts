@@ -1,6 +1,11 @@
 import { BrowserWindow, ipcMain, net } from "electron";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { drainPendingConsoleOpens } from "./rexynConsoleExecutor.js";
+import {
+  readPrepackagedSkillsStatus,
+  restorePrepackagedSkills,
+  type PrepackagedSkillsResult,
+} from "./prepackagedSkills.js";
 
 const CONSOLE_CHANNEL = "rexyn:console:request";
 const OPEN_OPS_CHANNEL = "rexyn:open-ops";
@@ -126,4 +131,28 @@ function isMainWindowURL(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * 设置页「恢复预装技能」的桥。
+ *
+ * 安装器本身在启动时跑过一次；这里只提供两个动作：查状态（有哪些被移除）、
+ * 恢复（清空移除记录后重装）。渲染层拿不到文件系统，也不该知道路径。
+ */
+export function registerPrepackagedSkillsIpc(paths: {
+  packRoot: string | null;
+  statePath: string;
+}): void {
+  ipcMain.handle("rexyn:prepackaged-skills:status", () => readPrepackagedSkillsStatus(paths.statePath));
+  ipcMain.handle(
+    "rexyn:prepackaged-skills:restore",
+    async (): Promise<{ result: PrepackagedSkillsResult; removed: string[] }> => {
+      const result = await restorePrepackagedSkills({
+        packRoot: paths.packRoot,
+        statePath: paths.statePath,
+      });
+      const status = await readPrepackagedSkillsStatus(paths.statePath);
+      return { result, removed: status.removed };
+    },
+  );
 }

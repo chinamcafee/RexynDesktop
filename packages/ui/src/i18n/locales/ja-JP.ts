@@ -5250,6 +5250,11 @@ const jaJP: Record<string, string> = {
   "settings.skills.removedFromCommon": "共通スキルから削除しました。",
   "settings.skills.copyFailed": "スキルのコピーに失敗しました。",
   "settings.skills.removeFailed": "スキルの削除に失敗しました。",
+  "settings.skills.prepackaged.title": "プリインストールされたスキルが削除されています",
+  "settings.skills.prepackaged.description":
+    "削除されたスキルは自動では再インストールされません。復元すると再インストールします：{skills}。",
+  "settings.skills.prepackaged.restore": "プリインストールスキルを復元",
+  "settings.skills.prepackaged.restoring": "復元中…",
   "settings.skills.delete.title": "スキルを削除",
   "settings.skills.delete.description":
     "「{name}」を削除しますか？スキルのフォルダがディスクから削除され、元に戻すことはできません。",

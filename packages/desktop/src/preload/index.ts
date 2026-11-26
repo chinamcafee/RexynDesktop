@@ -307,6 +307,12 @@ contextBridge.exposeInMainWorld("rexyn", {
   },
   drainConsoleOpens: (): Promise<RexynConsoleOpenPayload[]> =>
     ipcRenderer.invoke("rexyn:console:drain"),
+  /** 设置页：哪些预装技能被用户移除了。 */
+  getPrepackagedSkillsStatus: (): Promise<{ installed: string[]; removed: string[] }> =>
+    ipcRenderer.invoke("rexyn:prepackaged-skills:status"),
+  /** 设置页：恢复预装技能（清空移除记录后重装）。 */
+  restorePrepackagedSkills: (): Promise<{ removed: string[] }> =>
+    ipcRenderer.invoke("rexyn:prepackaged-skills:restore"),
 });
 
 contextBridge.exposeInMainWorld("zcode", {

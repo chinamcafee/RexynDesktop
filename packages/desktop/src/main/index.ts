@@ -125,7 +125,7 @@ import { createAppTelemetryRuntime } from "./appTelemetryRuntime.js";
 import { createRendererActionTraceBroker } from "./rendererActionTraceBroker.js";
 import { createRendererActionTraceExporter } from "./rendererActionTraceExporter.js";
 import { registerRendererActionTraceIpc } from "./rendererActionTraceIpc.js";
-import { registerRexynBridgeIpc } from "./rexynBridgeIpc.js";
+import { registerPrepackagedSkillsIpc, registerRexynBridgeIpc } from "./rexynBridgeIpc.js";
 import { startRexynConsoleExecutor } from "./rexynConsoleExecutor.js";
 import { installPrepackagedSkills, resolvePrepackagedSkillsRoot } from "./prepackagedSkills.js";
 import { createRendererActionTraceRollout } from "./rendererActionTraceRollout.js";
@@ -2511,14 +2511,18 @@ app.whenReady().then(async () => {
   registerAppControlNavigationIpc(ipcMain, (contents) => BrowserWindow.fromWebContents(contents));
   registerRexynBridgeIpc();
   // 预打包技能：随包发布、首启安装到 ~/.agents/skills，之后就是可卸载的普通技能。
-  // 失败只记日志，不阻塞启动。
-  void installPrepackagedSkills({
+  // 失败只记日志，不阻塞启动；设置页的「恢复预装技能」复用同一对路径。
+  const prepackagedSkillsPaths = {
     packRoot: resolvePrepackagedSkillsRoot({
       resourcesPath: process.resourcesPath,
       appPath: app.getAppPath(),
       moduleDir: import.meta.dirname,
     }),
     statePath: join(getAppConfigDir(), "prepackaged-skills.json"),
+  };
+  registerPrepackagedSkillsIpc(prepackagedSkillsPaths);
+  void installPrepackagedSkills({
+    ...prepackagedSkillsPaths,
     log: (message) => logger.info(`[prepackaged-skills] ${message}`),
   })
     .then((result) => {

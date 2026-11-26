@@ -5236,6 +5236,11 @@ const ruRU: Record<string, string> = {
   "settings.skills.removedFromCommon": "Удалено из общих навыков.",
   "settings.skills.copyFailed": "Не удалось скопировать навык.",
   "settings.skills.removeFailed": "Не удалось удалить навык.",
+  "settings.skills.prepackaged.title": "Предустановленные навыки удалены",
+  "settings.skills.prepackaged.description":
+    "Удалённые навыки не устанавливаются повторно автоматически. Восстановление переустановит: {skills}.",
+  "settings.skills.prepackaged.restore": "Восстановить предустановленные навыки",
+  "settings.skills.prepackaged.restoring": "Восстановление…",
   "settings.skills.delete.title": "Удалить навык",
   "settings.skills.delete.description":
     "Удалить «{name}»? Папка навыка будет удалена с диска. Это действие нельзя отменить.",

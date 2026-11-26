@@ -5487,6 +5487,11 @@ const enUS: Record<string, string> = {
   "settings.skills.removedFromCommon": "Removed from common skills.",
   "settings.skills.copyFailed": "Failed to copy skill.",
   "settings.skills.removeFailed": "Failed to remove skill.",
+  "settings.skills.prepackaged.title": "Prepackaged skills were removed",
+  "settings.skills.prepackaged.description":
+    "Removed skills are not reinstalled automatically. Restoring will reinstall: {skills}.",
+  "settings.skills.prepackaged.restore": "Restore prepackaged skills",
+  "settings.skills.prepackaged.restoring": "Restoring…",
   "settings.skills.delete.title": "Delete skill",
   "settings.skills.delete.description":
     'Delete "{name}"? This removes the skill folder from disk and cannot be undone.',
