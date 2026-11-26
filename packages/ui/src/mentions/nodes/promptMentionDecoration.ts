@@ -97,20 +97,20 @@ export function decoratePromptMention(
         ? MCP_TOOL_MENTION_ICON_NODE
         : category === "builtin-tools"
           ? BUILTIN_TOOL_MENTION_ICON_NODE
-      : category === "subagents"
-        ? SUBAGENT_MENTION_ICON_NODE
-        : category === "sessions"
-          ? SESSION_MENTION_ICON_NODE
-          : category === "whiteboards"
-            ? WHITEBOARD_MENTION_ICON_NODE
-            : category === "elements"
-              ? ELEMENT_MENTION_ICON_NODE
-              : command === "goal"
-                ? GOAL_COMMAND_MENTION_ICON_NODE
-                : command === "workflow"
-                  ? WORKFLOW_COMMAND_MENTION_ICON_NODE
-                  : command === "compact"
-                    ? COMPACT_COMMAND_MENTION_ICON_NODE
-                    : COMMAND_MENTION_ICON_NODE;
+          : category === "subagents"
+            ? SUBAGENT_MENTION_ICON_NODE
+            : category === "sessions"
+              ? SESSION_MENTION_ICON_NODE
+              : category === "whiteboards"
+                ? WHITEBOARD_MENTION_ICON_NODE
+                : category === "elements"
+                  ? ELEMENT_MENTION_ICON_NODE
+                  : command === "goal"
+                    ? GOAL_COMMAND_MENTION_ICON_NODE
+                    : command === "workflow"
+                      ? WORKFLOW_COMMAND_MENTION_ICON_NODE
+                      : command === "compact"
+                        ? COMPACT_COMMAND_MENTION_ICON_NODE
+                        : COMMAND_MENTION_ICON_NODE;
   setMask(dom, icon);
 }
