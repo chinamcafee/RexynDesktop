@@ -613,6 +613,13 @@ export interface RemoteSessionReconnectedEvent {
 export interface EmbeddedBrowserOpenUrlRequest {
   url: string;
   disposition: "default" | "foreground-tab" | "background-tab" | "new-window" | "other";
+  /**
+   * 同一个 URL 已经在面板里时只激活、不再开新标签。
+   *
+   * 控制台任务会重复要求打开同一个页面（attach 复活、用户再次点「接管云」），
+   * 每次都新建标签只会得到一排一模一样的登录页。
+   */
+  reuseExistingTab?: boolean;
   /** 触发 popup 的 browser-use tab 归属；旧版事件缺失时由 renderer 按当前 scope 兼容处理。 */
   workspaceKey?: string;
   remoteSessionId?: string;

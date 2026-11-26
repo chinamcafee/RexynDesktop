@@ -1165,7 +1165,13 @@ export function App({
     const open = (payload: RexynConsoleOpenRequest) => {
       if (!payload?.url) return;
       setWorkspaceMainView("chat");
-      handleOpenBrowserUrl({ url: payload.url, disposition: "foreground-tab" });
+      // 同一个控制台会被 attach 再要一次（任务复活、重复点接管），按 URL 复用标签，
+      // 不要开出一排一模一样的登录页。
+      handleOpenBrowserUrl({
+        url: payload.url,
+        disposition: "foreground-tab",
+        reuseExistingTab: true,
+      });
     };
     const off = api.onConsoleOpen(open);
     void api.drainConsoleOpens?.().then((pending) => pending.forEach(open)).catch(() => {});
