@@ -58,11 +58,13 @@ import { ZCODE_PRODUCT_DOCS_URL } from "@/lib/productDocs.js";
 import { resolveTheme } from "@/useTheme.js";
 import { WorkspaceShellLayout } from "@/app-shell/WorkspaceShellLayout.js";
 import {
+  REXYN_KKREPO_DEPLOY_VIBE_PROMPT,
   REXYN_PROJECT_CREATE_VIBE_MENTION,
   REXYN_PROJECT_CREATE_VIBE_PROMPT,
   REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
 } from "@/rexyn/creationPrompt.js";
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
+import { useRexynBindingStore } from "@/rexyn/bindingStore.js";
 import { useAppChromeState } from "@/app-shell/useAppChromeState.js";
 import { useWorkspaceSessionReload } from "@/app-shell/useWorkspaceSessionReload.js";
 import { useWorkspaceShellLifecycle } from "@/app-shell/useWorkspaceShellLifecycle.js";
@@ -962,6 +964,14 @@ export function App({
     preserveNextSettingsExit();
     setWorkspaceMainView("rexyn");
   }, [preserveNextSettingsExit]);
+  // Application menu → "RexynOps 运维". The menu lives in the main process, the
+  // view lives here, so the only shared thing is this one-shot event.
+  useEffect(() => {
+    return window.rexyn?.onOpenOps?.(() => {
+      preserveNextSettingsExit();
+      setWorkspaceMainView("rexyn");
+    });
+  }, [preserveNextSettingsExit]);
   const handleSelectRexynProject = useCallback(
     (project: { id: string; name: string; workspace_path?: string }) => {
       setActiveRexynProjectId(project.id);
@@ -980,17 +990,23 @@ export function App({
     },
     [activeRexynProjectId],
   );
+  /**
+   * 侧栏项目卡上的「+」= 在该项目里新开一个空会话。
+   *
+   * 不预置提示词：自动发一条泛化指令既消耗模型额度，也把「新建会话」变成
+   * 一次未经确认的运维对话。会话落到项目 workspace，因此会聚合回项目卡。
+   */
   const handleOpenRexynProjectVibe = useCallback(
     (project: DeploymentProject) => {
       setActiveRexynProjectId(project.id);
       setActiveRexynProjectWorkspace(project.workspace_path ?? "");
+      setRexynCreateMode("k3s");
       preserveNextSettingsExit();
       setWorkspaceMainView("chat");
       handleCreateTaskIfWritable({
         ...(project.workspace_path
           ? { targetWorkspace: { workspacePath: project.workspace_path } }
           : {}),
-        initialPrompt: `在部署项目「${project.name}」中继续 Vibe 运维。先确认当前目标与只读诊断，再进行最小变更；所有 L2+ 变更必须生成计划并等待人工审批。`,
         rexynPhase: "ops",
       });
     },
@@ -1018,19 +1034,27 @@ export function App({
       mention?: import("@/store/zcodeSessionStoreTypes.js").ComposerMentionPrefill,
       phase?: import("@/rexyn/phases.js").RexynPhase,
       skillMentions?: string[],
+      options?: {
+        bindProject?: boolean;
+        workspace?: { workspacePath: string; workspaceIdentity?: string };
+      },
     ) => {
       preserveNextSettingsExit();
       setWorkspaceMainView("chat");
+      // kkRepo 这类独立会话必须落在 conversation 工作区：绑到项目 workspace 后，
+      // 一旦切项目它就会被当成该项目的会话，历史里再也找不回来。
+      const bindProject = options?.bindProject !== false && Boolean(activeRexynProjectWorkspace);
+      const workspace =
+        options?.workspace ??
+        (bindProject && activeRexynProjectWorkspace
+          ? { workspacePath: activeRexynProjectWorkspace }
+          : undefined);
       onCreateTask({
         initialPrompt: prompt,
         ...(mention ? { initialPromptMention: mention } : {}),
         ...(skillMentions?.length ? { initialPromptSkillMentions: skillMentions } : {}),
         ...(phase ? { rexynPhase: phase } : {}),
-        ...(activeRexynProjectWorkspace
-          ? {
-              targetWorkspace: { workspacePath: activeRexynProjectWorkspace },
-            }
-          : {}),
+        ...(workspace ? { targetWorkspace: workspace } : {}),
       });
     },
     [activeRexynProjectId, activeRexynProjectWorkspace, onCreateTask, preserveNextSettingsExit],
@@ -1045,6 +1069,45 @@ export function App({
       REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
     );
   }, [handleStartRexynVibe, preserveNextSettingsExit]);
+  /**
+   * 「部署 kkRepo」入口。
+   *
+   * 与“创建部署项目”分开：kkRepo 是第 4 层的一个 recipe，装机链路自己会买机器
+   * 或接管已有实例，不需要先有 DeploymentProject。按 ops 阶段开一个普通会话，
+   * 提示词里写死工具顺序与付费确认点。
+   */
+  const [rexynCreateMode, setRexynCreateMode] = useState<"k3s" | "kkrepo">("k3s");
+  const handleDeployRexynKkRepo = useCallback(() => {
+    setRexynCreateMode("kkrepo");
+    setActiveRexynProjectId("");
+    setActiveRexynProjectWorkspace("");
+    const start = (workspace?: { workspacePath: string; workspaceIdentity?: string }) => {
+      handleStartRexynVibe(REXYN_KKREPO_DEPLOY_VIBE_PROMPT, undefined, "ops", undefined, {
+        bindProject: false,
+        ...(workspace ? { workspace } : {}),
+      });
+    };
+    if (!onResolveConversationWorkspace) {
+      start();
+      return;
+    }
+    // 显式落到 conversation 工作区：侧栏的「独立会话」按 workspace 归属分组，
+    // 只有真正不在任何项目目录下，切项目后它才会留在列表里。
+    void onResolveConversationWorkspace()
+      .then((target) => start(target))
+      .catch(() => start());
+  }, [handleStartRexynVibe, onResolveConversationWorkspace]);
+  const handleSelectRexynCreateMode = useCallback(
+    (mode: "k3s" | "kkrepo") => {
+      if (mode === "kkrepo") {
+        handleDeployRexynKkRepo();
+        return;
+      }
+      setRexynCreateMode("k3s");
+      handleOpenRexynCreateProject();
+    },
+    [handleDeployRexynKkRepo, handleOpenRexynCreateProject],
+  );
   const handleOpenRexynConsole = useCallback(
     (url: string) => {
       // The Browser side pane is owned by the chat/workbench view; switch there
@@ -1054,7 +1117,60 @@ export function App({
     },
     [handleOpenBrowserUrl],
   );
+  /**
+   * 切换部署项目 = 开新会话。
+   *
+   * 不把当前对话改绑到另一个项目：两个环境的事实混在一起，比多开一个会话贵得多。
+   * 目标目录就是项目自己的 workspace，文件保险箱与它是同一个根。
+   */
+  const handleStartRexynProjectSession = useCallback(
+    (project: DeploymentProject) => {
+      setActiveRexynProjectId(project.id);
+      setActiveRexynProjectWorkspace(project.workspace_path ?? "");
+      preserveNextSettingsExit();
+      setWorkspaceMainView("chat");
+      handleCreateTaskIfWritable({
+        ...(project.workspace_path
+          ? { targetWorkspace: { workspacePath: project.workspace_path } }
+          : {}),
+        rexynPhase: "ops",
+      });
+    },
+    [handleCreateTaskIfWritable, preserveNextSettingsExit],
+  );
+  /**
+   * 选择文件夹只记录路径，不直接建项目。
+   *
+   * 项目元数据（环境、云厂商、资源）必须由 Vibe 的选项卡片确认，表单无法表达；
+   * 这里把路径写进创建提示词并开一个绑定该目录的会话，由 $rexyn-project-create 走完流程。
+   */
+  const handleChooseRexynVaultFolder = useCallback(async () => {
+    let path: string | null = null;
+    try {
+      path = await platform.selectDirectory();
+    } catch {
+      return;
+    }
+    if (!path) return;
+    setActiveRexynProjectId("");
+    setActiveRexynProjectWorkspace(path);
+    preserveNextSettingsExit();
+    setWorkspaceMainView("chat");
+    handleCreateTaskIfWritable({
+      targetWorkspace: { workspacePath: path },
+      initialPrompt: `${REXYN_PROJECT_CREATE_VIBE_PROMPT}\n\n文件保险箱路径（已选定）：${path}\n请以该目录作为新部署项目的保险箱根目录，不要另建目录。`,
+      initialPromptMention: REXYN_PROJECT_CREATE_VIBE_MENTION,
+      initialPromptSkillMentions: REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
+      rexynPhase: "project-create",
+    });
+  }, [handleCreateTaskIfWritable, platform, preserveNextSettingsExit]);
   const handleCreateRexynTask = useCallback(() => {
+    // 「新建任务」沿用当前选中的模板：已经切到 kkRepo 时再弹 K3s 提示词，
+    // 用户会以为开关没生效。
+    if (rexynCreateMode === "kkrepo") {
+      handleDeployRexynKkRepo();
+      return;
+    }
     preserveNextSettingsExit();
     setWorkspaceMainView("chat");
     if (activeRexynProjectWorkspace) {
@@ -1071,7 +1187,19 @@ export function App({
       initialPromptSkillMentions: REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
       rexynPhase: "project-create",
     });
-  }, [activeRexynProjectWorkspace, handleCreateTaskIfWritable, preserveNextSettingsExit]);
+  }, [
+    activeRexynProjectWorkspace,
+    handleCreateTaskIfWritable,
+    handleDeployRexynKkRepo,
+    preserveNextSettingsExit,
+    rexynCreateMode,
+  ]);
+  // 未绑定部署项目的会话不允许发送：状态与选择器的红色描边同源。
+  useEffect(() => {
+    useRexynBindingStore
+      .getState()
+      .setBound(Boolean(activeRexynProjectId || activeRexynProjectWorkspace));
+  }, [activeRexynProjectId, activeRexynProjectWorkspace]);
   useEffect(() => {
     if (!workspaceAbsPath) return;
     const rexyn = (window as Window & {
@@ -1423,6 +1551,10 @@ export function App({
             rexynActive={workspaceMainView === "rexyn"}
             activeRexynProjectId={activeRexynProjectId}
             onSelectRexynProject={handleSelectRexynProject}
+            onStartRexynProjectSession={handleStartRexynProjectSession}
+            onChooseRexynVaultFolder={handleChooseRexynVaultFolder}
+            rexynCreateMode={rexynCreateMode}
+            onSelectRexynCreateMode={handleSelectRexynCreateMode}
             onOpenRexynProjectVibe={handleOpenRexynProjectVibe}
             onPurchaseRexynCluster={handlePurchaseRexynCluster}
             onStartRexynVibe={handleStartRexynVibe}

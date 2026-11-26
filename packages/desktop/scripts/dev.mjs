@@ -140,6 +140,15 @@ const nestedSandbox =
         process.env.CODEBUDDY_TOYBOX_SANDBOX_PROFILE,
     ));
 const electronArgs = ["."];
+// A development build shares Chromium's user-data dir with the installed app by
+// default. When both run, the second one loses the single-instance race and
+// exits 0 before creating a window — indistinguishable from "Electron is
+// broken". Set REXYN_DEV_USER_DATA_DIR to give the dev build its own profile.
+const devUserDataDir = process.env.REXYN_DEV_USER_DATA_DIR?.trim();
+if (devUserDataDir) {
+  electronArgs.push(`--user-data-dir=${devUserDataDir}`);
+  console.log(`[dev] Using isolated user-data-dir: ${devUserDataDir}`);
+}
 if (nestedSandbox) {
   electronArgs.push("--no-sandbox");
   console.log("[dev] Nested sandbox detected: launching Electron with --no-sandbox");

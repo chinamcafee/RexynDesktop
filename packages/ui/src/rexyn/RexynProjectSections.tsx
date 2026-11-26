@@ -3,6 +3,7 @@ import {
   Cloud,
   MessageSquare,
   MoreHorizontal,
+  Package,
   Pencil,
   Plus,
   RefreshCw,
@@ -29,6 +30,9 @@ import type {
 import { cn } from "@/components/lib/utils.js";
 
 export type { DeploymentProject } from "@/rexyn/useDeploymentProjects.js";
+
+/** 独立会话分组在 expanded 集合里的 key；不会和项目 id 冲突。 */
+const STANDALONE_GROUP_ID = "__rexyn-standalone__";
 
 function envTone(environment: string): string {
   switch (environment) {
@@ -169,6 +173,33 @@ export function RexynProjectSections({
     return map;
   }, [tasks]);
 
+  /**
+   * 不属于任何部署项目的会话。
+   *
+   * kkRepo 这类“独立部署”没有 DeploymentProject，但同样是一次 Vibe 任务；
+   * 不列出来，切到项目会话后就再也切不回去。判定用 workspace 归属而不是标题，
+   * 因为标题用户可以随时改。
+   */
+  const standaloneTasks = useMemo(() => {
+    const projectWorkspaces = new Set(
+      projects.map((project) => project.workspace_path).filter((path): path is string => Boolean(path)),
+    );
+    const claimedSessions = new Set(
+      projects
+        .map((project) => project.source_session_id)
+        .filter((id): id is string => Boolean(id)),
+    );
+    return tasks
+      .filter(
+        (task) =>
+          !task.archived &&
+          Boolean(task.workspacePath) &&
+          !projectWorkspaces.has(task.workspacePath) &&
+          !claimedSessions.has(task.taskId),
+      )
+      .sort((left, right) => right.updatedAt - left.updatedAt);
+  }, [projects, tasks]);
+
   const tasksBySessionId = useMemo(() => {
     const map = new Map<string, ProjectTask>();
     for (const task of tasks) {
@@ -204,8 +235,13 @@ export function RexynProjectSections({
   return (
     <div className="flex flex-col gap-3 px-2 py-3">
       <div className="flex items-center justify-between px-1">
-        <span className="text-[11px] uppercase tracking-wide text-foreground-subtle">
+        <span className="flex items-center gap-1.5 text-[11px] tracking-wide text-foreground-subtle uppercase">
           部署项目
+          {projects.length > 0 ? (
+            <span className="rounded-full bg-surface px-1.5 py-0.5 text-[10px] leading-none text-foreground-subtlest">
+              {projects.length}
+            </span>
+          ) : null}
         </span>
         <div className="flex items-center gap-1">
           <Button
@@ -242,13 +278,16 @@ export function RexynProjectSections({
 
       {projects.length === 0 && !error ? (
         <div className="rounded-lg border border-dashed border-border px-3 py-4 text-xs leading-relaxed text-foreground-subtle">
-          还没有部署项目。创建后，项目与它下面的 Vibe 会话会出现在同一份列表里。
+          还没有部署项目。创建后，它的会话会聚合在这里。
         </div>
       ) : null}
 
       {groups.map((group) => (
         <div key={group.applicationID} className="flex flex-col gap-1.5">
-          <div className="px-1 text-xs font-medium text-foreground">{group.name}</div>
+          {/* 没有应用分组时，逐个项目重复一行「未分组」只是噪声。 */}
+          {applications.length > 0 ? (
+            <div className="px-1 text-xs font-medium text-foreground">{group.name}</div>
+          ) : null}
           {group.projects.map((project) => {
             const provider = getCloudProvider(project.provider);
             const resourceSummary = summarizeResources(project.resources);
@@ -296,12 +335,12 @@ export function RexynProjectSections({
                     </span>
                   </button>
                   {onOpenVibe ? (
-                    <ControlHintTooltip title="在项目中新建 Vibe 任务">
+                    <ControlHintTooltip title="在项目中新建会话">
                       <Button
                         variant="ghost"
                         size="icon-sm"
                         className="shrink-0 text-foreground-subtle hover:text-foreground"
-                        aria-label={`在部署项目「${project.name}」中新建 Vibe 任务`}
+                        aria-label={`在部署项目「${project.name}」中新建会话`}
                         onClick={() => onOpenVibe(project)}
                       >
                         <MessageSquare className="size-3.5" aria-hidden="true" />
@@ -363,7 +402,7 @@ export function RexynProjectSections({
                 <div className="border-t border-border/60 px-1 py-1">
                   {projectTasks.length === 0 ? (
                     <p className="px-2 py-1 text-[10px] text-foreground-subtle">
-                      还没有 Vibe 会话
+                      还没有会话
                     </p>
                   ) : (
                     visibleTasks.map((task) => (
@@ -405,6 +444,62 @@ export function RexynProjectSections({
           })}
         </div>
       ))}
+
+      {standaloneTasks.length > 0 ? (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between px-1">
+            <span className="flex items-center gap-1.5 text-[11px] tracking-wide text-foreground-subtle uppercase">
+              <Package className="size-3.5" aria-hidden="true" />
+              独立会话
+            </span>
+            <span className="rounded-full bg-surface px-1.5 py-0.5 text-[10px] leading-none text-foreground-subtlest">
+              {standaloneTasks.length}
+            </span>
+          </div>
+          <div className="rounded-xl border border-border/70 bg-surface/40">
+            <p className="px-3 pt-2 pb-1 text-[10px] leading-relaxed text-foreground-subtle">
+              未绑定部署项目（例如从零部署 kkRepo），切换项目不会丢失。
+            </p>
+            <div className="px-1 py-1">
+              {(expanded.has(STANDALONE_GROUP_ID)
+                ? standaloneTasks
+                : standaloneTasks.slice(0, 5)
+              ).map((task) => (
+                <ProjectTaskRow
+                  key={JSON.stringify([
+                    task.hostId,
+                    task.workspaceIdentity?.trim() || task.workspacePath,
+                    task.taskId,
+                  ])}
+                  task={task}
+                  onSelect={onSelectTask ?? (() => undefined)}
+                  refresh={refreshTasks}
+                  variant="default"
+                  showFiles={false}
+                />
+              ))}
+              {standaloneTasks.length > 5 ? (
+                <button
+                  type="button"
+                  className="w-full rounded-md px-2 py-1 text-left text-[10px] text-foreground-subtle hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  onClick={() =>
+                    setExpanded((current) => {
+                      const next = new Set(current);
+                      if (next.has(STANDALONE_GROUP_ID)) next.delete(STANDALONE_GROUP_ID);
+                      else next.add(STANDALONE_GROUP_ID);
+                      return next;
+                    })
+                  }
+                >
+                  {expanded.has(STANDALONE_GROUP_ID)
+                    ? "收起会话"
+                    : `显示全部 ${standaloneTasks.length} 个会话`}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {editProject ? (
         <RexynProjectDialog

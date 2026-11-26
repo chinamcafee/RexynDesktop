@@ -10,7 +10,7 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
-import { GripHorizontal, LoaderCircle } from "lucide-react";
+import { GripHorizontal, LoaderCircle, Package, Server } from "lucide-react";
 import { TID_APP_HEADER } from "@zcode/shared/test-ids";
 // 保活：workspace tab 真正关闭时，按 workspaceKey 回收 side pane terminal 的常驻 PTY/xterm。
 // 对称下侧 Terminal.tsx 的 openWorkspaceKeys 回收。
@@ -71,6 +71,8 @@ import type {
 import { AutomationsMainBreadcrumbFrame } from "@/settings/AutomationsMainBreadcrumbFrame.js";
 import { PluginStorePage } from "@/settings/PluginStorePage.js";
 import { RexynOpsPage } from "@/rexyn/RexynOpsPage.js";
+import { RexynProjectComposerMenu } from "@/rexyn/RexynProjectComposerMenu.js";
+import { useDeploymentProjects } from "@/rexyn/useDeploymentProjects.js";
 import { TaskFindDialog } from "@/quickpick/TaskFindDialog.js";
 import { WebRemoteControlMobileShell } from "@/WebRemoteControlMobileShell.js";
 import { resolveTopOverlayLeadingPaddingClass, WorkspaceHeader } from "@/WorkspaceHeader.js";
@@ -324,6 +326,10 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   rexynActive,
   activeRexynProjectId,
   onSelectRexynProject,
+  onStartRexynProjectSession,
+  onChooseRexynVaultFolder,
+  rexynCreateMode,
+  onSelectRexynCreateMode,
   onOpenRexynProjectVibe,
   onPurchaseRexynCluster,
   onStartRexynVibe,
@@ -1927,102 +1933,76 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     ],
   );
   useManagedWorktreeSettlements(handleWorktreeSettlement);
+  // 部署项目是会话归属的唯一维度：选择器、RexynOps 页与任务绑定必须读同一份列表。
+  const deployment = useDeploymentProjects();
   const draftComposerHeader = useMemo(
     () => (
-      <>
-        <ProjectComposerMenu
-          showEditProject
-          workspacePath={workspaceAbsPath}
-          workspaceIdentity={workspaceIdentity}
-          compactForRemoteControl={isWebRemoteControlShell}
-          onCreateTask={handleCreateTaskInChat}
-          onSelectConversationWorkspace={handleSelectConversationWorkspace}
-          allowRemoteWorkspace={allowRemoteWorkspace}
-          onOpenRemoteWorkspace={onOpenRemoteWorkspace}
-          onConnectRemote={onConnectRemote}
-          onCancelRemote={onCancelRemoteProject}
+      <div className="flex min-w-0 items-center gap-1.5">
+        {/* 两种新建模板并列，默认 K3s。切换会重开一个草稿：提示词是整段模板，
+            在草稿里改字不如下一次选对。 */}
+        <div
+          role="group"
+          aria-label="新建任务类型"
+          className="flex h-7 shrink-0 items-center gap-0.5 rounded-full border border-border/70 bg-surface/50 p-0.5"
         >
-          {isOfficeMode && !isWebRemoteControlShell ? (
-            <WorkspacePluginPreview
-              onOpen={handleOpenPluginStore}
-              onSelectPlugin={handleSelectComposerPlugin}
-              workspacePath={workspaceAbsPath}
-              workspaceIdentity={workspaceIdentity}
-              remoteSessionId={workspaceRemoteSessionId ?? undefined}
-            />
-          ) : !isOfficeMode &&
-            activeWorkspacePurpose === "project" &&
-            draftWorktree &&
-            draftProjectId ? (
-            // worktree 模式：分支只决定新 worktree 的起点，不切换主目录（§3.2）。
-            <WorktreeBranchPicker
-              projectId={draftProjectId}
-              selectedRef={draftWorktree.ref}
-              // Bug 原因：这里曾用 branchName ?? "HEAD"，GitBranchSwitcher 用 resolveGitBranchTriggerLabel；
-              // 游离 HEAD 时一个显示"HEAD"、一个显示"游离 HEAD"，勾选 worktree 时胶囊文字和宽度跳变（WT-34）。
-              currentBranchLabel={resolveGitBranchTriggerLabel({
-                headRefType: gitState.summary.headRefType,
-                currentBranchName: gitState.summary.branchName ?? null,
-                detachedLabel: intl.formatMessage({ id: "git.head.detached" }),
-                fallbackLabel: intl.formatMessage({ id: "git.branchSwitcher.label" }),
-              })}
-              onSelect={draftWorktreeCallbacks.onSelect}
-              // Bug 原因：两个分支胶囊的外层间距不同（px-1 pt-2 与 px-0 pt-0），勾选 worktree 时
-              // composer 头部变高 4px、复选框右移 8px，看起来抖动。两者使用同一外层间距。
-              className="px-0 pt-0"
-            />
-          ) : !isOfficeMode && activeWorkspacePurpose === "project" ? (
-            <GitBranchSwitcher
-              workspacePath={workspaceAbsPath}
-              gitSummary={gitState.summary}
-              dirtyFileCount={gitDirtyFileCount}
-              onRefreshGit={handleRefreshGit}
-              compactForRemoteControl={isWebRemoteControlShell}
-              className="px-0 pt-0"
-              popoverClassName="w-72"
-              branchListClassName="max-h-48"
-              // Bugfix（旧注释保真）：输入框区域在底部，Radix 碰撞避让会把分支菜单翻到下方。
-              // 这里锁定上方弹出，避免菜单遮挡输入区并保持操作方向稳定。
-              avoidPopoverCollisions={false}
-            />
-          ) : null}
-        </ProjectComposerMenu>
-        {/* worktree 复选框固定贴在头部最右端（docs/git/worktree.md §3.2）：渲染在项目菜单之后，
-            ml-auto 吃掉中间剩余空间。高度跟随其他胶囊的 h-7，避免三个 hover 容器高度不一致。 */}
-        {worktreeEligible && worktreeSupport.visible ? (
-          <WorktreeToggle
-            className="ml-auto"
-            checked={Boolean(draftWorktree)}
-            disabled={!worktreeSupport.available}
-            onCheckedChange={draftWorktreeCallbacks.onCheckedChange}
+          {(
+            [
+              { mode: "k3s" as const, label: "K3s 集群", icon: Server, hint: "新建部署项目：选云厂商与计算资源，引导 K3s" },
+              { mode: "kkrepo" as const, label: "kkRepo 制品源", icon: Package, hint: "从零部署 kkRepo：买机/接管 → 安装 → 登记制品源（独立会话）" },
+            ]
+          ).map((item) => {
+            const active = rexynCreateMode === item.mode;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.mode}
+                type="button"
+                title={item.hint}
+                aria-pressed={active}
+                onClick={() => onSelectRexynCreateMode(item.mode)}
+                className={cn(
+                  "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] whitespace-nowrap transition-colors",
+                  "outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                  active
+                    ? "bg-selected font-medium text-foreground shadow-sm"
+                    : "text-foreground-subtle hover:bg-hover hover:text-foreground",
+                )}
+              >
+                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+        {rexynCreateMode === "kkrepo" ? (
+          // 独立会话不归属任何部署项目：这里不再显示项目选择器，避免“选了也没用”。
+          <span className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[11px] text-foreground-subtle">
+            <span className="size-1.5 rounded-full bg-cyan-500/70" aria-hidden="true" />
+            独立会话
+          </span>
+        ) : (
+          <RexynProjectComposerMenu
+            projects={deployment.projects}
+            activeProjectId={activeRexynProjectId}
+            loading={deployment.projects.length === 0}
+            error={deployment.error}
+            // 未绑定项目、且当前还是默认会话目录时，明确标红：发给谁必须先说清楚。
+            invalid={!activeRexynProjectId && activeWorkspacePurpose !== "project"}
+            onSelectProject={onStartRexynProjectSession}
+            onChooseVaultFolder={() => void onChooseRexynVaultFolder()}
           />
-        ) : null}
-      </>
+        )}
+      </div>
     ),
     [
-      isOfficeMode,
-      workspaceRemoteSessionId,
-      handleOpenPluginStore,
-      handleSelectComposerPlugin,
-      allowRemoteWorkspace,
+      deployment.projects,
+      deployment.error,
+      activeRexynProjectId,
       activeWorkspacePurpose,
-      gitDirtyFileCount,
-      gitState.summary,
-      handleRefreshGit,
-      handleSelectConversationWorkspace,
-      handleCreateTaskInChat,
-      isWebRemoteControlShell,
-      onOpenRemoteWorkspace,
-      onConnectRemote,
-      onCancelRemoteProject,
-      workspaceAbsPath,
-      workspaceIdentity,
-      worktreeEligible,
-      worktreeSupport.available,
-      worktreeSupport.visible,
-      draftWorktree,
-      draftProjectId,
-      draftWorktreeCallbacks,
+      onStartRexynProjectSession,
+      onChooseRexynVaultFolder,
+      rexynCreateMode,
+      onSelectRexynCreateMode,
     ],
   );
   const handleV4SessionDeleted = useCallback(() => {
@@ -3049,9 +3029,13 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                           <main className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-gutter:stable]">
                             <RexynOpsPage
                               projectId={activeRexynProjectId}
+                              activeTaskId={activeTaskId ?? undefined}
                               onStartVibe={onStartRexynVibe}
                               onOpenCreateProject={onOpenCreateRexynProject}
                               onOpenBrowser={onOpenRexynConsole}
+                              onOpenSession={handleSelectTaskInChat}
+                              onCreateSession={onStartRexynProjectSession}
+                              onSelectProject={onSelectRexynProject}
                             />
                           </main>
                         ) : (

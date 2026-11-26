@@ -241,6 +241,18 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   rexynActive: boolean;
   activeRexynProjectId: string;
   onSelectRexynProject: (project: import("@/rexyn/RexynProjectSections.js").DeploymentProject) => void;
+  /** 切换部署项目并开一个绑定该项目 workspace 的新会话（不跳转到 RexynOps）。 */
+  onStartRexynProjectSession: (
+    project: import("@/rexyn/RexynProjectSections.js").DeploymentProject,
+  ) => void;
+  /** 选择文件夹作为待建部署项目的保险箱路径；只开创建会话，不直接建项目。 */
+  onChooseRexynVaultFolder: () => void | Promise<void>;
+  /**
+   * 新建会话的两种模板：K3s 集群（部署项目）与 kkRepo（独立会话）。
+   * 两者是并列的入口，不是“创建项目”的子步骤。
+   */
+  rexynCreateMode: "k3s" | "kkrepo";
+  onSelectRexynCreateMode: (mode: "k3s" | "kkrepo") => void;
   onOpenRexynProjectVibe: (
     project: import("@/rexyn/RexynProjectSections.js").DeploymentProject,
   ) => void;
