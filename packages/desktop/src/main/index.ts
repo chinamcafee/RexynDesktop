@@ -127,6 +127,7 @@ import { createRendererActionTraceExporter } from "./rendererActionTraceExporter
 import { registerRendererActionTraceIpc } from "./rendererActionTraceIpc.js";
 import { registerRexynBridgeIpc } from "./rexynBridgeIpc.js";
 import { startRexynConsoleExecutor } from "./rexynConsoleExecutor.js";
+import { installPrepackagedSkills, resolvePrepackagedSkillsRoot } from "./prepackagedSkills.js";
 import { createRendererActionTraceRollout } from "./rendererActionTraceRollout.js";
 import {
   resolveAppShutdownPolicy,
@@ -2509,6 +2510,23 @@ app.whenReady().then(async () => {
 
   registerAppControlNavigationIpc(ipcMain, (contents) => BrowserWindow.fromWebContents(contents));
   registerRexynBridgeIpc();
+  // 预打包技能：随包发布、首启安装到 ~/.agents/skills，之后就是可卸载的普通技能。
+  // 失败只记日志，不阻塞启动。
+  void installPrepackagedSkills({
+    packRoot: resolvePrepackagedSkillsRoot({
+      resourcesPath: process.resourcesPath,
+      appPath: app.getAppPath(),
+      moduleDir: import.meta.dirname,
+    }),
+    statePath: join(getAppConfigDir(), "prepackaged-skills.json"),
+    log: (message) => logger.info(`[prepackaged-skills] ${message}`),
+  })
+    .then((result) => {
+      if (result.installed.length || result.updated.length || result.removed.length) {
+        logger.info("[prepackaged-skills] reconciled", result);
+      }
+    })
+    .catch((error: unknown) => logger.warn("[prepackaged-skills] install failed", error));
   // Layer 2's browser/computer channel: the Bridge queues console tasks and this
   // process drives the window. It is a no-op until a task is queued.
   startRexynConsoleExecutor();

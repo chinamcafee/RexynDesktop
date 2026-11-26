@@ -171,13 +171,8 @@ describe("bundled dynamic-workflows skill", () => {
 
     // 双向对齐：技能目录里的每个文件都是必需资产（bundled-skills.ts 缺一拒绝整包），
     // 契约里也不得残留已不存在的文件（否则 stage/SEA 构建永远失败）。
-    // 技能包现在不止一个技能（Rexyn 的建项目/开通资源也在里面），
-    // 所以双向对齐按本技能前缀收敛，而不是要求整包恰好等于本技能的文件数。
-    const ownPrefix = `skills/${SKILL_NAME}/`;
-    const pinned = new Set(
-      BUNDLED_SKILL_PACK_REQUIRED_PATHS.filter((path) => path.startsWith(ownPrefix)),
-    );
-    for (const name of SKILL_FILES) expect(pinned).toContain(`${ownPrefix}${name}`);
+    const pinned = new Set(BUNDLED_SKILL_PACK_REQUIRED_PATHS);
+    for (const name of SKILL_FILES) expect(pinned).toContain(`skills/${SKILL_NAME}/${name}`);
     expect(pinned.size).toBe(SKILL_FILES.length);
   });
 

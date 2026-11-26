@@ -868,6 +868,13 @@ export default {
       from: "build/icon.png",
       to: "icon.png",
     },
+    {
+      // Rexyn 专用技能包（预打包技能）：随包发布，首启由主进程安装到 ~/.agents/skills。
+      // 它不是运行时内置技能：用户可以像普通技能一样卸载，卸载后不会被重新装上。
+      from: "resources/rexyn-skills",
+      to: "rexyn-skills",
+      filter: ["**/*"],
+    },
     ...(targetPlatform.os === "linux"
       ? [
           {

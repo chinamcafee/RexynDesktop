@@ -38,10 +38,6 @@ export const BUNDLED_SKILL_PACK_REQUIRED_PATHS = [
   `skills/${DYNAMIC_WORKFLOW_SKILL_NAME}/SKILL.md`,
   `skills/${DYNAMIC_WORKFLOW_SKILL_NAME}/patterns.md`,
   `skills/${DYNAMIC_WORKFLOW_SKILL_NAME}/examples.md`,
-  // Rexyn 的产品流程技能与 dynamic-workflows 同理：工具在 runtime 里，教模型用工具的
-  // 技能必须同样不可移除。少任何一个文件都拒绝整包，而不是装出一个点不动的技能。
-  "skills/rexyn-project-create/SKILL.md",
-  "skills/rexyn-compute-provision/SKILL.md",
 ] as const;
 
 /** 与 official-plugin-definitions 的 rootCandidates 同形，覆盖 monorepo src/dist、cli/dist 与桌面 resources/glm 布局。 */

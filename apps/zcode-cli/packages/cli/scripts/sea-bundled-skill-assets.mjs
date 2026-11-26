@@ -16,8 +16,6 @@ export const bundledSkillPackRequiredPaths = [
   "skills/dynamic-workflows/SKILL.md",
   "skills/dynamic-workflows/patterns.md",
   "skills/dynamic-workflows/examples.md",
-  "skills/rexyn-project-create/SKILL.md",
-  "skills/rexyn-compute-provision/SKILL.md",
 ];
 
 export const collectSeaBundledSkillAssets = async ({ root, stagingDirectory }) => {

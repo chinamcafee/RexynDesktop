@@ -9,16 +9,9 @@ enable/disable switch, cannot be uninstalled, and does not appear in the Setting
 or the composer's `$` skill picker. The runtime discovers its `skills/` directory as a
 `source: "bundled"`, `scope: "system"` skill root on every start.
 
-| Skill                    | Feature                                                    | Contract                                      |
-| ------------------------ | ---------------------------------------------------------- | --------------------------------------------- |
-| `dynamic-workflows`      | dynamic workflows (`/workflow`, `CreateWorkflow`)          | `docs/dynamic-workflow/authoring.md`          |
-| `rexyn-project-create`   | RexynOps 部署项目元数据（`RexynProjectCreate`）             | `docs/RexynOps-DevDocs/22-project-vault`      |
-| `rexyn-compute-provision`| 计算资源开通与集群引导（`RexynCloudPlan`/`RexynCloudExecute`）| `docs/RexynOps-DevDocs/19-provisioning`       |
-
-Rexyn 的两个技能曾经住在 `browser-use` 插件的 `skills/` 里。那是一个可停用、可卸载的官方
-插件，用户关掉它就会连建项目、开通资源的入口一起消失——和 2026-09-19 `/workflow` 消失是
-同一种事故形态。它们的产品工具由 CLI runtime 注册（`RexynProjectCreate` 等，见
-`desktopRuntimeEnv.ts`），所以技能正文也必须跟 runtime 同生命周期，放在这里。
+| Skill               | Feature                                           | Contract                             |
+| ------------------- | ------------------------------------------------- | ------------------------------------ |
+| `dynamic-workflows` | dynamic workflows (`/workflow`, `CreateWorkflow`) | `docs/dynamic-workflow/authoring.md` |
 
 ## How it reaches users
 
