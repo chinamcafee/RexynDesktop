@@ -69,8 +69,8 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `请在腾讯云从零部署一�
 
 1. 先用 AskUserQuestion 一次性确认：地域；计算资源来源（新购按量 / 新购包年包月 / 使用已有实例）；实例规格与系统盘；预算上限；SSH 方式（已有私钥路径 / 新建密钥 / 密码）。
 2. 凭据：已有 SecretId/SecretKey 就用 rexyn_cloud_save_key 保存并探活（会返回 api=READY/INVALID 与下一步）；没有密钥就走 rexyn_cloud_attach_console 接管控制台，用 api-access 剧本开子账号与密钥，人工步骤我会在窗口里完成，你再用 rexyn_cloud_task_advance 继续。
-3. 计算资源：新购先 rexyn_cloud_quote 报价 → 把金额读给我确认 → rexyn_cloud_approve → rexyn_cloud_buy；使用已有实例走 rexyn_cloud_instances 查列表 → rexyn_cloud_adopt 接管。拿到机器后必须 rexyn_machine_probe 探活，探活失败按 next_step 处理（安全组 22、公网 IP、SSH 用户）。
-4. 安装：用 rexyn_deploy_recipes 读取 kkrepo 的输入项 → rexyn_deploy_plan 生成计划（缺 SSH 私钥会停在 BLOCKED，把 next_steps 原样告诉我）→ 补齐后 rexyn_deploy_apply 执行，并用 rexyn_deploy_status 跟进步骤。
+3. 计算资源：新购先 rexyn_cloud_quote 报价 → 把金额读给我确认 → rexyn_cloud_approve → rexyn_cloud_buy；使用已有实例走 rexyn_cloud_instances 查列表 → rexyn_cloud_adopt 接管。拿到机器后必须 rexyn_machine_probe 探活，探活失败时按返回里的 next_step 字段处理（安全组 22、公网 IP、SSH 用户）。
+4. 安装：用 rexyn_deploy_recipes 读取 kkrepo 的输入项 → rexyn_deploy_plan 生成计划（缺 SSH 私钥会停在 BLOCKED，把 next_steps 列表原样告诉我）→ 补齐后 rexyn_deploy_apply 执行，并用 rexyn_deploy_status 跟进步骤。
 5. 收尾：告诉我 kkRepo 访问地址、管理员凭据存放位置、项目仓库命名（proj-<slug>-oci/helm/raw）、以及可复制的 registries.yaml 片段；最后提示我可以去「RexynOps → 制品源」做 S-1。
 
 约束：不要在未确认金额时调用 rexyn_cloud_buy；不要跳过探活直接装；安装脚本失败时保留实例并给出重试路径，不要重新买机器。`;
