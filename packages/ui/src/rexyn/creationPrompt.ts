@@ -17,7 +17,8 @@ const REXYN_COMPUTE_PROVISION_SKILL = "rexyn-compute-provision";
  */
 export const REXYN_CONVERSATION_RULES = `【对话约定】
 - 全程简体中文：你的每一段说明、思考摘要、进度汇报、报错解释都用中文；工具名、命令、代码、云产品名、URL 保持原文。不要因为系统提示是英文就改用英文。
-- 先权限、后调研：这条链路只依赖工具返回。缺云权限时第一件事是把登录窗口打开给我，不要先读仓库、列目录、翻历史会话或核对工具清单；这些前置工作在我登录之前一律不做。
+- 先权限、后调研：这条链路只依赖工具返回。缺云权限时第一件事是把控制台打开给我，不要先读仓库、列目录、翻历史会话或核对工具清单；这些前置工作在我登录之前一律不做。
+- 控制台授权（固定流程，所有 Rexyn 会话共用）：需要登录或授权云控制台时，先调 rexyn_cloud_attach_console。桌面会把控制台开在右侧「浏览器」面板，并返回 task.id；不要自己开新窗口、外部浏览器，也不要用纯文本问我要不要登录。页面打开后立刻用 AskUserQuestion 给我一个明确选择（header 用「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」和「稍后再说」）。我选「已完成授权」→ 用 task.id 调 rexyn_cloud_task_advance 再继续；我选「稍后再说」→ 停在当前步骤，不要重复开窗，也不要换别的方式。
 - 工具缺失即停：如果 rexyn_* 工具不在本会话（调用报未知工具/不存在），用一句话说明“本会话没有连上 RexynBridge MCP，请在「RexynOps → 接管云」确认 Bridge 在线后重开一个会话”，然后停下，不要用文件搜索或历史会话去猜工具是否存在。`;
 
 export const REXYN_PROJECT_CREATE_VIBE_MARKDOWN = buildSkillMentionMarkdown(
@@ -93,8 +94,8 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
 0. 云权限（放在第一位，做完这一步才做别的）：调 rexyn_cloud_vendors 看腾讯云状态。
    - status=READY：已有可用密钥，直接进第 1 步。
-   - 其它任何状态：立刻调 rexyn_cloud_attach_console（vendor_id=tencent，playbook_id=api-access）。它会打开内置控制台窗口并停在「登录」这一步，同时返回 task.id。然后停下来等我登录：不要问规格、不要读代码、不要试探其它工具。我说“登录好了/密钥有了”之后，用记下的 task.id 调 rexyn_cloud_task_advance 继续。
-   - 登录完成后同一剧本会自动建子账号、授最小权限、签发密钥并写入本地凭据库；任务结束前不要做别的事。若任务停在需要我手工补密钥的步骤，直接告诉我去哪创建，我贴给你后用 rexyn_cloud_save_key 保存并探活。
+   - 其它任何状态：按【对话约定】里的固定流程走——调 rexyn_cloud_attach_console（vendor_id=tencent）。控制台会开在右侧「浏览器」面板；随后用 AskUserQuestion 让我确认授权。我选「已完成授权」后，用返回的 task.id 调 rexyn_cloud_task_advance，再进第 1 步；我选「稍后再说」就停在这里，不要问规格、不要读代码、不要试探其它工具。
+   - 登录后如果账号里还没有 API 密钥：直接告诉我到「访问管理 → API 密钥管理」创建（面板里已经打开腾讯云），我贴给你后用 rexyn_cloud_save_key 保存并探活。不要替我点控制台，也不要假装密钥已经建好。
    - 例外：如果我已经在对话里直接给了 SecretId/SecretKey，用 rexyn_cloud_save_key 保存并探活，不要开控制台。
 1. 需求确认（拿到权限之后才问，且只问一次）：用 AskUserQuestion 一次性确认：地域；计算资源来源（新购按量 / 新购包年包月 / 使用已有实例）；实例规格与系统盘；预算上限；SSH 方式（已有私钥路径 / 新建密钥 / 密码）。
 2. 计算资源：新购先 rexyn_cloud_quote 报价 → 把金额读给我确认 → rexyn_cloud_approve → rexyn_cloud_buy；使用已有实例走 rexyn_cloud_instances 查列表 → rexyn_cloud_adopt 接管。拿到机器后必须 rexyn_machine_probe 探活，探活失败时按返回里的 next_step 字段处理（安全组 22、公网 IP、SSH 用户）。

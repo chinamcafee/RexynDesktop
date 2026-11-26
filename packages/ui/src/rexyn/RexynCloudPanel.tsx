@@ -259,7 +259,9 @@ export function RexynCloudPanel(): ReactElement {
     setError("");
     try {
       await bridge("/api/cloud/console/attach", "POST", { vendor_id: selected });
-      setNotice("已请求桌面接管控制台。请在弹出的窗口中登录，登录完成后回来点「我已完成」。");
+      setNotice(
+        "已请求打开控制台。页面会开在右侧「浏览器」面板里；登录并授权完成后回来点「我已完成」。",
+      );
       await refreshTasks();
     } catch (cause) {
       setError(errorText(cause));

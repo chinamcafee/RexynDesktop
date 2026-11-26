@@ -66,8 +66,8 @@ import {
   REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
 } from "@/rexyn/creationPrompt.js";
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
+import type { RexynConsoleOpenRequest } from "@/rexyn/bridge.js";
 import { useRexynBindingStore } from "@/rexyn/bindingStore.js";
-import { ensureVendorConsole } from "@/rexyn/cloudPreflight.js";
 import { useAppChromeState } from "@/app-shell/useAppChromeState.js";
 import { useWorkspaceSessionReload } from "@/app-shell/useWorkspaceSessionReload.js";
 import { useWorkspaceShellLifecycle } from "@/app-shell/useWorkspaceShellLifecycle.js";
@@ -1107,9 +1107,9 @@ export function App({
     rememberRexynCreateMode("kkrepo");
     setActiveRexynProjectId("");
     setActiveRexynProjectWorkspace("");
-    // 登录是这条链路唯一的硬前置，只有人能完成。会话一开就并行把控制台窗口打开，
-    // 模型进第一轮时用户已经在登录页上了；缺权限时也就不用先做别的调研。
-    void ensureVendorConsole("tencent");
+    // 控制台页面由模型第一次 attach 时打开：这一刻会话已经存在，标签页才归属
+    // 当前对话，登录态和后续 Browser Use 都落在同一个面板里。会话没开始就抢先
+    // 开窗，只会得到一条挂在旧会话上的标签页，还要额外解释「它为什么自己开了」。
     const start = (workspace?: { workspacePath: string; workspaceIdentity?: string }) => {
       handleStartRexynVibe(REXYN_KKREPO_DEPLOY_VIBE_PROMPT, undefined, "ops", undefined, {
         bindProject: false,
@@ -1147,6 +1147,30 @@ export function App({
     },
     [handleOpenBrowserUrl],
   );
+  /**
+   * 控制台任务要求开的页面，一律交给右侧「浏览器」面板。
+   *
+   * 主进程只发 URL：它不再自己 new 窗口，也不持有页面句柄。这样登录态留在面板
+   * 里，Browser Use 之后可以直接接管同一个标签页。事件可能早于 React 挂载，
+   * 所以挂载后再 drain 一次待取队列。
+   */
+  useEffect(() => {
+    const api = (window as Window & {
+      rexyn?: {
+        onConsoleOpen?: (callback: (payload: RexynConsoleOpenRequest) => void) => () => void;
+        drainConsoleOpens?: () => Promise<RexynConsoleOpenRequest[]>;
+      };
+    }).rexyn;
+    if (!api?.onConsoleOpen) return;
+    const open = (payload: RexynConsoleOpenRequest) => {
+      if (!payload?.url) return;
+      setWorkspaceMainView("chat");
+      handleOpenBrowserUrl({ url: payload.url, disposition: "foreground-tab" });
+    };
+    const off = api.onConsoleOpen(open);
+    void api.drainConsoleOpens?.().then((pending) => pending.forEach(open)).catch(() => {});
+    return off;
+  }, [handleOpenBrowserUrl]);
   /**
    * 切换部署项目 = 开新会话。
    *

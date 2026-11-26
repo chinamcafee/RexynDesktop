@@ -1,5 +1,6 @@
 import { BrowserWindow, ipcMain, net } from "electron";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
+import { drainPendingConsoleOpens } from "./rexynConsoleExecutor.js";
 
 const CONSOLE_CHANNEL = "rexyn:console:request";
 const OPEN_OPS_CHANNEL = "rexyn:open-ops";
@@ -26,6 +27,8 @@ let ipcRegistered = false;
 export function registerRexynBridgeIpc(): void {
   if (ipcRegistered) return;
   ipcRegistered = true;
+  // 渲染层挂载后主动取一次：窗口刚起时广播可能早于 React 的监听。
+  ipcMain.handle("rexyn:console:drain", () => drainPendingConsoleOpens());
   ipcMain.handle(CONSOLE_CHANNEL, async (_event, raw: unknown) => {
     const request = parseConsoleRequest(raw);
     if ("error" in request) {

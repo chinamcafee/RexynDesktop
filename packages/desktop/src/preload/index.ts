@@ -279,14 +279,34 @@ window.addEventListener("DOMContentLoaded", updateRendererProcessTitle, {
  * 凭据管理已迁移到 host process 的 ICredentialService，
  * 通过 MessagePort RPC 访问，不再经过此 bridge。
  */
+/** 与 main/rexynConsoleExecutor.ts 的 RexynConsoleOpenPayload 保持同形（preload 与 main 分开打包，不能直接 import）。 */
+interface RexynConsoleOpenPayload {
+  task_id: string;
+  vendor_id: string;
+  url: string;
+  title: string;
+}
+
 contextBridge.exposeInMainWorld("rexyn", {
   request: (input: { path: string; method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown }) =>
     ipcRenderer.invoke("rexyn:console:request", input),
-  onNavigate: (callback: (view: string) => void) => {
-    const listener = (_event: unknown, view: string) => callback(view);
-    ipcRenderer.on("rexyn:navigate", listener);
-    return () => ipcRenderer.removeListener("rexyn:navigate", listener);
+  onOpenOps: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on("rexyn:open-ops", listener);
+    return () => ipcRenderer.removeListener("rexyn:open-ops", listener);
   },
+  /**
+   * 控制台任务要求打开一个页面。main 只发 URL，不碰浏览器：真正的标签页由
+   * 渲染层开进右侧「浏览器」面板，这样登录态、可见性、后续 Browser Use 都在
+   * 同一处，不会再出现主进程私有的窗口。
+   */
+  onConsoleOpen: (callback: (payload: RexynConsoleOpenPayload) => void) => {
+    const listener = (_event: unknown, payload: RexynConsoleOpenPayload) => callback(payload);
+    ipcRenderer.on("rexyn:console:open", listener);
+    return () => ipcRenderer.removeListener("rexyn:console:open", listener);
+  },
+  drainConsoleOpens: (): Promise<RexynConsoleOpenPayload[]> =>
+    ipcRenderer.invoke("rexyn:console:drain"),
 });
 
 contextBridge.exposeInMainWorld("zcode", {

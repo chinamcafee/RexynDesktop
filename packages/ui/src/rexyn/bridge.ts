@@ -19,12 +19,23 @@ export interface RexynBridgeResponse {
   error?: string;
 }
 
+/** 主进程要求打开的控制台页面；标签页由渲染层开进右侧浏览器面板。 */
+export interface RexynConsoleOpenRequest {
+  task_id: string;
+  vendor_id: string;
+  url: string;
+  title: string;
+}
+
 declare global {
   interface Window {
     rexyn?: {
       request(input: RexynBridgeRequest): Promise<RexynBridgeResponse>;
       /** Menu → "RexynOps 运维" switches the main window to this view. */
       onOpenOps?: (callback: () => void) => () => void;
+      onConsoleOpen?: (callback: (payload: RexynConsoleOpenRequest) => void) => () => void;
+      /** 渲染层挂载后补取启动期间错过的打开请求。 */
+      drainConsoleOpens?: () => Promise<RexynConsoleOpenRequest[]>;
     };
   }
 }
