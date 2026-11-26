@@ -150,7 +150,10 @@ async function runTask(task: ConsoleTask): Promise<void> {
     }
     await report(task.id, {
       ok: false,
-      error: "AWAITING_OPERATOR: 请在控制台窗口完成登录，然后回到 RexynOps 点「我已完成」",
+      // 两个入口都要说清：Vibe 会话里没有「我已完成」按钮，用户只要说一声，
+      // 模型就会用 task.id 调 advance。
+      error:
+        "AWAITING_OPERATOR: 请在控制台窗口完成登录，然后在对话里说「登录好了」，或回到 RexynOps 点「我已完成」",
       current_url: contents.getURL(),
       title: contents.getTitle(),
     });
@@ -171,7 +174,7 @@ async function runTask(task: ConsoleTask): Promise<void> {
       }
       await report(task.id, {
         ok: false,
-        error: `AWAITING_OPERATOR: ${step.title}${step.expect ? `（确认：${step.expect}）` : ""}`,
+        error: `AWAITING_OPERATOR: ${step.title}${step.expect ? `（确认：${step.expect}）` : ""}；完成后在对话里说一声，或回 RexynOps 点「我已完成」`,
         current_url: contents.getURL(),
         title: contents.getTitle(),
       });
