@@ -67,6 +67,7 @@ import {
 } from "@/rexyn/creationPrompt.js";
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
 import { useRexynBindingStore } from "@/rexyn/bindingStore.js";
+import { ensureVendorConsole } from "@/rexyn/cloudPreflight.js";
 import { useAppChromeState } from "@/app-shell/useAppChromeState.js";
 import { useWorkspaceSessionReload } from "@/app-shell/useWorkspaceSessionReload.js";
 import { useWorkspaceShellLifecycle } from "@/app-shell/useWorkspaceShellLifecycle.js";
@@ -1106,6 +1107,9 @@ export function App({
     rememberRexynCreateMode("kkrepo");
     setActiveRexynProjectId("");
     setActiveRexynProjectWorkspace("");
+    // 登录是这条链路唯一的硬前置，只有人能完成。会话一开就并行把控制台窗口打开，
+    // 模型进第一轮时用户已经在登录页上了；缺权限时也就不用先做别的调研。
+    void ensureVendorConsole("tencent");
     const start = (workspace?: { workspacePath: string; workspaceIdentity?: string }) => {
       handleStartRexynVibe(REXYN_KKREPO_DEPLOY_VIBE_PROMPT, undefined, "ops", undefined, {
         bindProject: false,
