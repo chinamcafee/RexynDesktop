@@ -106,6 +106,9 @@ import {
   buildTaskSidePaneMemoryKey,
 } from "@/lib/taskSidePaneMemory.js";
 
+/** 新建会话模板：独立会话（kkRepo）没有部署项目，模式需要跨重启保留。 */
+const REXYN_CREATE_MODE_KEY = "rexyn.createMode";
+
 const EMPTY_REMOTE_WORKSPACE_RECOVERY_BY_WORKSPACE_KEY: NonNullable<
   AppProps["remoteWorkspaceRecoveryByWorkspaceKey"]
 > = {};
@@ -1002,7 +1005,7 @@ export function App({
     (project: DeploymentProject) => {
       setActiveRexynProjectId(project.id);
       setActiveRexynProjectWorkspace(project.workspace_path ?? "");
-      setRexynCreateMode("k3s");
+      rememberRexynCreateMode("k3s");
       preserveNextSettingsExit();
       setWorkspaceMainView("chat");
       handleCreateTaskIfWritable({
@@ -1083,9 +1086,24 @@ export function App({
    * 或接管已有实例，不需要先有 DeploymentProject。按 ops 阶段开一个普通会话，
    * 提示词里写死工具顺序与付费确认点。
    */
-  const [rexynCreateMode, setRexynCreateMode] = useState<"k3s" | "kkrepo">("k3s");
+  const [rexynCreateMode, setRexynCreateMode] = useState<"k3s" | "kkrepo">(() => {
+    // 独立会话没有部署项目，刷新后必须能恢复模式，否则发送门禁会重新把它锁住。
+    try {
+      return window.localStorage.getItem(REXYN_CREATE_MODE_KEY) === "kkrepo" ? "kkrepo" : "k3s";
+    } catch {
+      return "k3s";
+    }
+  });
+  const rememberRexynCreateMode = useCallback((mode: "k3s" | "kkrepo") => {
+    setRexynCreateMode(mode);
+    try {
+      window.localStorage.setItem(REXYN_CREATE_MODE_KEY, mode);
+    } catch {
+      // 隐私模式/无存储时只影响下次启动，不影响当前会话。
+    }
+  }, []);
   const handleDeployRexynKkRepo = useCallback(() => {
-    setRexynCreateMode("kkrepo");
+    rememberRexynCreateMode("kkrepo");
     setActiveRexynProjectId("");
     setActiveRexynProjectWorkspace("");
     const start = (workspace?: { workspacePath: string; workspaceIdentity?: string }) => {
@@ -1104,17 +1122,17 @@ export function App({
     void onResolveConversationWorkspace()
       .then((target) => start(target))
       .catch(() => start());
-  }, [handleStartRexynVibe, onResolveConversationWorkspace]);
+  }, [handleStartRexynVibe, onResolveConversationWorkspace, rememberRexynCreateMode]);
   const handleSelectRexynCreateMode = useCallback(
     (mode: "k3s" | "kkrepo") => {
       if (mode === "kkrepo") {
         handleDeployRexynKkRepo();
         return;
       }
-      setRexynCreateMode("k3s");
+      rememberRexynCreateMode("k3s");
       handleOpenRexynCreateProject();
     },
-    [handleDeployRexynKkRepo, handleOpenRexynCreateProject],
+    [handleDeployRexynKkRepo, handleOpenRexynCreateProject, rememberRexynCreateMode],
   );
   const handleOpenRexynConsole = useCallback(
     (url: string) => {
@@ -1205,11 +1223,12 @@ export function App({
     rexynCreateMode,
   ]);
   // 未绑定部署项目的会话不允许发送：状态与选择器的红色描边同源。
+  // kkRepo 是独立会话，本来就没有部署项目——把它算作已绑定，否则发送键永远锁死。
   useEffect(() => {
     useRexynBindingStore
       .getState()
-      .setBound(Boolean(activeRexynProjectId || activeRexynProjectWorkspace));
-  }, [activeRexynProjectId, activeRexynProjectWorkspace]);
+      .setBound(Boolean(activeRexynProjectId || activeRexynProjectWorkspace) || rexynCreateMode === "kkrepo");
+  }, [activeRexynProjectId, activeRexynProjectWorkspace, rexynCreateMode]);
   useEffect(() => {
     if (!workspaceAbsPath) return;
     const rexyn = (window as Window & {
