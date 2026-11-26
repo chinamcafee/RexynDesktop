@@ -13,6 +13,8 @@ export function useSlashCommandMentionPanelSections(
   filteredSkillSuggestions: PromptInputSuggestionItem[],
   skillsLoading: boolean,
   skillsError: string | null,
+  filteredMcpToolSuggestions: PromptInputSuggestionItem[],
+  filteredBuiltinToolSuggestions: PromptInputSuggestionItem[],
   filteredSubagentSuggestions: PromptInputSuggestionItem[],
   subagentsLoading: boolean,
   subagentsError: string | null,
@@ -65,6 +67,46 @@ export function useSlashCommandMentionPanelSections(
         loadingText: intl.formatMessage({ id: "chat.mention.category.loading" }),
         emptyText: intl.formatMessage({ id: "chat.slash.skills.empty" }),
         errorText: skillsError,
+      },
+      {
+        id: "mcp-tools",
+        title: intl.formatMessage({ id: "chat.slash.mcpTools.title" }),
+        options: filteredMcpToolSuggestions.map<MentionPanelOption>((suggestion) => ({
+          id: suggestion.id,
+          label: suggestion.value,
+          description: suggestion.description,
+          content: (
+            <span className="min-w-0 flex-1 flex items-center gap-2">
+              <span className="truncate text-ui-base font-medium text-mcp-tool-node-foreground max-w-[40%]">
+                {suggestion.value}
+              </span>
+              <span className="truncate text-ui-base text-foreground-subtlest flex-1">
+                {suggestion.description}
+              </span>
+            </span>
+          ),
+        })),
+        emptyText: intl.formatMessage({ id: "chat.slash.mcpTools.empty" }),
+      },
+      {
+        id: "builtin-tools",
+        title: intl.formatMessage({ id: "chat.slash.builtinTools.title" }),
+        options: filteredBuiltinToolSuggestions.map<MentionPanelOption>((suggestion) => ({
+          id: suggestion.id,
+          label: suggestion.value,
+          description: suggestion.description,
+          content: (
+            <span className="min-w-0 flex-1 flex items-center gap-2">
+              <span className="truncate text-ui-base font-medium text-builtin-tool-node-foreground max-w-[40%]">
+                {suggestion.value}
+              </span>
+              <span className="truncate text-ui-base text-foreground-subtlest flex-1">
+                {suggestion.description}
+              </span>
+            </span>
+          ),
+        })),
+        emptyText: intl.formatMessage({ id: "chat.slash.builtinTools.empty" }),
       },
       {
         id: "subagents",

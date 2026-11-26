@@ -22,6 +22,20 @@ export function buildSlashApplyMentionPayload(
     };
   }
 
+  if (suggestion.id.startsWith("mcp-tool:") || suggestion.id.startsWith("builtin-tool:")) {
+    const category = suggestion.id.startsWith("mcp-tool:") ? "mcp-tools" : "builtin-tools";
+    return {
+      id: suggestion.id,
+      category,
+      label: suggestion.value,
+      value: suggestion.value,
+      // 裸工具名：模型要调用的是工具，不是 `$skill`。
+      markdown: suggestion.value,
+      description: suggestion.description,
+      data: suggestion.data,
+    };
+  }
+
   if (suggestion.id.startsWith("subagent:")) {
     return {
       id: suggestion.id,

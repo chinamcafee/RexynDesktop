@@ -15,6 +15,7 @@
  * 3. mention 面板用 enableMentionPanel 控制；slash command 始终读取 CLI workspace catalog。
  */
 import { $getPromptMarkdown } from "@/mentions/promptSerialization.js";
+import { classifyToolGroup } from "@/rexyn/toolCatalog.js";
 import { PromptClipboardPlugin } from "@/mentions/PromptClipboardPlugin.js";
 import {
   resolveComposerKeyAction,
@@ -423,7 +424,8 @@ function replaceEditorTextWithToolMentions(
           paragraph.append(
             $createPromptMentionNode({
               id: `tool:${toolName}`,
-              category: "skills",
+              // MCP 与内置工具分色：面板里能区分，正文里仍然是同一个裸名。
+              category: classifyToolGroup(toolName) === "builtin" ? "builtin-tools" : "mcp-tools",
               label: toolName,
               value: toolName,
               markdown: toolName,

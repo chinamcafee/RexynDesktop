@@ -7,7 +7,7 @@
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 
 export type MentionLucideIconNode = ReadonlyArray<
-  readonly ["path" | "circle" | "rect", Readonly<Record<string, string>>]
+  readonly ["path" | "circle" | "rect" | "line" | "polyline", Readonly<Record<string, string>>]
 >;
 
 export const SKILL_MENTION_LUCIDE_ICON_NAME = "WandSparkles";
@@ -25,6 +25,24 @@ export const SKILL_MENTION_ICON_NODE = [
   ["path", { d: "M7 8H3" }],
   ["path", { d: "M21 16h-4" }],
   ["path", { d: "M11 3H9" }],
+] as const satisfies MentionLucideIconNode;
+
+// MCP 工具：扳手（配置/调用外部能力），与技能的星光明确区分。
+export const MCP_TOOL_MENTION_LUCIDE_ICON_NAME = "Wrench";
+export const MCP_TOOL_MENTION_ICON_NODE = [
+  [
+    "path",
+    {
+      d: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z",
+    },
+  ],
+] as const satisfies MentionLucideIconNode;
+
+// 内置工具：终端（Agent 自带能力，不依赖外部服务）。
+export const BUILTIN_TOOL_MENTION_LUCIDE_ICON_NAME = "SquareTerminal";
+export const BUILTIN_TOOL_MENTION_ICON_NODE = [
+  ["polyline", { points: "4 17 10 11 4 5" }],
+  ["line", { x1: "12", x2: "20", y1: "19", y2: "19" }],
 ] as const satisfies MentionLucideIconNode;
 
 export const SUBAGENT_MENTION_LUCIDE_ICON_NAME = "Bot";

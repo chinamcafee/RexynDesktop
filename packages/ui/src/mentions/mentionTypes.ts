@@ -1,6 +1,10 @@
 export type MentionCategory =
   | "files"
   | "skills"
+  /** MCP 工具：来自 Bridge 的 rexyn_* 工具。 */
+  | "mcp-tools"
+  /** Agent 内置工具（如 AskUserQuestion）。 */
+  | "builtin-tools"
   | "commands"
   | "subagents"
   | "whiteboards"

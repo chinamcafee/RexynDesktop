@@ -1,0 +1,43 @@
+/**
+ * RexynOps 可用的工具目录。
+ *
+ * 这里维护的是「用户能看见并插入」的工具清单，而不是运行时真实注册表：
+ * MCP 工具的权威来源在 Bridge（`rexyn-mcp.mjs`），内置工具在 Agent 侧。
+ * 面板需要在没有会话、没有连接的情况下也能搜索，所以先落一份静态目录；
+ * 名字与 MCP server 保持一致，改工具时两边一起改（或后续换成动态发现）。
+ */
+
+export type RexynToolGroup = "mcp" | "builtin";
+
+export interface RexynToolEntry {
+  name: string;
+  group: RexynToolGroup;
+  /** 面板与 chip 的描述；写“它能做什么”，不写实现细节。 */
+  description: string;
+}
+
+export const REXYN_TOOL_CATALOG: readonly RexynToolEntry[] = [
+  // ---- MCP：制品源与机器 ----
+  { name: "rexyn_cloud_vendors", group: "mcp", description: "查看云厂商状态、能力矩阵与下一步" },
+  { name: "rexyn_cloud_save_key", group: "mcp", description: "保存 SecretId/SecretKey 并立即探活" },
+  { name: "rexyn_cloud_attach_console", group: "mcp", description: "接管云控制台，执行 api-access 剧本" },
+  { name: "rexyn_cloud_task_advance", group: "mcp", description: "人工步骤完成后推进控制台任务" },
+  { name: "rexyn_cloud_instances", group: "mcp", description: "列出账号下已有实例" },
+  { name: "rexyn_cloud_adopt", group: "mcp", description: "把已有实例接管为可 SSH 的机器" },
+  { name: "rexyn_cloud_quote", group: "mcp", description: "云服务器报价，不扣费" },
+  { name: "rexyn_cloud_approve", group: "mcp", description: "审批一次报价，签发回执" },
+  { name: "rexyn_cloud_buy", group: "mcp", description: "按已审批报价购买并登记机器" },
+  { name: "rexyn_machine_list", group: "mcp", description: "列出已登记的机器" },
+  { name: "rexyn_machine_probe", group: "mcp", description: "探活：SSH 可达性与系统信息" },
+  { name: "rexyn_deploy_recipes", group: "mcp", description: "列出可安装的 recipe 与输入项" },
+  { name: "rexyn_deploy_plan", group: "mcp", description: "生成部署计划并做前置检查" },
+  { name: "rexyn_deploy_approve", group: "mcp", description: "审批部署计划" },
+  { name: "rexyn_deploy_apply", group: "mcp", description: "执行部署（可断点续跑）" },
+  { name: "rexyn_deploy_status", group: "mcp", description: "查看部署进度与步骤证据" },
+  // ---- 内置：Agent 自带 ----
+  { name: "AskUserQuestion", group: "builtin", description: "用选项卡片向用户确认，避免自由文本歧义" },
+] as const;
+
+export function classifyToolGroup(name: string): RexynToolGroup {
+  return REXYN_TOOL_CATALOG.find((tool) => tool.name === name)?.group ?? "mcp";
+}

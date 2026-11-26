@@ -9,6 +9,12 @@ export function getPromptMentionVariantClassName(category: MentionCategory): str
   if (category === "skills") {
     return "text-skill-node-foreground";
   }
+  if (category === "mcp-tools") {
+    return "text-mcp-tool-node-foreground";
+  }
+  if (category === "builtin-tools") {
+    return "text-builtin-tool-node-foreground";
+  }
   if (category === "subagents") {
     return "text-subagent-node-foreground";
   }

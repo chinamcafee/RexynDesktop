@@ -139,6 +139,30 @@ export function buildSkillSuggestions(
   }));
 }
 
+/**
+ * 工具建议：MCP 与内置工具各成一组。
+ *
+ * id 前缀决定 chip 分类与配色（mcp-tool: / builtin-tool:），value 是裸工具名，
+ * 插入后正文里就是模型能直接调用的名字。
+ */
+export function buildToolSuggestions(
+  tools: ReadonlyArray<{ name: string; group: "mcp" | "builtin"; description: string }>,
+): PromptInputSuggestionItem[] {
+  return tools.map((tool) => ({
+    id: `${tool.group === "mcp" ? "mcp-tool" : "builtin-tool"}:${tool.name}`,
+    trigger: "/",
+    value: tool.name,
+    label: tool.name,
+    description: tool.description,
+    keywords: [
+      tool.name,
+      tool.group === "mcp" ? "mcp" : "builtin",
+      tool.group === "mcp" ? "工具" : "内置工具",
+    ],
+    data: { source: tool.group === "mcp" ? "plugin" : "built-in" },
+  }));
+}
+
 function mapSubagentMentionItemToSuggestion(item: MentionItem): PromptInputSuggestionItem {
   return {
     id: item.id,

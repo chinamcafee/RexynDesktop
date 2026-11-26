@@ -52,6 +52,7 @@ import { MentionPanel } from "./mentions/components/MentionPanel.js";
 import {
   buildAppSlashCommandSuggestions,
   buildSkillSuggestions,
+  buildToolSuggestions,
   buildSubagentSuggestions,
   buildSlashSuggestions,
   getTextAroundCursor,
@@ -60,6 +61,7 @@ import {
   type SlashCommandPluginProps,
 } from "./slashCommandHelpers.js";
 import { useSlashCommandMentionPanelSections } from "./slashCommandPanelSections.js";
+import { REXYN_TOOL_CATALOG } from "@/rexyn/toolCatalog.js";
 import { getCurrentTextNodeSelection } from "./mentions/mentionHelpers.js";
 import {
   getActivePromptInputTokenReplacementRange,
@@ -200,6 +202,10 @@ export function SlashCommandPlugin({
     return [...cliSuggestions, ...appSuggestions];
   }, [appCommands, commands, excludedCommandNames]);
   const subagentSuggestions = useMemo(() => buildSubagentSuggestions(agents), [agents]);
+  const toolSuggestions = useMemo(
+    () => buildToolSuggestions(REXYN_TOOL_CATALOG),
+    [],
+  );
   const skillSuggestions = useMemo(
     () =>
       buildSkillSuggestions(
@@ -220,13 +226,31 @@ export function SlashCommandPlugin({
     () => filterPromptInputSuggestions(skillSuggestions, activeTrigger?.query ?? null),
     [skillSuggestions, activeTrigger?.query],
   );
+  const filteredToolSuggestions = useMemo(
+    () => filterPromptInputSuggestions(toolSuggestions, activeTrigger?.query ?? null),
+    [toolSuggestions, activeTrigger?.query],
+  );
+  const filteredMcpToolSuggestions = useMemo(
+    () => filteredToolSuggestions.filter((item) => item.id.startsWith("mcp-tool:")),
+    [filteredToolSuggestions],
+  );
+  const filteredBuiltinToolSuggestions = useMemo(
+    () => filteredToolSuggestions.filter((item) => item.id.startsWith("builtin-tool:")),
+    [filteredToolSuggestions],
+  );
   const filteredSuggestions = useMemo(
     () => [
       ...filteredCommandSuggestions,
       ...filteredSkillSuggestions,
+      ...filteredToolSuggestions,
       ...filteredSubagentSuggestions,
     ],
-    [filteredCommandSuggestions, filteredSkillSuggestions, filteredSubagentSuggestions],
+    [
+      filteredCommandSuggestions,
+      filteredSkillSuggestions,
+      filteredToolSuggestions,
+      filteredSubagentSuggestions,
+    ],
   );
   const activeSignature = useMemo(
     () => getPromptInputTriggerSignature(activeTrigger),
@@ -469,6 +493,8 @@ export function SlashCommandPlugin({
     filteredSkillSuggestions,
     skillsLoading,
     skillsError,
+    filteredMcpToolSuggestions,
+    filteredBuiltinToolSuggestions,
     filteredSubagentSuggestions,
     subagentsLoading,
     subagentsError,

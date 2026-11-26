@@ -14,6 +14,8 @@ import {
   PLUGIN_MENTION_ICON_NODE,
   SESSION_MENTION_ICON_NODE,
   SKILL_MENTION_ICON_NODE,
+  MCP_TOOL_MENTION_ICON_NODE,
+  BUILTIN_TOOL_MENTION_ICON_NODE,
   SUBAGENT_MENTION_ICON_NODE,
   WHITEBOARD_MENTION_ICON_NODE,
   ELEMENT_MENTION_ICON_NODE,
@@ -91,6 +93,10 @@ export function decoratePromptMention(
   const icon =
     category === "skills"
       ? SKILL_MENTION_ICON_NODE
+      : category === "mcp-tools"
+        ? MCP_TOOL_MENTION_ICON_NODE
+        : category === "builtin-tools"
+          ? BUILTIN_TOOL_MENTION_ICON_NODE
       : category === "subagents"
         ? SUBAGENT_MENTION_ICON_NODE
         : category === "sessions"
