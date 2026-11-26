@@ -88,8 +88,6 @@ export const OFFICIAL_BROWSER_USE_REQUIRED_SEED_PATHS = [
   "scripts/browser-client.mjs",
   "skills/control-browser/SKILL.md",
   "skills/web-gui-tester/SKILL.md",
-  "skills/rexyn-compute-provision/SKILL.md",
-  "skills/rexyn-project-create/SKILL.md",
 ] as const;
 
 export const OFFICIAL_CUA_REQUIRED_SEED_PATHS = [

@@ -36,37 +36,33 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 不要问：provider（项目已定）、可用区（用实时库存自动挑并报告）、VPC/子网（能自动建就自动建）、安全组规则、Ubuntu 镜像、系统盘、带宽、是否要公网 IP（默认要，用于 SSH）。
 
-## 凭证开通（一次性，自动）
+## 凭证开通（固定流程）
 
-**核心原则**：本机没有该云账号的可用 API 凭证时，不是让用户去控制台翻菜单手工配，而是「在内置浏览器登录 → Rexyn 自动把子账号 + 最小但不重不漏的权限一次建好 → 凭证落盘 → 之后全部走 API」。
+**核心原则**：本机没有可用 API 凭证时，不要让用户去控制台翻菜单，也不要自己开窗口。
+控制台一律开在 RexynDesktop 右侧的「浏览器」面板里（内置浏览器），用户在那里完成登录与授权，
+再用一张选项卡片确认。
 
 1. 调 **`RexynProviderStatus`**（只读，不返回任何密钥）。
 2. `configured=true` → 直接用 API，不进控制台。
-3. `configured=false` 且 `can_create=true`（首版腾讯云）→ 用 `AskUserQuestion` **只问一次**：
-   - **在内置浏览器登录并自动开通（推荐）**：Rexyn 建子账号 + 最小权限策略，之后实时数据与采购都走 API。
-   - **不建凭证，走控制台实时读取**：保留兜底，不阻塞。
-   - **稍后手动配置**：本轮走控制台。
-4. 用户同意后，按固定脚本执行：
+3. `configured=false` → 按固定流程走：
+   1. 调 **`rexyn_cloud_attach_console`**（`vendor_id` 用项目已定的 provider）→ 控制台在右侧浏览器面板打开，返回 `task.id`；
+   2. 立刻用 **`AskUserQuestion`**：header「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」「稍后再说」；
+   3. 用户选「已完成授权」→ 用 `task.id` 调 **`rexyn_cloud_task_advance`**，再继续；
+      选「稍后再说」→ 停在本轮，不要重复开页，也不要改用外部浏览器或另开窗口。
+4. 用户登录后如果还没有 API 密钥：请他在面板里打开「访问管理 → API 密钥管理」创建（优先下载 CSV），
+   把 SecretId/SecretKey 发给对话，再用 **`rexyn_cloud_save_key`** 落盘并探活。
+   兜底脚本（用户已经有 CSV 时）：
 
    ```bash
-   # 1) 取策略文档（含策略名与权限分组）
-   curl -s "http://127.0.0.1:8787/api/providers/tencent/cam-policy?profile=provision&prefix=<项目前缀>"
+   bash scripts/import-tencent-credential.sh --csv <csv 路径> --region <region>
    ```
-   - 在内置浏览器打开 `https://console.cloud.tencent.com/cam`，请用户完成登录（含 MFA/图片验证码，**不得代答验证码**）。
-   - 创建子用户：用户名 `<项目前缀>-rexyn-svc`，访问方式**仅编程访问**。
-   - 用上一步返回的 `document_text` 新建自定义策略，策略名用返回的 `policy_name`，关联给该子用户。
-   - **支付权限**：按量付费下单仍需要支付权限，而腾讯云只有预设策略 `QCloudFinanceFullAccess`（含开票）。把它作为**限时租约**授予，采购与校验完成后立即解绑，并向用户说明这一条。更细粒度的财务方案仍在调研中，不要向用户承诺“可以只给最小支付权限”。
-   - 创建 API 密钥，**优先用“下载 CSV”**（不要手抄）。下载落在 `~/.RexynDesktop/downloads`。
-5. 落盘（密钥不经过对话）：
 
-   ```bash
-   bash scripts/import-tencent-credential.sh --csv <刚下载的 csv 路径> --region <region>
-   ```
-   脚本会从 CSV 读取 SecretId/SecretKey，直接 `POST /api/providers/credentials`（`confirm=true`、`verify=true`），由 Bridge 用 `cvm:DescribeZones` **先验证再写 0600 文件**。返回值里只有 `secret_id_suffix`，没有任何密钥内容。
-6. 确认 `RexynProviderStatus` 变为 `configured=true, source=file`，再继续。
-7. 用户拒绝 → 本轮不再重复询问，走“控制台实时读取”。
+   脚本直接 `POST /api/providers/credentials`（`confirm=true`、`verify=true`），由 Bridge 先用
+   `cvm:DescribeZones` 验证再写 0600 文件；返回里只有 `secret_id_suffix`。
+5. 确认 `RexynProviderStatus` 变成 `configured=true, source=file`，再继续。
 
-**禁止**：把 SecretKey 贴进对话、写进项目文件、写进截图、写进日志；把主账号密钥写在任何地方。
+**禁止**：把 SecretKey 贴进对话、写进项目文件、写进截图、写进日志；把主账号密钥写在任何地方；
+替用户回答 MFA / 图形验证码。
 
 ## 实时信息优先
 

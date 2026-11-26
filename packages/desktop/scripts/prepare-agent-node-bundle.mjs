@@ -96,8 +96,6 @@ const browserUseRequiredRuntimePaths = [
   "docs/workflow.md",
   "skills/control-browser/SKILL.md",
   "skills/web-gui-tester/SKILL.md",
-  "skills/rexyn-compute-provision/SKILL.md",
-  "skills/rexyn-project-create/SKILL.md",
 ];
 // 文档插件（documents / pdf / presentations / spreadsheets）的查看面板由共享包
 // @zcode/office-runtime 构建进各插件 dist/；插件包自身没有 TypeScript 源码。
@@ -315,6 +313,10 @@ const bundledSkillPack = {
     "skills/dynamic-workflows/SKILL.md",
     "skills/dynamic-workflows/patterns.md",
     "skills/dynamic-workflows/examples.md",
+    // Rexyn 的产品流程技能：出厂内置、不可卸载。它们不再住在 browser-use 插件里，
+    // 否则用户停用/卸载该插件就会丢掉建项目与开通资源的入口。
+    "skills/rexyn-project-create/SKILL.md",
+    "skills/rexyn-compute-provision/SKILL.md",
   ],
   stagedPath: "packages/bundled-skills",
   topLevelPaths: ["README.md", "skills"],
