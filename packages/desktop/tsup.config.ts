@@ -258,6 +258,11 @@ export default defineConfig([
     outDir: "out",
     format: "esm",
     platform: "node",
+    // Electron 的 ESM loader resolves `electron` only for the entry module graph
+    // it installs; a shared chunk importing named exports from "electron" is
+    // resolved by Node's loader and fails with "does not provide an export named
+    // 'BrowserWindow'". Keeping main in one file avoids that split in dev.
+    splitting: false,
     // node:sqlite 只有带前缀的内置入口；tsup 去掉 node: 会错误加载第三方 sqlite 包。
     removeNodeProtocol: false,
     target: "node22",
@@ -301,7 +306,6 @@ export default defineConfig([
       "preload/index": "src/preload/index.ts",
       "preload/resourceManager": "src/preload/resourceManager.ts",
       "preload/cuaPermissionPanel": "src/preload/cuaPermissionPanel.ts",
-      "preload/rexynConsole": "src/preload/rexynConsole.ts",
       "preload/pluginSandbox": "src/preload/pluginSandbox/index.ts",
     },
     outDir: "out",

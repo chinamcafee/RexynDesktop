@@ -113,10 +113,42 @@ if (process.platform === "darwin" && existsSync(electronBinary)) {
   console.log(`[dev] Prepared macOS ZCode Dev bundle: ${devBundle.appPath}`);
 }
 
-const electron = spawn(electronCommand, ["."], {
+// Electron must not inherit ELECTRON_RUN_AS_NODE.
+//
+// Hosts that embed Electron (IDEs, agent shells, packaging scripts) set this flag
+// so they can reuse their own Electron binary as a Node runtime. A dev launch
+// that inherits it silently degrades into plain Node: `import { app } from
+// "electron"` then resolves to the npm package's path shim and the process dies
+// with "does not provide an export named 'app'" — no window, no error dialog.
+// Every other smoke script in this package already strips the flag; dev.mjs was
+// the one that did not.
+const electronEnv = { ...process.env, ELECTRON_RENDERER_URL: rendererUrl };
+delete electronEnv.ELECTRON_RUN_AS_NODE;
+
+// Chromium applies its own seatbelt profile to renderer/GPU/network helpers.
+// macOS refuses to nest that profile inside an existing sandbox: every helper
+// then dies with "sandbox initialization failed: Operation not permitted" and
+// the app exits before the first window. Detect the host sandbox and disable
+// only Chromium's inner sandbox — the outer one still confines the process.
+// A plain Terminal launch keeps the normal Electron sandbox.
+const nestedSandbox =
+  process.env.REXYN_DEV_NO_SANDBOX === "1" ||
+  (process.env.REXYN_DEV_NO_SANDBOX !== "0" &&
+    Boolean(
+      process.env.CODEBUDDY_SANDBOX_BROKER_SESSION_ID ||
+        process.env.CODEBUDDY_SAFE_DELETE_SANDBOX ||
+        process.env.CODEBUDDY_TOYBOX_SANDBOX_PROFILE,
+    ));
+const electronArgs = ["."];
+if (nestedSandbox) {
+  electronArgs.push("--no-sandbox");
+  console.log("[dev] Nested sandbox detected: launching Electron with --no-sandbox");
+}
+
+const electron = spawn(electronCommand, electronArgs, {
   cwd: root,
   stdio: "inherit",
-  env: { ...process.env, ELECTRON_RENDERER_URL: rendererUrl },
+  env: electronEnv,
   windowsHide: true,
   detached: process.platform !== "win32",
 });
