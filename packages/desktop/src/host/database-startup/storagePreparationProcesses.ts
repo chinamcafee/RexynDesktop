@@ -30,6 +30,17 @@ const statusError = (
       databaseId && details?.migration ? { databaseId, migration: details.migration } : undefined,
   });
 
+/**
+ * How long the agent bundle gets to emit its first storage frame.
+ *
+ * The upstream budget is 30s, which assumes the 15 MB bundle loads in a second
+ * or two. On a developer machine that is also running Vite, Electron and a
+ * dozen other apps, module evaluation can take 35-40s and the host then reports
+ * `startup_status_timeout` on an otherwise healthy install. This only changes
+ * how long we wait — it does not skip a check or weaken one.
+ */
+const STORAGE_STARTUP_TIMEOUT_MS = 120_000;
+
 export function prepareHostStorage(
   path: string,
   report: (phase: Phase, migration?: DatabaseMigrationFacts) => void,
@@ -45,7 +56,7 @@ export function prepareHostStorage(
     const firstStateTimer = setTimeout(() => {
       failure = statusError("startup_status_timeout");
       void worker.terminate();
-    }, 30_000);
+    }, STORAGE_STARTUP_TIMEOUT_MS);
     const abort = () => {
       failure = statusError("transport_closed");
       void worker.terminate();
@@ -123,7 +134,7 @@ export async function prepareSessionStorage(options: {
     const firstStateTimer = setTimeout(() => {
       failure = statusError("startup_status_timeout");
       terminate();
-    }, 30_000);
+    }, STORAGE_STARTUP_TIMEOUT_MS);
     options.signal.addEventListener("abort", abort, { once: true });
     // stdout 只有有界控制帧，stderr 排空但不把可能含本地路径的原始文本上报。
     child.stderr.resume();

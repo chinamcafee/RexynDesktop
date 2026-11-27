@@ -198,6 +198,11 @@ function enterAppIfPrepared(): void {
   const port = databaseStartupAdmission.takeReadyPort();
   if (port) initializeBusinessRoot(port);
 }
+// Must stay >= the host's storage-preparation budget (see
+// host/database-startup/storagePreparationProcesses.ts): the host can legitimately
+// spend ~40s loading the agent bundle on a busy dev machine, and firing this
+// timer first would show a startup failure for a start that is still in flight.
+const FIRST_STARTUP_STATE_TIMEOUT_MS = 120_000;
 const firstStartupStateTimer =
   windowKind === "update-status"
     ? undefined
@@ -216,7 +221,7 @@ const firstStartupStateTimer =
           disk: [],
         };
         renderDatabaseStartup();
-      }, 30_000);
+      }, FIRST_STARTUP_STATE_TIMEOUT_MS);
 
 function registerRemoteWorkspaceServicePort(params: RemoteWorkspaceServicePortRegistration) {
   if (!baseServicesForRemoteSessions) {
