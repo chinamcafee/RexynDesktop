@@ -172,7 +172,7 @@ NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.
 ## 审批与执行
 
 - 审批由桌面弹窗里的**操作员**完成：Agent 提交请求（创建者），桌面以 `operator@desktop` 身份批准。两个身份必须不同——这正是“创建者 ≠ 审批者”的落地方式，既不用换页面，也不是 Agent 自己批自己。
-- `rexyn_cloud_approve` 会阻塞等待；返回 `APPROVED` 就继续 `buy`，返回 `REJECTED` 就停下询问要改什么，返回 `EXPIRED` 要重新报价。不要重复提交审批请求。
+- `rexyn_cloud_approve` 会先等 25 秒（MCP 默认工具超时是 30 秒，不能等更久）：返回 `APPROVED` 就继续 `buy`；`PENDING` 就用 `rexyn_cloud_approval_status`（`wait_seconds=20`）继续等；`REJECTED` 就停下询问要改什么；`EXPIRED` 才重新报价。**不要重复提交审批请求。**
 - 决定会写入 Bridge 审计日志（actor、时间、金额、审批单号），可以在事故复盘里引用。
 - 需要浏览器兜底下单时，用报价返回的 `purchase_url`（`https://buy.cloud.tencent.com/cvm?tab=lite`）；不要自己拼 `console.cloud.tencent.com/cvm/buy`，那个地址是 404。
 - 用户说“其它我都同意”之类的话**只覆盖它所在的那一段**，不能扩大解释为“同意采购”。
