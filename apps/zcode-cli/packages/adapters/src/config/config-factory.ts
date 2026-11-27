@@ -1,8 +1,9 @@
 // Config Factory - Load and merge all config sources
 
+import { existsSync, readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type {
   ConfigPort,
   HookConfigSource,
@@ -46,6 +47,7 @@ import {
   type ProjectConfigDiscovery,
   type ProjectConfigFile,
 } from "./project-config.adapter.js";
+import { ZCodeConfigFileSchema } from "./schema.js";
 
 export interface ConfigFactoryOptions {
   /** Path to user config file (default: ~/.zcode/cli/config.json) */
@@ -154,10 +156,64 @@ interface LoadedConfigSources {
   discoveredProjectConfigs: ProjectConfigDiscovery;
 }
 
+/**
+ * `~/.agents/mcp.json` 是跨 Agent 的通用目录；桌面设置页把它与
+ * `~/.zcode/cli/config.json` 一起展示，且 `.zcode` 里已有 MCP server 时不再读它。
+ * 运行时过去只读 `.zcode`，于是「在设置页显示为已启用、会话里却没有」成为常态
+ * （rexyn-bridge 就这样整组工具消失）。
+ *
+ * 这里按同一优先级补一次用户级回退：只在用户配置没有任何 MCP server 时读取；
+ * 用户配置里的同名 server 永远优先。没有 HOME 的环境（测试、嵌入式）直接跳过，
+ * 避免读到宿主机的真实目录。
+ */
+function withAgentsMcpFallback(
+  config: RuntimeConfigPatch,
+  options: ConfigFactoryOptions,
+): RuntimeConfigPatch {
+  if (Object.keys(config.mcp?.servers ?? {}).length > 0) return config;
+
+  const env = options.env ?? process.env;
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim();
+  if (!home) return config;
+  const filePath = join(home, ".agents", "mcp.json");
+  if (!existsSync(filePath)) return config;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(filePath, "utf-8"));
+  } catch {
+    // 坏文件不能阻断会话启动；与设置页一致，这一层当作没有配置。
+    return config;
+  }
+  if (!isPlainRecord(parsed) || !isPlainRecord(parsed.mcpServers)) return config;
+
+  const servers: Record<string, McpServerConfig> = {};
+  for (const [name, value] of Object.entries(parsed.mcpServers)) {
+    // 逐条校验：一个坏条目不能拖垮整份回退，也不能把未校验的 secret 交给 runtime。
+    const result = ZCodeConfigFileSchema.safeParse({ mcp: { servers: { [name]: value } } });
+    if (!result.success) continue;
+    const server = result.data.mcp?.servers?.[name];
+    if (server) servers[name] = server;
+  }
+  if (Object.keys(servers).length === 0) return config;
+
+  return {
+    ...config,
+    mcp: { ...config.mcp, servers },
+  };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function loadConfigSources(options: ConfigFactoryOptions): LoadedConfigSources {
   const userConfigResult: LoadedConfig = options.skipUserConfig
     ? { config: {}, diagnostics: [], path: getDefaultConfigPath(), loaded: false }
-    : loadFileConfig(options.userConfigPath);
+    : (() => {
+        const loaded = loadFileConfig(options.userConfigPath);
+        return { ...loaded, config: withAgentsMcpFallback(loaded.config, options) };
+      })();
   const discoveredProjectConfigs: ProjectConfigDiscovery = options.workingDirectory
     ? loadProjectConfigs(options.workingDirectory, options.projectConfigPath)
     : options.projectConfigPath

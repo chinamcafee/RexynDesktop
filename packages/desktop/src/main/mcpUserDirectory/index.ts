@@ -39,8 +39,10 @@ interface DirectoryMcpDescriptor {
 const ZCODE_MCP_DESCRIPTOR: DirectoryMcpDescriptor = {
   source: "zcodeagentmcp",
   directorySource: "zcode",
-  userConfigDirSegments: [".RexynDesktop", "cli"],
-  workspaceConfigDirSegments: [".RexynDesktop"],
+  // 必须与 CLI 的 DEFAULT_BASE_DIR（~/.zcode/cli）一致。曾经写成 ~/.RexynDesktop/cli，
+  // 设置页读写的是一个运行时不读的文件：MCP 看起来启用，会话里却从未启动。
+  userConfigDirSegments: [".zcode", "cli"],
+  workspaceConfigDirSegments: [".zcode"],
   fileName: "config.json",
   format: "json",
   configKeyName: "mcp.servers",

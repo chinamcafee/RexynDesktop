@@ -19,7 +19,7 @@ import {
 import * as fsPromises from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -2309,6 +2309,63 @@ describe("config adapters", () => {
     const removed = await removeSuppressedBuiltinInFileConfig(path, id);
     expect(removed.suppressed).toBe(false);
     expect(JSON.parse(await readFile(path, "utf8")).plugins.suppressedBuiltins).toEqual([]);
+  });
+
+  it("falls back to ~/.agents/mcp.json when the user config has no MCP servers", async () => {
+    const home = await mkdtemp(join(tmpdir(), "zcode-agents-mcp-home-"));
+    const userConfigPath = join(home, ".zcode", "cli", "config.json");
+    try {
+      await mkdir(dirname(userConfigPath), { recursive: true });
+      await writeFile(userConfigPath, JSON.stringify({ plugins: { enabledPlugins: {} } }));
+      await mkdir(join(home, ".agents"), { recursive: true });
+      await writeFile(
+        join(home, ".agents", "mcp.json"),
+        JSON.stringify({
+          mcpServers: {
+            "rexyn-bridge": {
+              command: "/usr/bin/node",
+              args: ["/tmp/rexyn-mcp.mjs"],
+              env: { REXYN_BRIDGE_URL: "http://127.0.0.1:8787" },
+            },
+            // 坏条目只跳过自己，不能拖垮整份回退。
+            broken: { args: [] },
+          },
+        }),
+      );
+
+      const result = createConfig({ env: { HOME: home }, userConfigPath, workingDirectory: home });
+      expect(result.config.mcp?.servers?.["rexyn-bridge"]).toMatchObject({
+        command: "/usr/bin/node",
+      });
+      expect(result.config.mcp?.servers?.broken).toBeUndefined();
+      // 回退条目对 agent 来说仍是用户级配置，才能通过 MCP trust 判定。
+      expect(result.sources.mcp.serverSources["rexyn-bridge"]).toBe("user");
+    } finally {
+      await rm(home, { force: true, recursive: true });
+    }
+  });
+
+  it("does not read the .agents fallback when the user config already declares MCP servers", async () => {
+    const home = await mkdtemp(join(tmpdir(), "zcode-agents-mcp-precedence-"));
+    const userConfigPath = join(home, ".zcode", "cli", "config.json");
+    try {
+      await mkdir(dirname(userConfigPath), { recursive: true });
+      await writeFile(
+        userConfigPath,
+        JSON.stringify({ mcp: { servers: { own: { command: "own-command" } } } }),
+      );
+      await mkdir(join(home, ".agents"), { recursive: true });
+      await writeFile(
+        join(home, ".agents", "mcp.json"),
+        JSON.stringify({ mcpServers: { "rexyn-bridge": { command: "agents-command" } } }),
+      );
+
+      const result = createConfig({ env: { HOME: home }, userConfigPath, workingDirectory: home });
+      expect(result.config.mcp?.servers?.own).toMatchObject({ command: "own-command" });
+      expect(result.config.mcp?.servers?.["rexyn-bridge"]).toBeUndefined();
+    } finally {
+      await rm(home, { force: true, recursive: true });
+    }
   });
 });
 

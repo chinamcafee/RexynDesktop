@@ -40,8 +40,9 @@ export interface UserMcpRecord {
 const ZCODE_MCP_DESCRIPTOR: DirectoryMcpDescriptor = {
   source: "zcode",
   directorySource: "zcode",
-  userConfigDirSegments: [".RexynDesktop", "cli"],
-  workspaceConfigDirSegments: [".RexynDesktop"],
+  // CLI 只读 ~/.zcode/cli/config.json；这里写别的路径会让设置页的开关对运行时无效。
+  userConfigDirSegments: [".zcode", "cli"],
+  workspaceConfigDirSegments: [".zcode"],
   fileName: "config.json",
   configKeyName: "mcp.servers",
 };
