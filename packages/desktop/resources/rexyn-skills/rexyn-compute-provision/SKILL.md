@@ -54,10 +54,14 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
    注意：`NEEDS_CREDENTIAL` 只表示没有 API 密钥，不代表控制台没登录；不要把“缺密钥”当成“缺登录”。
 4. **接管创建密钥**（不要让我自己点）：
    1. 加载 `$control-browser`（Browser Use），用 IAB 接管右侧同一个标签页；优先从 `browser.user.openTabs()` 里认领 URL 含 `console.cloud.tencent.com` 的那一个，保留登录态，不要新开标签；
-   2. 打开 `https://console.cloud.tencent.com/cam/capi`，按页面快照找到「新建密钥」并点击；出现确认弹层就确认；
-   3. 读取结果里的 SecretId 与 SecretKey（SecretKey 只显示一次），**立刻**用 **`rexyn_cloud_save_key`** 落盘并探活；
-   4. SecretKey 只用于保存：不在对话、思考摘要、总结、截图或文件里回显，也不要求用户再粘贴一次；
-   5. 页面要求 MFA、短信/邮箱验证码、主账号密码或扫码时，用 **`AskUserQuestion`** 只让用户完成这一步，完成后继续接管，不要把整段流程退回给用户。
+   2. 打开 `https://console.cloud.tencent.com/cam/capi`，点「新建密钥」；
+   3. **API 密钥铁律**：如果弹出「创建主账号 API 密钥」风险提示，必须点「可切换使用子账号密钥」，**绝不勾选**「我已知晓……仍需要创建主账号 API 密钥」，**绝不点**「仍要创建主账号密钥」；
+   4. 在 CAM 用户列表创建或选择一个子账号（如 `rexyn-ops`），只授予本流程需要的最小权限（CVM/VPC/安全组等，按项目/资源组收窄），开启编程访问后为它创建 API 密钥；普通 CVM/VPC/安全组权限不足要补子账号策略，不属于“绝对权限受限”；
+   5. 读取子账号密钥的 SecretId 与 SecretKey（SecretKey 只显示一次），**立刻**用 **`rexyn_cloud_save_key`** 落盘并探活；
+   6. SecretKey 只用于保存：不在对话、思考摘要、总结、截图或文件里回显，也不要求用户再粘贴一次；
+   7. 页面要求 MFA、短信/邮箱验证码、主账号密码或扫码时，用 **`AskUserQuestion`** 只让用户完成这一步，完成后继续接管，不要把整段流程退回给用户；
+   8. **主账号例外**：只有子账号密钥遇到无法通过授权解决的账号级限制（不是普通权限不足）时，才允许考虑主账号密钥；必须先停下来，用 `AskUserQuestion` 说明具体受限项、为什么子账号无法解决，取得用户明确同意后才能创建主账号密钥。能走子账号就绝不走主账号。
+
 5. 确认 `RexynProviderStatus` 变成 `configured=true, source=file`，再继续。
 
 兜底（只有 Browser Use 不可用时）：用户已经下载了 CSV，或页面结构变化导致无法自动创建，
