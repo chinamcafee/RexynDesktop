@@ -11,7 +11,7 @@ import {
   type Locale,
 } from "@zcode/shared";
 import { readZCodeStdioTapDevState } from "@zcode/services/node";
-import { openRexynOpsWorkbench } from "./rexynOpsConsoleWindow.js";
+import { openRexynOpsView } from "./rexynBridgeIpc.js";
 import { CHECK_FOR_UPDATE_MENU_ID, setAutoUpdaterMenuLocale } from "./autoUpdater.js";
 import {
   DESKTOP_ZOOM_MAX_LEVEL,
@@ -200,6 +200,33 @@ function buildApplicationMenuTemplate(options: {
     {
       label: getLabel(desktopMenuMessageIds.view),
       submenu: [
+        // The console is a window, not a view of the workbench, so it belongs
+        // next to the other window-level commands. The Help copy stays for
+        // people who look there first.
+        {
+          label: "RexynOps 运维",
+          accelerator: "CmdOrCtrl+Shift+O",
+          click: () => openRexynOpsView(),
+        },
+        { type: "separator" as const },
+        // 开发态专用：改完 renderer 后不必重启整个 Electron。forceReload 走
+        // reloadIgnoringCache，能绕过 Vite 的模块缓存；生产不暴露，避免用户误触
+        // 丢失未发送的输入。
+        ...(isLocalDevelopmentRuntime
+          ? [
+              {
+                label: getLabel(desktopMenuMessageIds.viewReload),
+                accelerator: "CmdOrCtrl+R",
+                role: "reload" as const,
+              },
+              {
+                label: getLabel(desktopMenuMessageIds.viewForceReload),
+                accelerator: "CmdOrCtrl+Shift+R",
+                role: "forceReload" as const,
+              },
+              { type: "separator" as const },
+            ]
+          : []),
         {
           label: getLabel(desktopMenuMessageIds.viewToggleFullScreen),
           role: "togglefullscreen" as const,
@@ -345,8 +372,8 @@ function buildApplicationMenuTemplate(options: {
           click: () => void options.executeDesktopCommand(DesktopCommandIds.OpenResourceManager),
         },
         {
-          label: "RexynOps 控制台",
-          click: () => openRexynOpsWorkbench(),
+          label: "RexynOps 运维",
+          click: () => openRexynOpsView(),
         },
         { type: "separator" as const },
         {
