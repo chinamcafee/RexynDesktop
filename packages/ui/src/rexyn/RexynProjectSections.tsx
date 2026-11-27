@@ -457,9 +457,6 @@ export function RexynProjectSections({
             </span>
           </div>
           <div className="rounded-xl border border-border/70 bg-surface/40">
-            <p className="px-3 pt-2 pb-1 text-[10px] leading-relaxed text-foreground-subtle">
-              未绑定部署项目（例如从零部署 kkRepo），切换项目不会丢失。
-            </p>
             <div className="px-1 py-1">
               {(expanded.has(STANDALONE_GROUP_ID)
                 ? standaloneTasks
