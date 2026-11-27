@@ -205,6 +205,7 @@ import {
   type ConversationComposerSendOptions,
   type ConversationComposerSendResult,
 } from "@/v4/ConversationComposer.js";
+import { useRexynBindingStore } from "@/rexyn/bindingStore.js";
 import {
   useConversationDropTarget,
   type RegisterConversationDropTarget,
@@ -710,6 +711,8 @@ export function SessionPane({
   onSearchResultHighlightDone,
 }: SessionPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
+  // 没有部署项目时不允许把消息发出去；草稿阶段就把发送键锁住。
+  const rexynBound = useRexynBindingStore((state) => state.bound);
   const remoteAvailable = useRemoteConversationAvailable();
   const {
     layer,
@@ -6280,6 +6283,7 @@ export function SessionPane({
   const composerNode = readOnly ? null : (
     <ConversationComposer
       key="conversation-composer"
+      submitBlocked={isDraft && !rexynBound}
       // Snapshot 仍服务用量、路由与运行态；工具栏的 mode/model 只读下方 Composer Draft。
       snapshot={snapshot}
       inputPending={state.optimisticCommands.some((command) =>
