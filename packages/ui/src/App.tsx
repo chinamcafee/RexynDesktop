@@ -59,6 +59,7 @@ import { resolveTheme } from "@/useTheme.js";
 import { WorkspaceShellLayout } from "@/app-shell/WorkspaceShellLayout.js";
 import {
   REXYN_BUILTIN_TOOL_MENTIONS,
+  REXYN_KKREPO_DEPLOY_SKILL_MENTIONS,
   REXYN_KKREPO_DEPLOY_TOOL_MENTIONS,
   REXYN_KKREPO_DEPLOY_VIBE_PROMPT,
   REXYN_PROJECT_CREATE_VIBE_MENTION,
@@ -1111,11 +1112,17 @@ export function App({
     // 当前对话，登录态和后续 Browser Use 都落在同一个面板里。会话没开始就抢先
     // 开窗，只会得到一条挂在旧会话上的标签页，还要额外解释「它为什么自己开了」。
     const start = (workspace?: { workspacePath: string; workspaceIdentity?: string }) => {
-      handleStartRexynVibe(REXYN_KKREPO_DEPLOY_VIBE_PROMPT, undefined, "ops", undefined, {
-        bindProject: false,
-        toolMentions: REXYN_KKREPO_DEPLOY_TOOL_MENTIONS,
-        ...(workspace ? { workspace } : {}),
-      });
+      handleStartRexynVibe(
+        REXYN_KKREPO_DEPLOY_VIBE_PROMPT,
+        undefined,
+        "ops",
+        [...REXYN_KKREPO_DEPLOY_SKILL_MENTIONS],
+        {
+          bindProject: false,
+          toolMentions: REXYN_KKREPO_DEPLOY_TOOL_MENTIONS,
+          ...(workspace ? { workspace } : {}),
+        },
+      );
     };
     if (!onResolveConversationWorkspace) {
       start();

@@ -38,28 +38,34 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 ## 凭证开通（固定流程）
 
-**核心原则**：本机没有可用 API 凭证时，不要让用户去控制台翻菜单，也不要自己开窗口。
-控制台一律开在 RexynDesktop 右侧的「浏览器」面板里（内置浏览器），用户在那里完成登录与授权，
-再用一张选项卡片确认。
+**核心原则**：本机没有可用 API 凭证时，不要让用户去控制台翻菜单，也不要自己开新窗口。
+控制台一律开在 RexynDesktop 右侧的「浏览器」面板里（内置浏览器），用户在面板里完成登录与授权，
+**授权之后由你用 Browser Use 接管同一个标签页**，不再把后续点击退回给用户。
 
 1. 调 **`RexynProviderStatus`**（只读，不返回任何密钥）。
 2. `configured=true` → 直接用 API，不进控制台。
 3. `configured=false` → 按固定流程走：
    1. 调 **`rexyn_cloud_attach_console`**（`vendor_id` 用项目已定的 provider）→ 控制台在右侧浏览器面板打开，返回 `task.id`；
    2. 立刻用 **`AskUserQuestion`**：header「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」「稍后再说」；
-   3. 用户选「已完成授权」→ 用 `task.id` 调 **`rexyn_cloud_task_advance`**，再继续；
+   3. 用户选「已完成授权」→ 用 `task.id` 调 **`rexyn_cloud_task_advance`**，进入第 4 步；
       选「稍后再说」→ 停在本轮，不要重复开页，也不要改用外部浏览器或另开窗口。
-4. 用户登录后如果还没有 API 密钥：请他在面板里打开「访问管理 → API 密钥管理」创建（优先下载 CSV），
-   把 SecretId/SecretKey 发给对话，再用 **`rexyn_cloud_save_key`** 落盘并探活。
-   兜底脚本（用户已经有 CSV 时）：
-
-   ```bash
-   bash scripts/import-tencent-credential.sh --csv <csv 路径> --region <region>
-   ```
-
-   脚本直接 `POST /api/providers/credentials`（`confirm=true`、`verify=true`），由 Bridge 先用
-   `cvm:DescribeZones` 验证再写 0600 文件；返回里只有 `secret_id_suffix`。
+4. **接管创建密钥**（不要让我自己点）：
+   1. 加载 `$control-browser`（Browser Use），用 IAB 接管右侧同一个标签页；优先从 `browser.user.openTabs()` 里认领 URL 含 `console.cloud.tencent.com` 的那一个，保留登录态，不要新开标签；
+   2. 打开 `https://console.cloud.tencent.com/cam/capi`，按页面快照找到「新建密钥」并点击；出现确认弹层就确认；
+   3. 读取结果里的 SecretId 与 SecretKey（SecretKey 只显示一次），**立刻**用 **`rexyn_cloud_save_key`** 落盘并探活；
+   4. SecretKey 只用于保存：不在对话、思考摘要、总结、截图或文件里回显，也不要求用户再粘贴一次；
+   5. 页面要求 MFA、短信/邮箱验证码、主账号密码或扫码时，用 **`AskUserQuestion`** 只让用户完成这一步，完成后继续接管，不要把整段流程退回给用户。
 5. 确认 `RexynProviderStatus` 变成 `configured=true, source=file`，再继续。
+
+兜底（只有 Browser Use 不可用时）：用户已经下载了 CSV，或页面结构变化导致无法自动创建，
+再请用户把 SecretId/SecretKey 发到对话，或用脚本导入：
+
+```bash
+bash scripts/import-tencent-credential.sh --csv <csv 路径> --region <region>
+```
+
+脚本直接 `POST /api/providers/credentials`（`confirm=true`、`verify=true`），由 Bridge 先用
+`cvm:DescribeZones` 验证再写 0600 文件；返回里只有 `secret_id_suffix`。
 
 **禁止**：把 SecretKey 贴进对话、写进项目文件、写进截图、写进日志；把主账号密钥写在任何地方；
 替用户回答 MFA / 图形验证码。
