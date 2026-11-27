@@ -23,7 +23,7 @@ const REXYN_COMPUTE_PROVISION_SKILL = "rexyn-compute-provision";
 export const REXYN_CONVERSATION_RULES = `【对话约定】
 - 全程简体中文：你的每一段说明、思考摘要、进度汇报、报错解释都用中文；工具名、命令、代码、云产品名、URL 保持原文。不要因为系统提示是英文就改用英文。
 - 先权限、后调研：这条链路只依赖工具返回。缺云权限时第一件事是把控制台打开给我，不要先读仓库、列目录、翻历史会话或核对工具清单；这些前置工作在我登录之前一律不做。
-- 控制台授权（固定流程，所有 Rexyn 会话共用）：需要登录或授权云控制台时，先调 rexyn_cloud_attach_console。桌面会把控制台开在右侧「浏览器」面板，并返回 task.id；不要自己开新窗口、外部浏览器，也不要用纯文本问我要不要登录。页面打开后立刻用 AskUserQuestion 给我一个明确选择（header 用「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」和「稍后再说」）。我选「已完成授权」→ 用 task.id 调 rexyn_cloud_task_advance，然后按下一条接管浏览器继续；我选「稍后再说」→ 停在当前步骤，不要重复开窗，也不要换别的方式。
+- 控制台授权（固定流程，所有 Rexyn 会话共用）：需要登录或授权云控制台时，先调 rexyn_cloud_attach_console。桌面会把控制台开在右侧「浏览器」面板，并返回 task.id；不要自己开新窗口、外部浏览器，也不要用纯文本问我要不要登录。**先判断登录态，不要无脑弹窗**：如果返回 status=DONE / result.ok=true，或标签页 URL 在 console.cloud.tencent.com 且不是 /login，说明我已经登录过，直接继续，不要弹登录确认；只有页面仍停在登录页/授权页时，才用 AskUserQuestion 给我一个明确选择（header 用「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」和「稍后再说」）。我选「已完成授权」→ 用 task.id 调 rexyn_cloud_task_advance，然后按下一条接管浏览器继续；我选「稍后再说」→ 停在当前步骤，不要重复开窗，也不要换别的方式。注意 rexyn_cloud_vendors 的 NEEDS_CREDENTIAL 只表示缺 API 密钥，不代表控制台没登录，两者不要混为一谈。
 - 登录后由你接管浏览器：授权确认后，立刻加载并使用 $control-browser（Browser Use）接管右侧同一个标签页，继续完成后续的点击、填写、读取；不要让我自己去控制台点菜单。只有 MFA、短信/邮箱验证码、主账号密码、扫码登录这类必须由人完成的环节，才用 AskUserQuestion 请我完成这一步，我完成后你继续。密钥只用于 rexyn_cloud_save_key，禁止在对话、思考摘要、总结或文件里回显 SecretKey。
 - 工具缺失即停：如果 rexyn_* 工具不在本会话（调用报未知工具/不存在），用一句话说明“本会话没有连上 RexynBridge MCP，请在「RexynOps → 接管云」确认 Bridge 在线后重开一个会话”，然后停下，不要用文件搜索或历史会话去猜工具是否存在。`;
 
@@ -36,11 +36,12 @@ const REXYN_COMPUTE_PROVISION_MARKDOWN = buildSkillMentionMarkdown(
 export const REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS = [
   REXYN_PROJECT_CREATE_SKILL,
   REXYN_COMPUTE_PROVISION_SKILL,
+  "control-browser",
 ];
 
 export const REXYN_PROJECT_CREATE_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
-${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 请基于该技能创建部署项目：先用 AskUserQuestion 选项卡片询问环境、云厂商、计算资源来源（new/import/existing）；不要提供任何预置应用、Profile 或固定资源组合。应用名使用用户输入或项目名，部署 Profile 可选且只能由用户提供。确认后只创建项目元数据；如我同意继续，就在同一对话中调用 ${REXYN_COMPUTE_PROVISION_MARKDOWN} 添加计算资源（HA K3s / 单机 K3s / Docker / 裸机 Linux，可组合、可多次添加），不要要求我切换到 RexynOps Tab。任何付费操作仍须先确认预算与价格；询价前如果没有可用密钥，先打开控制台让我登录，登录后由你用 $control-browser 接管创建密钥，不要让我自己点控制台。`;
+${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 请基于该技能创建部署项目：先用 AskUserQuestion 选项卡片询问环境、云厂商、计算资源来源（new/import/existing）；不要提供任何预置应用、Profile 或固定资源组合。应用名使用用户输入或项目名，部署 Profile 可选且只能由用户提供。确认后只创建项目元数据；如我同意继续，就在同一对话中调用 ${REXYN_COMPUTE_PROVISION_MARKDOWN} 添加计算资源（HA K3s / 单机 K3s / Docker / 裸机 Linux，可组合、可多次添加），不要要求我切换到 RexynOps Tab。任何付费操作仍须先确认预算与价格；询价前如果没有可用密钥，先 attach 并看返回——已登录就直接用 $control-browser 接管创建密钥，只有停在登录页时才让我登录。`;
 
 export const REXYN_PROJECT_CREATE_VIBE_MENTION: ComposerMentionPrefill = {
   id: `skill:${REXYN_PROJECT_CREATE_SKILL}`,
@@ -107,7 +108,7 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
 0. 云权限（放在第一位，做完这一步才做别的）：调 rexyn_cloud_vendors 看腾讯云状态。
    - status=READY：已有可用密钥，直接进第 1 步。
-   - 其它任何状态：按【对话约定】里的固定流程走——调 rexyn_cloud_attach_console（vendor_id=tencent）。控制台会开在右侧「浏览器」面板；随后用 AskUserQuestion 让我确认授权。我选「已完成授权」后，用返回的 task.id 调 rexyn_cloud_task_advance，再进第 1 步；我选「稍后再说」就停在这里，不要问规格、不要读代码、不要试探其它工具。
+   - 其它任何状态（注意 NEEDS_CREDENTIAL 只表示缺 API 密钥，不代表控制台没登录）：按【对话约定】里的固定流程调 rexyn_cloud_attach_console（vendor_id=tencent）。**先看返回再决定是否打扰我**：如果 status=DONE / result.ok=true，说明桌面已检测到控制台处于登录态，直接进第 1 步，不要弹登录确认；只有返回 AWAITING_OPERATOR（页面确实停在登录页/授权页）才用 AskUserQuestion 让我确认。我选「已完成授权」后，用 task.id 调 rexyn_cloud_task_advance，再进第 1 步；我选「稍后再说」就停在这里，不要问规格、不要读代码、不要试探其它工具。
    - 登录后如果账号里还没有 API 密钥：不要让我去创建。按【对话约定】用 $control-browser 接管右侧已登录的标签页，打开 https://console.cloud.tencent.com/cam/capi，点「新建密钥」，读取 SecretId/SecretKey，立刻调 rexyn_cloud_save_key 保存并探活。SecretKey 只在保存时使用，不要在对话、思考摘要、总结或文件里回显。若页面要求 MFA、短信/邮箱验证码或主账号密码，用 AskUserQuestion 只让我完成这一步，完成后你继续接管。
    - 例外：如果我已经在对话里直接给了 SecretId/SecretKey，用 rexyn_cloud_save_key 保存并探活，不要开控制台。
 1. 需求确认（拿到权限之后才问，且只问一次）：用 AskUserQuestion 一次性确认：地域；计算资源来源（新购按量 / 新购包年包月 / 使用已有实例）；实例规格与系统盘；预算上限；SSH 方式（已有私钥路径 / 新建密钥 / 密码）。

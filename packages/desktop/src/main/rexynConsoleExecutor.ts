@@ -1,4 +1,4 @@
-import { BrowserWindow, app, net } from "electron";
+import { BrowserWindow, app, net, webContents, type WebContents } from "electron";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 
 /**
@@ -15,13 +15,23 @@ import { resolveBridgeToken } from "./desktopRexynAuth.js";
  *   - 登录态留在面板里，后面的 Browser Use 可以直接接管这个标签页；
  *   - 主进程不再持有任何页面句柄，也就不存在「窗口关了就失联」的问题。
  *
- * 任务状态仍然是两层：第一次领取 = 打开页面并停在等人工；Advance 之后第二次领取
- * = 用户已确认，直接标记完成。剧本步骤保留在任务里当证据，不再由桌面执行。
+ * 任务状态不再默认「等人工」：开页后读内置浏览器里腾讯云标签的 URL，落在
+ * console.cloud.tencent.com 且不是 /login 时直接报完成；只有确实停在登录页才报
+ * AWAITING_OPERATOR。Advance 之后第二次领取仍直接收尾。剧本步骤保留在任务里当证据，
+ * 不再由桌面执行。
  */
 
 const DEFAULT_BRIDGE_ORIGIN = "http://127.0.0.1:8787";
 const POLL_INTERVAL_MS = 3_000;
 const MAX_MESSAGE_BYTES = 4 << 20;
+/** 控制台首屏可能先落 about:blank 再跳登录页/首页；给一次加载留出窗口。 */
+const CONSOLE_READY_TIMEOUT_MS = 15_000;
+const CONSOLE_READY_POLL_MS = 500;
+/** 登录页可能先出现再被 SSO 自动带回控制台；给它一个跳转窗口，别急着报等人工。 */
+const LOGIN_REDIRECT_GRACE_MS = 4_000;
+
+const TENCENT_CONSOLE_HOST = "console.cloud.tencent.com";
+const TENCENT_LOGIN_HOST = "cloud.tencent.com";
 
 /** 渲染层监听这个通道，把 URL 开进内置浏览器面板的前台标签。 */
 export const REXYN_CONSOLE_OPEN_CHANNEL = "rexyn:console:open";
@@ -123,6 +133,79 @@ async function claimTask(): Promise<ConsoleTask | null> {
   return payload.task || null;
 }
 
+interface ConsoleGuestState {
+  contents: WebContents;
+  url: string;
+  title: string;
+  loggedIn: boolean;
+}
+
+function parseUrl(raw: string): URL | null {
+  try {
+    return new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
+function isTencentConsoleUrl(raw: string): boolean {
+  const url = parseUrl(raw);
+  if (!url) return false;
+  if (url.hostname === TENCENT_CONSOLE_HOST) return true;
+  // 未登录时 console 会跳到 cloud.tencent.com/login?...；营销页不算控制台。
+  return url.hostname === TENCENT_LOGIN_HOST && url.pathname.startsWith("/login");
+}
+
+function isLoggedInConsoleUrl(raw: string): boolean {
+  const url = parseUrl(raw);
+  if (!url) return false;
+  if (url.hostname !== TENCENT_CONSOLE_HOST) return false;
+  return !url.pathname.startsWith("/login");
+}
+
+/**
+ * 读内置浏览器里现成的腾讯云标签页。
+ *
+ * 存在多个标签时优先返回已登录的那一个：用户可能还留着上一次的登录页，
+ * 但另一个标签已经进了控制台首页，不能因为先遍历到登录页就再弹一次登录确认。
+ */
+function readConsoleGuestState(): ConsoleGuestState | null {
+  let loginCandidate: ConsoleGuestState | null = null;
+  for (const contents of webContents.getAllWebContents()) {
+    if (contents.isDestroyed()) continue;
+    if (contents.getType() !== "webview") continue;
+    const url = contents.getURL();
+    if (!isTencentConsoleUrl(url)) continue;
+    const state: ConsoleGuestState = {
+      contents,
+      url,
+      title: contents.getTitle(),
+      loggedIn: isLoggedInConsoleUrl(url),
+    };
+    if (state.loggedIn) return state;
+    loginCandidate = state;
+  }
+  return loginCandidate;
+}
+
+async function waitForConsoleGuestState(): Promise<ConsoleGuestState | null> {
+  const deadline = Date.now() + CONSOLE_READY_TIMEOUT_MS;
+  let loginCandidate: ConsoleGuestState | null = null;
+  let loginSeenAt = 0;
+  while (Date.now() < deadline) {
+    const state = readConsoleGuestState();
+    if (state?.loggedIn) return state;
+    if (state) {
+      loginCandidate = state;
+      loginSeenAt ||= Date.now();
+      // 登录页停留超过宽限期仍没回到 console，才认定确实需要人登录。
+      if (Date.now() - loginSeenAt >= LOGIN_REDIRECT_GRACE_MS) return loginCandidate;
+    }
+    await delay(CONSOLE_READY_POLL_MS);
+  }
+  return loginCandidate;
+}
+
 async function runTask(task: ConsoleTask): Promise<void> {
   const url = task.console_url?.trim() ?? "";
   // 第二次领取（Advance 之后）：用户已经确认完成，这里只收尾，不再动浏览器。
@@ -153,12 +236,26 @@ async function runTask(task: ConsoleTask): Promise<void> {
     return;
   }
 
+  // 登录态由页面事实决定，不由「有没有调用过 attach」决定。
+  // 用户已经登录过时，控制台会直接落在 console.cloud.tencent.com 首页；
+  // 此时再把任务报成 AWAITING_OPERATOR，模型就会无脑弹一次登录确认。
+  const state = await waitForConsoleGuestState();
+  if (state?.loggedIn) {
+    await report(task.id, {
+      ok: true,
+      current_url: state.url,
+      title: state.title,
+      artifacts: { console_state: "LOGGED_IN" },
+    });
+    return;
+  }
+
   await report(task.id, {
     ok: false,
     error:
       "AWAITING_OPERATOR: 已在右侧「浏览器」面板打开控制台。请完成登录与授权，然后在对话里点「已完成授权」，或回 RexynOps 点「我已完成」",
-    current_url: url,
-    title: task.title,
+    current_url: state?.url ?? url,
+    title: state?.title ?? task.title,
   });
 }
 

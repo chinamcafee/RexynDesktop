@@ -258,9 +258,15 @@ export function RexynCloudPanel(): ReactElement {
     setBusy("attach");
     setError("");
     try {
-      await bridge("/api/cloud/console/attach", "POST", { vendor_id: selected });
+      const result = await bridge<{ task?: { status?: string } }>(
+        "/api/cloud/console/attach",
+        "POST",
+        { vendor_id: selected },
+      );
       setNotice(
-        "已请求打开控制台。页面会开在右侧「浏览器」面板里；登录并授权完成后回来点「我已完成」。",
+        result.task?.status === "DONE"
+          ? "控制台已是登录状态，无需再次授权；页面已开在右侧「浏览器」面板。"
+          : "已请求打开控制台。页面会开在右侧「浏览器」面板里；登录并授权完成后回来点「我已完成」。",
       );
       await refreshTasks();
     } catch (cause) {

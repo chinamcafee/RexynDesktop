@@ -46,9 +46,12 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 2. `configured=true` → 直接用 API，不进控制台。
 3. `configured=false` → 按固定流程走：
    1. 调 **`rexyn_cloud_attach_console`**（`vendor_id` 用项目已定的 provider）→ 控制台在右侧浏览器面板打开，返回 `task.id`；
-   2. 立刻用 **`AskUserQuestion`**：header「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」「稍后再说」；
-   3. 用户选「已完成授权」→ 用 `task.id` 调 **`rexyn_cloud_task_advance`**，进入第 4 步；
+   2. **先判断登录态**：返回 `status=DONE` / `result.ok=true` 说明桌面已检测到控制台处于登录态（或标签页 URL 在 `console.cloud.tencent.com` 且不是 `/login`），直接进入第 4 步，**不要弹登录确认**；
+   3. 只有返回 `AWAITING_OPERATOR`（页面确实停在登录页/授权页）才用 **`AskUserQuestion`**：header「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」「稍后再说」；
+      用户选「已完成授权」→ 用 `task.id` 调 **`rexyn_cloud_task_advance`**，进入第 4 步；
       选「稍后再说」→ 停在本轮，不要重复开页，也不要改用外部浏览器或另开窗口。
+
+   注意：`NEEDS_CREDENTIAL` 只表示没有 API 密钥，不代表控制台没登录；不要把“缺密钥”当成“缺登录”。
 4. **接管创建密钥**（不要让我自己点）：
    1. 加载 `$control-browser`（Browser Use），用 IAB 接管右侧同一个标签页；优先从 `browser.user.openTabs()` 里认领 URL 含 `console.cloud.tencent.com` 的那一个，保留登录态，不要新开标签；
    2. 打开 `https://console.cloud.tencent.com/cam/capi`，按页面快照找到「新建密钥」并点击；出现确认弹层就确认；
