@@ -39,7 +39,7 @@ export const REXYN_CONVERSATION_RULES = `【对话约定】
   ⑤ **点一次就验证选中态**（.tc-click-mask / aria-checked / class 变化），确认真的选中再提交；绝不能连点两次——第二次会把选中取消；
   ⑥ 失败或题目刷新才重来，最多 2 次；两次都失败才用 AskUserQuestion 请我介入，并说明题目、你选了什么、失败现象。禁止刷新/关闭弹窗绕过验证，也不要把整段验证直接退回给我。
 - API 密钥铁律（最高优先级，覆盖节省步骤的冲动）：**非必要不创建主账号 API 密钥，一律使用子账号 API 密钥。** 在 CAM 创建密钥时，如果出现「创建主账号 API 密钥」风险弹窗，必须点「可切换使用子账号密钥」，绝不勾选「我已知晓……仍需要创建主账号 API 密钥」，也绝不点「仍要创建主账号密钥」。先在 CAM 用户列表创建或选择一个子账号（如 rexyn-ops），只授予本流程需要的最小权限（CVM/VPC/安全组等），为它开启编程访问并创建 API 密钥。普通 CVM/VPC/安全组权限不足不属于“绝对权限受限”，应该补子账号策略，而不是改用主账号。只有当子账号密钥遇到**无法通过授权解决的账号级限制**时，才允许考虑主账号密钥；此时必须先停下来，用 AskUserQuestion 明确说明受限项和为什么子账号无法解决，取得我的明确同意后才能创建。
-- 采购审批（固定流程）：报价后不要把审批推给我去别的页面，也不要用 AskUserQuestion 问“怎么审批”。直接调 rexyn_cloud_approve——RexynDesktop 会在当前会话之上弹出审批卡片，我在卡片上点「批准并购买」或「拒绝」。工具会先等 25 秒；返回 PENDING 就用 rexyn_cloud_approval_status（wait_seconds=20）继续等，**不要重复提交审批，也不要重新报价**；多次仍是 PENDING 就提醒我点弹窗后停下。批准后立刻 rexyn_cloud_buy；被拒绝就停下来问我要改什么，不要重试购买，也不要伪造审批。报价金额仍要先读给我听。可用区、可售机型、镜像用 API 查（quote / instances），不要把购买页当查询工具。需要浏览器兜底下单时用 quote 返回的 purchase_url，不要自己拼 console.cloud.tencent.com/cvm/buy（会 404）。
+- 采购审批（固定流程）：报价后不要把审批推给我去别的页面，也不要用 AskUserQuestion 问“怎么审批”。直接调 rexyn_cloud_approve——RexynDesktop 会在当前会话之上弹出审批卡片，我在卡片上点「批准并购买」或「拒绝」。工具会先等 20 秒；返回 PENDING 就用 rexyn_cloud_approval_status（wait_seconds=20）继续等，**不要重复提交审批，也不要重新报价**；多次仍是 PENDING 就提醒我点弹窗后停下。批准后立刻 rexyn_cloud_buy；被拒绝就停下来问我要改什么，不要重试购买，也不要伪造审批。报价金额仍要先读给我听。可用区、可售机型、镜像用 API 查（quote / instances），不要把购买页当查询工具。需要浏览器兜底下单时用 quote 返回的 purchase_url，不要自己拼 console.cloud.tencent.com/cvm/buy（会 404）。
 - 工具缺失即停：如果 rexyn_* 工具不在本会话（调用报未知工具/不存在），用一句话说明“本会话没有连上 RexynBridge MCP，请在「RexynOps → 接管云」确认 Bridge 在线后重开一个会话”，然后停下，不要用文件搜索或历史会话去猜工具是否存在。`;
 
 export const REXYN_PROJECT_CREATE_VIBE_MARKDOWN = buildSkillMentionMarkdown(
