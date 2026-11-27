@@ -7,7 +7,7 @@ const REXYN_COMPUTE_PROVISION_SKILL = "rexyn-compute-provision";
 /**
  * 每条 Rexyn 会话开场都先注入这段约定。
  *
- * 七件事都是真实踩过的坑，写在这里而不是散落在各条提示词里：
+ * 八件事都是真实踩过的坑，写在这里而不是散落在各条提示词里：
  *   1. 运行时系统提示是英文，模型会把“过程叙述/思考摘要”也写成英文，用户只看得懂中文；
  *   2. 缺云权限时模型会先读仓库、翻历史会话、核对工具清单，把登录这件唯一的硬前置
  *      拖到最后——而登录只能由人做，越早打开控制台越省时间；
@@ -18,7 +18,10 @@ const REXYN_COMPUTE_PROVISION_SKILL = "rexyn-compute-provision";
  *   5. 腾讯云已不建议主账号 API 密钥；模型看到风险弹窗会顺手勾选并创建主账号密钥，
  *      必须强制走子账号，只有绝对权限受限且用户明确同意才允许主账号；
  *   6. 遇到图片/滑块人机验证时模型会立刻交给人；截图其实能回到模型上下文，先自己试两次；
- *   7. 工具没连上时模型会去文件系统里找“工具是不是存在”，产出大量无效步骤。
+ *      页面合成器偶发卡住时截图会超时，DOM 取图（canvas/背景图）比反复截图可靠；
+ *   7. L2 审批要求“审批人 ≠ 创建人”，而计划是 Agent 创建的，于是把用户赶去另一个页面；
+ *      正确做法是 Agent 提交、桌面弹窗由人批准，既不跳页也不是自己批自己；
+ *   8. 工具没连上时模型会去文件系统里找“工具是不是存在”，产出大量无效步骤。
  *
  * 约定必须放在正文最前面：模型对开场第一段的遵循度最高，埋在末尾会被忽略。
  * K3s 创建与 kkRepo 部署引用同一份，不允许各自复制一版。
@@ -28,8 +31,15 @@ export const REXYN_CONVERSATION_RULES = `【对话约定】
 - 先权限、后调研：这条链路只依赖工具返回。缺云权限时第一件事是把控制台打开给我，不要先读仓库、列目录、翻历史会话或核对工具清单；这些前置工作在我登录之前一律不做。
 - 控制台授权（固定流程，所有 Rexyn 会话共用）：需要登录或授权云控制台时，先调 rexyn_cloud_attach_console。桌面会把控制台开在右侧「浏览器」面板，并返回 task.id；不要自己开新窗口、外部浏览器，也不要用纯文本问我要不要登录。**先判断登录态，不要无脑弹窗**：如果返回 status=DONE / result.ok=true，或标签页 URL 在 console.cloud.tencent.com 且不是 /login，说明我已经登录过，直接继续，不要弹登录确认；只有页面仍停在登录页/授权页时，才用 AskUserQuestion 给我一个明确选择（header 用「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」和「稍后再说」）。我选「已完成授权」→ 用 task.id 调 rexyn_cloud_task_advance，然后按下一条接管浏览器继续；我选「稍后再说」→ 停在当前步骤，不要重复开窗，也不要换别的方式。注意 rexyn_cloud_vendors 的 NEEDS_CREDENTIAL 只表示缺 API 密钥，不代表控制台没登录，两者不要混为一谈。
 - 登录后由你接管浏览器：授权确认后，立刻加载并使用 $control-browser（Browser Use）接管右侧同一个标签页，继续完成后续的点击、填写、读取；不要让我自己去控制台点菜单。只有 MFA、短信/邮箱验证码、主账号密码、扫码登录这类必须由人完成的环节，才用 AskUserQuestion 请我完成这一步，我完成后你继续。密钥只用于 rexyn_cloud_save_key，禁止在对话、思考摘要、总结或文件里回显 SecretKey。
-- 人机验证先自己过（图片选择/点选文字/滑块）：不要一看到验证码就叫我。用 $control-browser 先读题目文字（domSnapshot），再截取验证码区域，并在同一个 JS 调用里用 nodeRepl.emitImage 把图发回模型上下文（你能看图）；判断应选的图块/坐标后，用 DOM locator 或 tab.cua.click 点选并提交。失败或题目刷新就重新截图再试，**最多尝试 2 次**；两次都失败才用 AskUserQuestion 请我介入，并说明题目、你选了什么、失败现象。不要用刷新/关闭弹窗的方式绕过验证，也不要把整段验证直接退回给我。
+- 人机验证先自己过（图片选择/点选文字/滑块）：不要一看到验证码就叫我，也不要靠反复截图。按这个顺序：
+  ① domSnapshot 读题目文字；
+  ② **优先从 DOM 取图**：验证码常是 canvas 网格或 background-image，在页面里 canvas.toDataURL() 或 fetch(背景图) 转 base64，再用 nodeRepl.emitImage 发回上下文——不走合成器，不会像截图那样超时；
+  ③ 只有 DOM 取不到时才 tab.screenshot({clip})；截图报超时**不要立刻重试**（同一标签的上一次取帧还占着槽位，重试会被秒拒），直接用 ② 的 DOM 取图；
+  ④ 点选：DOM 图块用 locator；canvas/遮罩层用 tab.cua.click，坐标 = iframe 偏移 + 格中心；
+  ⑤ **点一次就验证选中态**（.tc-click-mask / aria-checked / class 变化），确认真的选中再提交；绝不能连点两次——第二次会把选中取消；
+  ⑥ 失败或题目刷新才重来，最多 2 次；两次都失败才用 AskUserQuestion 请我介入，并说明题目、你选了什么、失败现象。禁止刷新/关闭弹窗绕过验证，也不要把整段验证直接退回给我。
 - API 密钥铁律（最高优先级，覆盖节省步骤的冲动）：**非必要不创建主账号 API 密钥，一律使用子账号 API 密钥。** 在 CAM 创建密钥时，如果出现「创建主账号 API 密钥」风险弹窗，必须点「可切换使用子账号密钥」，绝不勾选「我已知晓……仍需要创建主账号 API 密钥」，也绝不点「仍要创建主账号密钥」。先在 CAM 用户列表创建或选择一个子账号（如 rexyn-ops），只授予本流程需要的最小权限（CVM/VPC/安全组等），为它开启编程访问并创建 API 密钥。普通 CVM/VPC/安全组权限不足不属于“绝对权限受限”，应该补子账号策略，而不是改用主账号。只有当子账号密钥遇到**无法通过授权解决的账号级限制**时，才允许考虑主账号密钥；此时必须先停下来，用 AskUserQuestion 明确说明受限项和为什么子账号无法解决，取得我的明确同意后才能创建。
+- 采购审批（固定流程）：报价后不要把审批推给我去别的页面，也不要用 AskUserQuestion 问“怎么审批”。直接调 rexyn_cloud_approve——RexynDesktop 会在当前会话之上弹出审批卡片，我在卡片上点「批准并购买」或「拒绝」，工具会等到我的决定再返回。批准后立刻 rexyn_cloud_buy；被拒绝就停下来问我要改什么，不要重试购买，也不要伪造审批。报价金额仍要先读给我听。可用区、可售机型、镜像用 API 查（quote / instances），不要把购买页当查询工具。需要浏览器兜底下单时用 quote 返回的 purchase_url，不要自己拼 console.cloud.tencent.com/cvm/buy（会 404）。
 - 工具缺失即停：如果 rexyn_* 工具不在本会话（调用报未知工具/不存在），用一句话说明“本会话没有连上 RexynBridge MCP，请在「RexynOps → 接管云」确认 Bridge 在线后重开一个会话”，然后停下，不要用文件搜索或历史会话去猜工具是否存在。`;
 
 export const REXYN_PROJECT_CREATE_VIBE_MARKDOWN = buildSkillMentionMarkdown(
@@ -117,7 +127,7 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
    - 登录后如果账号里还没有 API 密钥：不要让我去创建。按【对话约定】用 $control-browser 接管右侧已登录的标签页，打开 https://console.cloud.tencent.com/cam/capi，点「新建密钥」。**如果弹出「创建主账号 API 密钥」风险提示，必须点「可切换使用子账号密钥」，绝不勾选风险确认、绝不点「仍要创建主账号密钥」**；先创建或选择一个子账号（如 rexyn-ops）、只授予 CVM/VPC/安全组等最小权限，再为它创建 API 密钥。读取 SecretId/SecretKey 后立刻调 rexyn_cloud_save_key 保存并探活。SecretKey 只在保存时使用，不要在对话、思考摘要、总结或文件里回显。若出现图片选择/点选文字/滑块人机验证，先按【对话约定】自己截图识别并点选，最多 2 次；两次都失败才用 AskUserQuestion 让我完成。若页面要求 MFA、短信/邮箱验证码或主账号密码，用 AskUserQuestion 只让我完成这一步，完成后你继续接管。只有子账号密钥遇到无法通过授权解决的账号级限制、且我明确同意时，才允许创建主账号密钥。
    - 例外：如果我已经在对话里直接给了 SecretId/SecretKey，用 rexyn_cloud_save_key 保存并探活，不要开控制台。
 1. 需求确认（拿到权限之后才问，且只问一次）：用 AskUserQuestion 一次性确认：地域；计算资源来源（新购按量 / 新购包年包月 / 使用已有实例）；实例规格与系统盘；预算上限；SSH 方式（已有私钥路径 / 新建密钥 / 密码）。
-2. 计算资源：新购先 rexyn_cloud_quote 报价 → 把金额读给我确认 → rexyn_cloud_approve → rexyn_cloud_buy；使用已有实例走 rexyn_cloud_instances 查列表 → rexyn_cloud_adopt 接管。拿到机器后必须 rexyn_machine_probe 探活，探活失败时按返回里的 next_step 字段处理（安全组 22、公网 IP、SSH 用户）。
+2. 计算资源：新购先 rexyn_cloud_quote 报价 → 把金额读给我确认 → rexyn_cloud_approve（审批卡片会在当前会话弹出，我点「批准并购买」即可，不要让我切页面）→ rexyn_cloud_buy；使用已有实例走 rexyn_cloud_instances 查列表 → rexyn_cloud_adopt 接管。拿到机器后必须 rexyn_machine_probe 探活，探活失败时按返回里的 next_step 字段处理（安全组 22、公网 IP、SSH 用户）。
 3. 安装：用 rexyn_deploy_recipes 读取 kkrepo 的输入项 → rexyn_deploy_plan 生成计划（缺 SSH 私钥会停在 BLOCKED，把 next_steps 列表原样告诉我）→ 补齐后 rexyn_deploy_apply 执行，并用 rexyn_deploy_status 跟进步骤。
 4. 收尾：告诉我 kkRepo 访问地址、管理员凭据存放位置、项目仓库命名（proj-<slug>-oci/helm/raw）、以及可复制的 registries.yaml 片段；最后提示我可以去「RexynOps → 制品源」做 S-1。
 

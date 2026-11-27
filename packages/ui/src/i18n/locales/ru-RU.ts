@@ -3897,6 +3897,17 @@ const ruRU: Record<string, string> = {
   "settings.cloudCredentials.confirm.description":
     "С этого компьютера будут удалены SecretId/SecretKey для {vendor}. Ключ в облаке останется действительным; для отзыва удалите его в консоли.",
   "settings.cloudCredentials.confirm.action": "Очистить",
+  "rexyn.approval.title": "Согласование покупки",
+  "rexyn.approval.subtitle": "Готова смета {vendor}. Покупку инициировал агент; списание произойдёт только после подтверждения.",
+  "rexyn.approval.cost": "Ожидаемая стоимость",
+  "rexyn.approval.plan": "Смета",
+  "rexyn.approval.expires": "Действует до {time}",
+  "rexyn.approval.audit": "Согласование фиксируется с оператором и временем.",
+  "rexyn.approval.approve": "Согласовать и купить",
+  "rexyn.approval.reject": "Отклонить",
+  "rexyn.approval.snooze": "Напомнить позже",
+  "rexyn.approval.approved": "Согласовано. Агент продолжит покупку.",
+  "rexyn.approval.rejected": "Покупка отклонена.",
   "settings.browser.data.section": "Данные браузера",
   "settings.browser.desktopOnly":
     "Данными браузера можно управлять только в настольном приложении ZCode.",

@@ -69,6 +69,7 @@ import {
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
 import type { RexynConsoleOpenRequest } from "@/rexyn/bridge.js";
 import { useRexynBindingStore } from "@/rexyn/bindingStore.js";
+import { RexynPurchaseApproval } from "@/rexyn/RexynPurchaseApproval.js";
 import { useAppChromeState } from "@/app-shell/useAppChromeState.js";
 import { useWorkspaceSessionReload } from "@/app-shell/useWorkspaceSessionReload.js";
 import { useWorkspaceShellLifecycle } from "@/app-shell/useWorkspaceShellLifecycle.js";
@@ -1593,6 +1594,9 @@ export function App({
         onSearchResultHighlightRequest={handleSearchResultHighlightRequest}
         onOpenCodeViewer={handleOpenCodeViewerIfWritable}
       />
+      {/* 采购审批必须覆盖在任何视图之上：Agent 提交报价后，用户在当前会话里
+          就能批准，不必切到 RexynOps 页面。 */}
+      <RexynPurchaseApproval />
       {/* Bugfix: 反馈是应用级能力，必须固定走本机 base host；SSH session 连接中或断开时，
           workspace-scoped services 会切成断连代理，不能让反馈提交跟随远程 session 失效。 */}
       <FeedbackHost feedbackService={baseFeedbackService} platform={platform} />

@@ -20,8 +20,8 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 3. **网络就绪** → `POST /api/providers/tencent/network/ensure`（子网 + 安全组 + 固定端口规则，含出站）。
 4. **SSH 访问方式三选一** → 按选择创建/导入密钥或生成密码。
 5. **出采购计划** → `RexynCloudPlan`（真实询价，超出预算即拒绝）。
-6. **人工审批** → 用户在 RexynOps 界面确认；agent 不得自行签发 approval。
-7. **执行** → `RexynCloudExecute`，回读校验 VPC/子网/安全组/计费方式/密钥。
+6. **人工审批（弹窗，不跳页）** → 调 `rexyn_cloud_approve`（或 `POST /api/cloud/compute/approve`）。RexynDesktop 会在当前会话之上弹出审批卡片，操作员点「批准并购买」或「拒绝」，工具等到决定才返回。**不要**让用户切到 RexynOps 页面，**不要**用 AskUserQuestion 问审批方式，也**不要**自己调 `/api/plans/approve` 签发。
+7. **执行** → `rexyn_cloud_buy`（或 `RexynCloudExecute`），回读校验 VPC/子网/安全组/计费方式/密钥。
 8. **引导集群** → `scripts/k3s-bootstrap.sh`（镜像链 + 版本策略 + 一致 join 参数）。
 9. **可选 Headlamp** → `scripts/headlamp-install.sh`（离线镜像 + 固定参数）。
 10. **绑定并报告** → `RexynProjectBindCluster`，输出证据与遗留项。
@@ -171,7 +171,10 @@ NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.
 
 ## 审批与执行
 
-- 审批必须由用户在界面完成。agent 不得调用 `/api/plans/approve` 自行签发；L2 计划要求创建者 ≠ 审批者。
+- 审批由桌面弹窗里的**操作员**完成：Agent 提交请求（创建者），桌面以 `operator@desktop` 身份批准。两个身份必须不同——这正是“创建者 ≠ 审批者”的落地方式，既不用换页面，也不是 Agent 自己批自己。
+- `rexyn_cloud_approve` 会阻塞等待；返回 `APPROVED` 就继续 `buy`，返回 `REJECTED` 就停下询问要改什么，返回 `EXPIRED` 要重新报价。不要重复提交审批请求。
+- 决定会写入 Bridge 审计日志（actor、时间、金额、审批单号），可以在事故复盘里引用。
+- 需要浏览器兜底下单时，用报价返回的 `purchase_url`（`https://buy.cloud.tencent.com/cvm?tab=lite`）；不要自己拼 `console.cloud.tencent.com/cvm/buy`，那个地址是 404。
 - 用户说“其它我都同意”之类的话**只覆盖它所在的那一段**，不能扩大解释为“同意采购”。
 - 执行后必须核对返回值：`result.status`、每台实例的 `labels.public_ip/private_ip`、以及回读的 `vpc_id/subnet_id/instance_charge_type`。
 - 若返回 `APPLIED_UNVERIFIED` 或 502 且带 `partial_result`：**实例已存在且计费**，必须把实例 ID 记到项目里并告知用户，再决定修复或释放。

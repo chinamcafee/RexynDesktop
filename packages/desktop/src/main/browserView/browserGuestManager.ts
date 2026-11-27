@@ -257,6 +257,10 @@ interface DownloadWaiter {
 const DEFAULT_ATTACH_TIMEOUT_MS = 10_000;
 // 透明 presentation 已就位时整幅 capture 的硬上限；正常应在数百 ms 内完成。
 const HIDDEN_WINDOW_CAPTURE_DEADLINE_MS = 5_000;
+// 普通（窗口可见）截图也要有硬上限：没有上限时，compositor 一旦不出帧，capture 会
+// 一直挂到上游取消；取消后槽位仍被占着，紧接着的重试会被 0ms 秒拒，用户看到的是
+// 「截图超时，再试又超时」。12s 足够慢机器出帧，又能让失败在同一次工具调用内落地。
+const SCREENSHOT_CAPTURE_DEADLINE_MS = 12_000;
 // 单个 tab 上"已放弃等待但底层 CDP capture 仍未结算"的硬上限。CDP 截图没有单请求
 // 取消 API，重试会在 Chromium 内遗留 pending command；compositor 持续不可用时
 // 不设上限会无限叠加（帧恢复时它们会同时排空，但 pendingCdpCommands 不归零、
@@ -1799,7 +1803,8 @@ export class BrowserGuestManager {
             code: "timeout",
             message:
               "A previous screenshot for this browser tab is still completing after timeout. " +
-              "Wait before retrying, or reopen the tab if it does not recover.",
+              "Do not retry immediately: extract the challenge image from the DOM " +
+              "(canvas.toDataURL / background-image) or reopen the tab if it does not recover.",
             sideEffect: "none",
           },
           elapsedMs: Date.now() - startedAt,
@@ -1824,7 +1829,8 @@ export class BrowserGuestManager {
             code: "timeout",
             message:
               `${abandonedCaptures} previous screenshot captures for this browser tab are still ` +
-              "stuck in the backend after timeout. Reopen the tab to recover.",
+              "stuck in the backend after timeout. Reopen the tab, or read the image from the DOM " +
+              "(canvas.toDataURL / background-image) instead of screenshotting.",
             sideEffect: "none",
           },
           elapsedMs: Date.now() - startedAt,
@@ -2022,7 +2028,9 @@ export class BrowserGuestManager {
             context,
             startedAt,
             tab.tabId,
-            capturePresentation ? HIDDEN_WINDOW_CAPTURE_DEADLINE_MS : undefined,
+            capturePresentation
+              ? HIDDEN_WINDOW_CAPTURE_DEADLINE_MS
+              : SCREENSHOT_CAPTURE_DEADLINE_MS,
           );
         } finally {
           capturePresentation?.release();
@@ -2123,7 +2131,7 @@ export class BrowserGuestManager {
                   ok: false,
                   error: {
                     code: "timeout",
-                    message: `browser screenshot capture timed out after ${deadlineMs}ms while the window was hidden`,
+                    message: `browser screenshot capture timed out after ${deadlineMs}ms; read the challenge from the DOM (canvas/background-image) instead of retrying immediately`,
                     sideEffect: "none",
                   },
                   elapsedMs: Date.now() - startedAt,

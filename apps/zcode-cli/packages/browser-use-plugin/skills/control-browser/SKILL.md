@@ -134,6 +134,75 @@ Do not slice, truncate, or summarize it. Only if the tool output itself reports 
 - Only after that decision, read the lookup guidance with `nodeRepl.write(await agent.documentation.get("screenshots"))`.
 - **Every `screenshot()` call must be emitted in the same JS cell with `nodeRepl.emitImage(await tab.screenshot())`.** Never leave `tab.screenshot()` as the final expression and never return its `Uint8Array` bytes directly. If the user asked for screenshots, include the emitted images in your final response.
 
+## CAPTCHA and canvas challenges
+
+Image-grid / click-the-text / slider challenges are usually rendered from a canvas or a
+CSS `background-image` inside a cross-origin iframe. Do not start by screenshotting the page:
+the compositor path can stall for tens of seconds, and a retry while the previous capture is
+still pending is rejected immediately.
+
+1. Read the question text from the frame with `domSnapshot()` or a frame locator.
+2. **Extract the challenge image from the DOM** and emit it. This never touches the compositor:
+
+   ```js
+   const frame = tab.playwright.frameLocator('iframe[src*="captcha"]');
+   const dataUrl = await frame.locator("body").evaluate(async (body) => {
+     const readAsDataUrl = async (url) => {
+       const res = await fetch(url, { credentials: "include" });
+       const blob = await res.blob();
+       return await new Promise((resolve) => {
+         const reader = new FileReader();
+         reader.onload = () => resolve(reader.result);
+         reader.readAsDataURL(blob);
+       });
+     };
+     for (const canvas of body.querySelectorAll("canvas")) {
+       try {
+         const data = canvas.toDataURL("image/png");
+         if (data.length > 1000) return data;
+       } catch {
+         // Tainted canvas: fall through to the background image.
+       }
+     }
+     for (const el of body.querySelectorAll("*")) {
+       const bg = getComputedStyle(el).backgroundImage;
+       const match = bg && bg !== "none" ? bg.match(/url\(["']?(.*?)["']?\)/) : null;
+       if (match?.[1]) {
+         try {
+           return await readAsDataUrl(match[1]);
+         } catch {}
+       }
+     }
+     for (const img of body.querySelectorAll("img")) {
+       if (img.naturalWidth < 80) continue;
+       try {
+         return await readAsDataUrl(img.currentSrc || img.src);
+       } catch {}
+     }
+     return null;
+   });
+   if (!dataUrl) throw new Error("no challenge image in DOM");
+   nodeRepl.emitImage(dataUrl);
+   ```
+
+3. Choose tiles from the image and the question. Click DOM tiles with a locator; for a
+   canvas/overlay grid use `tab.cua.click({ x, y })` where the coordinates are
+   `iframe offset + tile center in page CSS pixels`.
+4. **Verify the selection after one click** before doing anything else:
+
+   ```js
+   const selected = await frame.locator(".tc-click-mask").count();
+   ```
+
+   (or read `aria-checked` / the tile's selected class). Only submit once a tile is actually
+   marked. Never click the same tile twice — the second click toggles it off.
+5. If the challenge refreshes or the submit fails, extract the new image and try once more.
+   Two failed attempts is the hand-off point; do not loop.
+
+If `tab.screenshot()` still times out: do not retry it in the same state. Use the DOM extraction
+above. A screenshot timeout means the compositor has not produced a frame yet, not that the page
+is broken.
+
 ## Video recording
 
 When the task needs a WebM recording of an IAB tab, first read
