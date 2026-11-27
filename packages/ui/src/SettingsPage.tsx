@@ -96,6 +96,7 @@ import { WorkspaceFileSearchSection } from "@/settings/WorkspaceFileSearchSectio
 import { MemorySettingsPage } from "@/settings/MemorySettingsSection.js";
 import { PersonalizationSection } from "@/settings/PersonalizationSection.js";
 import { BrowserSettingsSection } from "@/settings/BrowserSettingsSection.js";
+import { CloudCredentialsSection } from "@/settings/CloudCredentialsSection.js";
 import { ComputerUseSection } from "@/settings/ComputerUseSection.js";
 import { ShortcutSettingsSection } from "@/settings/ShortcutSettingsSection.js";
 import {
@@ -1912,6 +1913,8 @@ export function SettingsPage({
                                 handleModelIoFullRetentionEnabledChange
                               }
                             />
+                          ) : activeSection === "cloudCredentials" ? (
+                            isDesktop ? <CloudCredentialsSection /> : null
                           ) : activeSection === "dataSync" ? (
                             isDesktop ? (
                               <DataSyncSection

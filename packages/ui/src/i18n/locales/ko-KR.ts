@@ -3807,6 +3807,21 @@ const koKR: Record<string, string> = {
     "켜면 내장 브라우저가 HTTPS 인증서를 검증하지 않습니다. 내장 브라우저에만 적용됩니다. 다시 시작해야 적용됩니다.",
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
     "인증서 설정이 저장되었습니다. 앱을 다시 시작해야 적용됩니다.",
+  "settings.cloudCredentials.nav": "퍼블릭 클라우드 자격 증명",
+  "settings.cloudCredentials.title": "퍼블릭 클라우드 자격 증명",
+  "settings.cloudCredentials.section": "로컬 자격 증명",
+  "settings.cloudCredentials.description":
+    "로컬 Bridge는 클라우드 API 키를 0600 권한으로 저장합니다. 여기서 정리해도 로컬 사본만 삭제되며 클라우드 측 키는 삭제되거나 폐기되지 않습니다. 키를 폐기하려면 해당 콘솔에서 삭제하세요.",
+  "settings.cloudCredentials.loading": "클라우드 공급자를 불러오는 중…",
+  "settings.cloudCredentials.empty": "정리할 클라우드 자격 증명이 없습니다.",
+  "settings.cloudCredentials.vendorState": "API {api} · 콘솔 {console}",
+  "settings.cloudCredentials.clear": "로컬 자격 증명 정리",
+  "settings.cloudCredentials.refresh": "새로 고침",
+  "settings.cloudCredentials.cleared": "{vendor}의 로컬 자격 증명을 정리했습니다.",
+  "settings.cloudCredentials.confirm.title": "로컬 자격 증명을 정리할까요?",
+  "settings.cloudCredentials.confirm.description":
+    "이 컴퓨터에서 {vendor}의 SecretId/SecretKey를 삭제합니다. 클라우드 측 키는 계속 유효하며, 폐기하려면 콘솔에서 삭제해야 합니다.",
+  "settings.cloudCredentials.confirm.action": "정리",
   "settings.browser.data.section": "브라우저 데이터",
   "settings.browser.desktopOnly": "브라우저 데이터는 ZCode 데스크톱 앱에서만 관리할 수 있습니다.",
   "settings.browser.import.title": "Chrome 로그인 상태 가져오기",

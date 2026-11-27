@@ -3907,6 +3907,21 @@ const jaJP: Record<string, string> = {
     "有効にすると、内蔵ブラウザは HTTPS 証明書の検証を行いません。内蔵ブラウザのみに影響します。反映には再起動が必要です。",
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
     "証明書の設定を保存しました。反映にはアプリの再起動が必要です。",
+  "settings.cloudCredentials.nav": "パブリッククラウド資格情報",
+  "settings.cloudCredentials.title": "パブリッククラウド資格情報",
+  "settings.cloudCredentials.section": "ローカル資格情報",
+  "settings.cloudCredentials.description":
+    "ローカルの Bridge はクラウド API キーを 0600 権限で保存します。ここでの削除はローカルコピーのみで、クラウド側のキーは削除・失効されません。キーが残っている場合は各クラウドのコンソールで削除してください。",
+  "settings.cloudCredentials.loading": "クラウドプロバイダーを読み込み中…",
+  "settings.cloudCredentials.empty": "削除できるクラウド資格情報はありません。",
+  "settings.cloudCredentials.vendorState": "API {api} · コンソール {console}",
+  "settings.cloudCredentials.clear": "ローカル資格情報を削除",
+  "settings.cloudCredentials.refresh": "更新",
+  "settings.cloudCredentials.cleared": "{vendor} のローカル資格情報を削除しました。",
+  "settings.cloudCredentials.confirm.title": "ローカル資格情報を削除しますか？",
+  "settings.cloudCredentials.confirm.description":
+    "このマシンから {vendor} の SecretId/SecretKey を削除します。クラウド側のキーは有効なままです。失効させる場合はコンソールで削除してください。",
+  "settings.cloudCredentials.confirm.action": "削除",
   "settings.browser.data.section": "ブラウザデータ",
   "settings.browser.desktopOnly": "ブラウザデータは ZCode デスクトップアプリでのみ管理できます。",
   "settings.browser.import.title": "Chrome のサインイン状態をインポート",

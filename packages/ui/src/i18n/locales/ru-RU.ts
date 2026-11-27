@@ -3882,6 +3882,21 @@ const ruRU: Record<string, string> = {
     "Если включено, встроенный браузер не проверяет HTTPS-сертификаты. Влияет только на встроенный браузер. Требуется перезапуск.",
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
     "Настройка сертификатов сохранена. Перезапустите приложение, чтобы она вступила в силу.",
+  "settings.cloudCredentials.nav": "Облачные учётные данные",
+  "settings.cloudCredentials.title": "Облачные учётные данные",
+  "settings.cloudCredentials.section": "Локальные учётные данные",
+  "settings.cloudCredentials.description":
+    "Локальный Bridge хранит API-ключи облака с правами 0600. Очистка удаляет только локальную копию; ключ в облаке не удаляется и не отзывается. Чтобы отозвать его, удалите ключ в консоли провайдера.",
+  "settings.cloudCredentials.loading": "Загрузка облачных провайдеров…",
+  "settings.cloudCredentials.empty": "Нет облачных учётных данных для очистки.",
+  "settings.cloudCredentials.vendorState": "API {api} · Консоль {console}",
+  "settings.cloudCredentials.clear": "Очистить локальные данные",
+  "settings.cloudCredentials.refresh": "Обновить",
+  "settings.cloudCredentials.cleared": "Локальные учётные данные {vendor} очищены.",
+  "settings.cloudCredentials.confirm.title": "Очистить локальные учётные данные?",
+  "settings.cloudCredentials.confirm.description":
+    "С этого компьютера будут удалены SecretId/SecretKey для {vendor}. Ключ в облаке останется действительным; для отзыва удалите его в консоли.",
+  "settings.cloudCredentials.confirm.action": "Очистить",
   "settings.browser.data.section": "Данные браузера",
   "settings.browser.desktopOnly":
     "Данными браузера можно управлять только в настольном приложении ZCode.",

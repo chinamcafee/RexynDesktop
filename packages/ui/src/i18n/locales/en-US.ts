@@ -4147,6 +4147,21 @@ const enUS: Record<string, string> = {
     "When enabled, the built-in browser stops verifying HTTPS certificates. Affects the built-in browser only. Restart to take effect.",
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
     "Certificate setting saved. Restart the app to take effect.",
+  "settings.cloudCredentials.nav": "Cloud credentials",
+  "settings.cloudCredentials.title": "Cloud credentials",
+  "settings.cloudCredentials.section": "Local credentials",
+  "settings.cloudCredentials.description":
+    "The local Bridge stores cloud API keys with 0600 permissions. Clearing here only removes the local copy; it does not delete or revoke the key in the cloud. If the key still exists, delete it in the provider console.",
+  "settings.cloudCredentials.loading": "Loading cloud providers…",
+  "settings.cloudCredentials.empty": "No cloud credentials to clear.",
+  "settings.cloudCredentials.vendorState": "API {api} · Console {console}",
+  "settings.cloudCredentials.clear": "Clear local credential",
+  "settings.cloudCredentials.refresh": "Refresh",
+  "settings.cloudCredentials.cleared": "Cleared the local credential for {vendor}.",
+  "settings.cloudCredentials.confirm.title": "Clear local credential?",
+  "settings.cloudCredentials.confirm.description":
+    "This removes the SecretId/SecretKey for {vendor} from this machine. The cloud-side key stays valid; delete it in the console if you want to revoke it.",
+  "settings.cloudCredentials.confirm.action": "Clear",
   "settings.browser.data.section": "Browser data",
   "settings.browser.desktopOnly": "Browser data can only be managed in the ZCode desktop app.",
   "settings.browser.import.title": "Import Chrome sign-in state",

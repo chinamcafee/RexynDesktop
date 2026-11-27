@@ -3883,6 +3883,21 @@ const zhCN: Record<string, string> = {
     "开启后内置浏览器不再校验 HTTPS 证书，仅影响内置浏览器。修改后需重启生效。",
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
     "证书校验设置已保存，重启应用后生效",
+  "settings.cloudCredentials.nav": "公有云凭据",
+  "settings.cloudCredentials.title": "公有云凭据",
+  "settings.cloudCredentials.section": "本地凭据",
+  "settings.cloudCredentials.description":
+    "本机 Bridge 以 0600 权限保存云厂商 API 密钥。这里只清理本机副本，不会删除或吊销云侧密钥；如果密钥仍在云上，请到对应控制台删除。",
+  "settings.cloudCredentials.loading": "正在读取云厂商…",
+  "settings.cloudCredentials.empty": "没有可清理的云厂商凭据。",
+  "settings.cloudCredentials.vendorState": "API {api} · 控制台 {console}",
+  "settings.cloudCredentials.clear": "清理本地凭据",
+  "settings.cloudCredentials.refresh": "刷新",
+  "settings.cloudCredentials.cleared": "已清理 {vendor} 的本地凭据。",
+  "settings.cloudCredentials.confirm.title": "清理本地凭据？",
+  "settings.cloudCredentials.confirm.description":
+    "将从本机删除 {vendor} 的 SecretId/SecretKey。云侧密钥不会失效；如需作废，请到云控制台删除。",
+  "settings.cloudCredentials.confirm.action": "清理",
   "settings.browser.data.section": "浏览器数据",
   "settings.browser.desktopOnly": "浏览器数据只能在 ZCode 桌面端管理。",
   "settings.browser.import.title": "导入 Chrome 登录状态",
