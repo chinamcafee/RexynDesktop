@@ -551,5 +551,11 @@
       "sourceTreeUrl": "https://api.github.com/repos/electron/extract-zip/git/trees/b83e459fd04c53b0a1c8438a6792df8f64be47fc?recursive=1",
       "upstreamLicenseFiles": []
     }
+  },
+  {
+    "package": "zod-to-json-schema@3.25.2",
+    "file": "third-party/upstream/80d3168ad2f70f6f5bb2ab22b23414707abf6f0a392034891481ae36a1a429d4.txt",
+    "sha256": "80d3168ad2f70f6f5bb2ab22b23414707abf6f0a392034891481ae36a1a429d4",
+    "source": "https://raw.githubusercontent.com/StefanTerdell/zod-to-json-schema/v3.25.2/LICENSE"
   }
 ]
