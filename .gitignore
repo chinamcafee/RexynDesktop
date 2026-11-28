@@ -79,3 +79,6 @@ __pycache__/
 
 # CR-01：afterPack 生成的 NSIS helper define，按架构命名，不得入库
 packages/desktop/build/generated/
+
+# 构建产物备份目录（历史上有 dist.bak/out.bak 被误提交，2026-11-28）
+*.bak/
