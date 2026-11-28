@@ -184,7 +184,9 @@ export function RexynCloudPanel(): ReactElement {
   const [quote, setQuote] = useState<{ quote: Record<string, unknown>; plan_id: string; budget_cents: number } | null>(null);
   const [approvalId, setApprovalId] = useState("");
   const [bought, setBought] = useState<{ id: string; name: string; host: string }[]>([]);
-  const [inventory, setInventory] = useState<{ instance_types?: { id: string; label: string }[]; images?: { id: string; label: string }[]; zones?: { id: string; label: string }[] } | null>(null);
+  const [inventory, setInventory] = useState<{ regions?: { id: string; label: string }[]; instance_types?: { id: string; label: string }[]; images?: { id: string; label: string }[]; zones?: { id: string; label: string }[] } | null>(null);
+  // 地域列表单独保存：选完地域后再 discover 只返回可用区等第二层数据，不能让第一层选项消失。
+  const [regions, setRegions] = useState<{ id: string; label: string }[]>([]);
 
   const refresh = useCallback(async () => {
     try {
@@ -348,19 +350,24 @@ export function RexynCloudPanel(): ReactElement {
   }
 
   async function loadInventory() {
-    // 地域是实时发现的必填输入；没有它就不去猜一个默认地域。
-    if (!purchase.region.trim()) {
-      setError("请先选择地域（从厂商支持的地域列表中选择），再读取可售清单。");
-      return;
-    }
     setBusy("inventory");
     setError("");
     try {
+      // 不带 region 时只拿第一层（地域列表）；带 region 时拿第二层（可用区/规格/镜像）。
+      const params = new URLSearchParams({ vendor_id: selected });
+      const region = purchase.region.trim();
+      if (region) params.set("region", region);
       const payload = await bridge<{ discovery: typeof inventory }>(
-        `/api/cloud/discover?vendor_id=${encodeURIComponent(selected)}&region=${encodeURIComponent(purchase.region)}`,
+        `/api/cloud/discover?${params.toString()}`,
       );
-      setInventory(payload.discovery);
-      setNotice("已读取可用区、可售规格与镜像。");
+      const discovery = payload.discovery;
+      setInventory(discovery);
+      if (discovery?.regions?.length) setRegions(discovery.regions);
+      setNotice(
+        region
+          ? "已读取可用区、可售规格与镜像。"
+          : "已读取地域列表，请先选择地域，再读取可用区与规格。",
+      );
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -649,20 +656,21 @@ export function RexynCloudPanel(): ReactElement {
             }
           >
             <div className="grid gap-2 md:grid-cols-3">
-              <Field label="地域" hint={current.descriptor.regions?.join(" / ")}>
+              <Field label="地域" hint={regions.length ? `共 ${regions.length} 个可用地域` : "先读取可售清单"}>
                 <input
                   className={inputClass}
                   list="rexyn-regions"
                   value={purchase.region}
                   onChange={(event) => setPurchaseField("region", event.target.value)}
+                  placeholder="从可售清单选择"
                 />
                 <datalist id="rexyn-regions">
-                  {(current.descriptor.regions || []).map((region) => (
-                    <option key={region} value={region} />
+                  {regions.map((region) => (
+                    <option key={region.id} value={region.id} label={region.label} />
                   ))}
                 </datalist>
               </Field>
-              <Field label="可用区" hint="留空由云厂商选择">
+              <Field label="可用区" hint="先选地域再读取；留空由云厂商选择">
                 <input
                   className={inputClass}
                   list="rexyn-zones"
