@@ -138,7 +138,8 @@ export class RexynBridgeSupervisor {
   async restart(reason = "manual"): Promise<BridgeSupervisorStatus> {
     if (this.mode !== "managed") return this.status();
     this.log(`restart: ${reason}`);
-    this.killChild();
+    // 必须先等旧进程真正退出再拉起，否则新进程会撞 address already in use。
+    await this.killChildAndWait();
     this.refreshBinary();
     this.spawnBridge(reason);
     return this.status();
@@ -271,11 +272,47 @@ export class RexynBridgeSupervisor {
     const child = this.child;
     this.child = null;
     if (!child || child.exitCode !== null) return;
+    // 主动停止不再触发 scheduleRestart；否则退出事件会被当成崩溃再拉起一次。
+    child.removeAllListeners("exit");
     try {
       child.kill("SIGTERM");
     } catch {
       // 进程可能已经消失。
     }
+  }
+
+  /** SIGTERM → 最多等 3s → SIGKILL → 再等 1s，确保端口已释放。 */
+  private async killChildAndWait(): Promise<void> {
+    const child = this.child;
+    this.child = null;
+    if (!child || child.exitCode !== null) return;
+    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    child.removeAllListeners("exit");
+    child.once("exit", () => undefined);
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      return;
+    }
+    const graceful = await this.waitFor(exited, 3000);
+    if (!graceful && child.exitCode === null) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        return;
+      }
+      await this.waitFor(exited, 1000);
+    }
+  }
+
+  private waitFor(promise: Promise<void>, timeoutMs: number): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), timeoutMs);
+      void promise.then(() => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+    });
   }
 
   private async healthy(): Promise<boolean> {
