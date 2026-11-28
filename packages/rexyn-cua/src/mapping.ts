@@ -160,6 +160,51 @@ export function mapZCodeTool(toolName: string, raw: unknown = {}): ToolCall | Un
   }
 }
 
+function readNumber(source: Record<string, unknown>, ...keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+function readWindowBounds(source: Record<string, unknown>): Record<string, number> | undefined {
+  const raw = source.window_bounds ?? source.windowBounds;
+  if (!raw || typeof raw !== "object") return undefined;
+  const bounds = raw as Record<string, unknown>;
+  const x = readNumber(bounds, "x");
+  const y = readNumber(bounds, "y");
+  const width = readNumber(bounds, "width");
+  const height = readNumber(bounds, "height");
+  if (x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
+  return { x, y, width, height };
+}
+
+/**
+ * 解析动作坐标空间。cua-driver 的 click/drag/scroll 坐标以 target 为准：
+ * 窗口目标用窗口尺寸，桌面目标用屏幕尺寸；截图可能被 max_image_dimension 缩略，
+ * 所以截图尺寸只作溯源，不能拿来判越界。
+ */
+function readViewport(source: Record<string, unknown>): Record<string, unknown> | null {
+  const windowBounds = readWindowBounds(source);
+  const screenWidth = readNumber(source, "screen_width", "screenWidth");
+  const screenHeight = readNumber(source, "screen_height", "screenHeight");
+  const imageWidth = readNumber(source, "screenshot_width", "screenshotWidth");
+  const imageHeight = readNumber(source, "screenshot_height", "screenshotHeight");
+
+  const width = windowBounds?.width ?? screenWidth ?? imageWidth;
+  const height = windowBounds?.height ?? screenHeight ?? imageHeight;
+  if (width === undefined || height === undefined || width <= 0 || height <= 0) return null;
+
+  const viewport: Record<string, unknown> = { width, height };
+  const scale = readNumber(source, "screenshot_scale", "screenshotScale", "scale_factor", "scaleFactor");
+  if (scale !== undefined) viewport.scale = scale;
+  if (imageWidth !== undefined) viewport.image_width = imageWidth;
+  if (imageHeight !== undefined) viewport.image_height = imageHeight;
+  if (windowBounds) viewport.window_bounds = windowBounds;
+  return viewport;
+}
+
 export function normalizeState(result: unknown): Record<string, unknown> {
   const root = (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
   const structured = (root.structuredContent && typeof root.structuredContent === "object"
@@ -169,10 +214,12 @@ export function normalizeState(result: unknown): Record<string, unknown> {
   return {
     state_id: captureId ?? null,
     capture_id: captureId ?? null,
+    snapshot_id: structured.snapshot_id ?? structured.snapshotId ?? null,
     app: structured.app ?? structured.app_name ?? null,
     window: structured.window ?? structured.window_title ?? null,
     elements: structured.elements ?? structured.ax_elements ?? [],
     text: structured.text ?? structured.ax_text ?? "",
     screenshot: structured.screenshot ?? structured.screenshot_base64 ?? null,
+    viewport: readViewport(structured),
   };
 }
