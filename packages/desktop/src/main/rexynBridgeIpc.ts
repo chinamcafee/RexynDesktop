@@ -156,3 +156,22 @@ export function registerPrepackagedSkillsIpc(paths: {
     },
   );
 }
+
+let bridgeSupervisorIpcRegistered = false;
+
+/**
+ * Bridge 生命周期 IPC。Agent 或设置页可以主动重启 Bridge，
+ * 不需要用户回到终端 Ctrl-C。
+ */
+export function registerRexynBridgeSupervisorIpc(supervisor: {
+  status(): unknown;
+  restart(reason?: string): Promise<unknown>;
+}): void {
+  if (bridgeSupervisorIpcRegistered) return;
+  bridgeSupervisorIpcRegistered = true;
+  ipcMain.handle("rexyn:bridge:status", () => supervisor.status());
+  ipcMain.handle("rexyn:bridge:restart", async (_event, reason: unknown) => {
+    const why = typeof reason === "string" && reason.trim() ? reason.trim() : "ipc";
+    return await supervisor.restart(why);
+  });
+}

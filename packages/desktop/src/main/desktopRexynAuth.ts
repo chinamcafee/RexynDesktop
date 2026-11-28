@@ -72,6 +72,8 @@ export function resolveBridgeToken(env: NodeJS.ProcessEnv = process.env): string
   const dataDir = env["REXYN_BRIDGE_DATA_DIR"]?.trim();
   const candidates = [
     dataDir ? join(dataDir, "bridge.token") : null,
+    // 本机 Bridge 的默认数据目录（Bridge supervisor 也用它启动）。
+    join(homedir(), ".RexynDesktop", "bridge", "bridge.token"),
     join(process.cwd(), "data", "bridge.token"),
     join(homedir(), ".rexyn", "bridge", "bridge.token"),
     join(homedir(), "Library", "Application Support", "RexynBridge", "bridge.token"),

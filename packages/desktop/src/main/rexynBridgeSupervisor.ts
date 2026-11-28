@@ -1,0 +1,297 @@
+/**
+ * RexynBridge 生命周期托管。
+ *
+ * 背景：Bridge 是本地长驻的 Go 服务，过去完全由用户在自己的终端里手动启动；
+ * Bridge 二进制更新后必须由用户 Ctrl-C 再重跑，Desktop 只能报「连不上」。
+ * 这里把启动、健康检查、崩溃重启、二进制更新后的滚动重启收进主进程，
+ * 用户不再需要关心 Bridge 进程。
+ *
+ * 两条明确边界：
+ * 1. 不自动编译。二进制由开发流程 / Agent 负责 `go build`；这里只负责拉起与重启。
+ * 2. 显式设置 `REXYN_BRIDGE_URL` 时进入 external 模式，只连接不托管，
+ *    避免与用户自己在终端跑的实例抢端口。
+ */
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export type BridgeMode = "managed" | "external" | "disabled";
+
+export interface BridgeSupervisorStatus {
+  mode: BridgeMode;
+  running: boolean;
+  pid?: number;
+  binary?: string;
+  binaryMtimeMs?: number;
+  dataDir?: string;
+  origin: string;
+  restarts: number;
+  lastError?: string;
+  lastCheckedAt?: number;
+}
+
+interface SupervisorOptions {
+  env?: NodeJS.ProcessEnv;
+  /** 应用内打包的 Bridge 目录（生产态）。 */
+  resourcesDir?: string;
+  /** 源码仓库根目录（开发态），用于定位 RexynControlPlane/rexyn-bridge。 */
+  repoRoot?: string;
+  log?: (message: string) => void;
+}
+
+const DEFAULT_PORT = 8787;
+const HEALTH_PATH = "/api/status";
+const HEALTH_TIMEOUT_MS = 1500;
+const PROBE_INTERVAL_MS = 5000;
+const MAX_RESTARTS = 5;
+const RESTART_WINDOW_MS = 60_000;
+
+export function resolveBridgeDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env["REXYN_BRIDGE_DATA_DIR"]?.trim() || join(homedir(), ".RexynDesktop", "bridge");
+}
+
+export function resolveBridgeOrigin(env: NodeJS.ProcessEnv = process.env): string {
+  return (env["REXYN_BRIDGE_URL"]?.trim() || `http://127.0.0.1:${DEFAULT_PORT}`).replace(/\/+$/, "");
+}
+
+export function resolveBridgeBinary(
+  options: Pick<SupervisorOptions, "env" | "resourcesDir" | "repoRoot"> = {},
+): string | null {
+  const env = options.env ?? process.env;
+  const explicit = env["REXYN_BRIDGE_BIN"]?.trim();
+  if (explicit) return existsSync(explicit) ? explicit : null;
+  const candidates = [
+    options.repoRoot ? join(options.repoRoot, "RexynControlPlane", "rexyn-bridge") : null,
+    // submodule 布局：RexynDesktop 是 RexynOpsProjects 的子模块，ControlPlane 与它同级。
+    options.repoRoot ? join(options.repoRoot, "..", "RexynControlPlane", "rexyn-bridge") : null,
+    options.resourcesDir ? join(options.resourcesDir, "rexyn-bridge") : null,
+  ].filter((value): value is string => Boolean(value));
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+}
+
+export function readBridgeToken(dataDir: string): string | null {
+  const path = join(dataDir, "bridge.token");
+  try {
+    if (!existsSync(path)) return null;
+    const token = readFileSync(path, "utf8").trim();
+    return token.length >= 32 ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+export class RexynBridgeSupervisor {
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly log: (message: string) => void;
+  private readonly dataDir: string;
+  private readonly origin: string;
+  private child: ChildProcess | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  private restartTimes: number[] = [];
+  private binary: string | null = null;
+  private binaryMtimeMs: number | undefined;
+  private lastError: string | undefined;
+  private lastCheckedAt: number | undefined;
+  private disposed = false;
+  private readonly mode: BridgeMode;
+
+  constructor(private readonly options: SupervisorOptions = {}) {
+    this.env = options.env ?? process.env;
+    this.log = options.log ?? ((message) => console.log(`[rexyn-bridge] ${message}`));
+    this.dataDir = resolveBridgeDataDir(this.env);
+    this.origin = resolveBridgeOrigin(this.env);
+    this.mode = this.env["REXYN_BRIDGE_URL"]?.trim() ? "external" : "managed";
+  }
+
+  status(): BridgeSupervisorStatus {
+    return {
+      mode: this.mode,
+      running: Boolean(this.child && this.child.exitCode === null),
+      ...(this.child?.pid ? { pid: this.child.pid } : {}),
+      ...(this.binary ? { binary: this.binary } : {}),
+      ...(this.binaryMtimeMs ? { binaryMtimeMs: this.binaryMtimeMs } : {}),
+      dataDir: this.dataDir,
+      origin: this.origin,
+      restarts: this.restartTimes.length,
+      ...(this.lastError ? { lastError: this.lastError } : {}),
+      ...(this.lastCheckedAt ? { lastCheckedAt: this.lastCheckedAt } : {}),
+    };
+  }
+
+  async start(): Promise<BridgeSupervisorStatus> {
+    if (this.mode !== "managed") {
+      this.log(`external mode: 只连接 ${this.origin}，不托管进程`);
+      return this.status();
+    }
+    if (await this.healthy()) {
+      this.log(`检测到已有 Bridge 在 ${this.origin} 响应，接管为外部实例`);
+      return this.status();
+    }
+    this.spawnBridge("initial");
+    this.timer = setInterval(() => void this.tick(), PROBE_INTERVAL_MS);
+    this.timer.unref?.();
+    return this.status();
+  }
+
+  /** 供 IPC / Agent 调用：强制重启，用于二进制更新后立即生效。 */
+  async restart(reason = "manual"): Promise<BridgeSupervisorStatus> {
+    if (this.mode !== "managed") return this.status();
+    this.log(`restart: ${reason}`);
+    this.killChild();
+    this.refreshBinary();
+    this.spawnBridge(reason);
+    return this.status();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.killChild();
+  }
+
+  private async tick(): Promise<void> {
+    if (this.disposed || this.mode !== "managed") return;
+    this.lastCheckedAt = Date.now();
+    // 二进制可能在应用启动之后才构建出来：一旦出现就解除熔断并立即拉起。
+    if (!this.binary) {
+      this.refreshBinary();
+      if (this.binary) {
+        this.restartTimes = [];
+        this.lastError = undefined;
+        this.spawnBridge("binary-appeared");
+        return;
+      }
+    }
+    if (this.child && this.child.exitCode !== null) {
+      this.log(`子进程退出 code=${this.child.exitCode}，准备重启`);
+      this.child = null;
+      this.scheduleRestart("child-exited");
+      return;
+    }
+    if (!this.child) {
+      this.scheduleRestart("not-running");
+      return;
+    }
+    const nextMtime = this.currentBinaryMtime();
+    if (nextMtime && this.binaryMtimeMs && nextMtime > this.binaryMtimeMs) {
+      this.log("检测到 Bridge 二进制已更新，滚动重启");
+      await this.restart("binary-updated");
+      return;
+    }
+    if (!(await this.healthy())) {
+      this.log("健康检查失败，重启");
+      await this.restart("unhealthy");
+    }
+  }
+
+  private scheduleRestart(reason: string): void {
+    const now = Date.now();
+    this.restartTimes = this.restartTimes.filter((time) => now - time < RESTART_WINDOW_MS);
+    if (this.restartTimes.length >= MAX_RESTARTS) {
+      const message = `Bridge 连续重启超过 ${MAX_RESTARTS} 次（${reason}），暂停自动重启`;
+      // 只在首次进入熔断时打日志，避免每 5 秒刷屏。
+      if (this.lastError !== message) {
+        this.lastError = message;
+        this.log(message);
+      }
+      return;
+    }
+    this.restartTimes.push(now);
+    this.refreshBinary();
+    this.spawnBridge(reason);
+  }
+
+  private refreshBinary(): void {
+    const previous = this.binary;
+    this.binary = resolveBridgeBinary(this.options);
+    this.binaryMtimeMs = this.currentBinaryMtime() ?? undefined;
+    if (!this.binary && previous !== this.binary) {
+      this.lastError = "未找到 rexyn-bridge 二进制；设置 REXYN_BRIDGE_BIN，或在 RexynControlPlane 下执行 go build";
+      this.log(this.lastError);
+    }
+  }
+
+  private currentBinaryMtime(): number | null {
+    if (!this.binary) return null;
+    try {
+      return statSync(this.binary).mtimeMs;
+    } catch {
+      return null;
+    }
+  }
+
+  private spawnBridge(reason: string): void {
+    this.refreshBinary();
+    const binary = this.binary;
+    if (!binary) return;
+    try {
+      mkdirSync(this.dataDir, { recursive: true });
+    } catch {
+      // data-dir 建不出来时仍然尝试启动，由 Bridge 自己报错。
+    }
+    const logFd = this.openLogFd();
+    this.log(`spawn(${reason}) ${binary} -addr 127.0.0.1:${DEFAULT_PORT}`);
+    const child = spawn(
+      binary,
+      ["-addr", `127.0.0.1:${DEFAULT_PORT}`, "-data-dir", this.dataDir],
+      {
+        cwd: join(binary, ".."),
+        env: { ...this.env, REXYN_BRIDGE_DATA_DIR: this.dataDir },
+        stdio: logFd === null ? "ignore" : ["ignore", logFd, logFd],
+      },
+    );
+    child.once("error", (error) => {
+      this.lastError = error.message;
+      this.log(`启动失败: ${error.message}`);
+      this.child = null;
+    });
+    child.once("exit", (code) => {
+      if (this.child === child) this.child = null;
+      if (!this.disposed && this.mode === "managed") {
+        this.log(`exit code=${code}`);
+        this.scheduleRestart("exit");
+      }
+    });
+    this.child = child;
+    this.lastError = undefined;
+  }
+
+  private openLogFd(): number | null {
+    try {
+      const logPath = join(this.dataDir, "bridge.log");
+      return openSync(logPath, "a");
+    } catch {
+      return null;
+    }
+  }
+
+  private killChild(): void {
+    const child = this.child;
+    this.child = null;
+    if (!child || child.exitCode !== null) return;
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // 进程可能已经消失。
+    }
+  }
+
+  private async healthy(): Promise<boolean> {
+    const token = readBridgeToken(this.dataDir);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${this.origin}${HEALTH_PATH}`, {
+        headers: token ? { "X-Rexyn-Local-Token": token } : {},
+        signal: controller.signal,
+      });
+      return response.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}

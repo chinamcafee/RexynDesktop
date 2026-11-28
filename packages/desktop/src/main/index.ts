@@ -131,7 +131,12 @@ import { createAppTelemetryRuntime } from "./appTelemetryRuntime.js";
 import { createRendererActionTraceBroker } from "./rendererActionTraceBroker.js";
 import { createRendererActionTraceExporter } from "./rendererActionTraceExporter.js";
 import { registerRendererActionTraceIpc } from "./rendererActionTraceIpc.js";
-import { registerPrepackagedSkillsIpc, registerRexynBridgeIpc } from "./rexynBridgeIpc.js";
+import {
+  registerPrepackagedSkillsIpc,
+  registerRexynBridgeIpc,
+  registerRexynBridgeSupervisorIpc,
+} from "./rexynBridgeIpc.js";
+import { RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
 import { startRexynConsoleExecutor } from "./rexynConsoleExecutor.js";
 import { installPrepackagedSkills, resolvePrepackagedSkillsRoot } from "./prepackagedSkills.js";
 import { createRendererActionTraceRollout } from "./rendererActionTraceRollout.js";
@@ -2610,6 +2615,19 @@ app.whenReady().then(async () => {
   }
 
   registerAppControlNavigationIpc(ipcMain, (contents) => BrowserWindow.fromWebContents(contents));
+  // Bridge 生命周期：默认托管（启动/健康检查/二进制更新后滚动重启），
+  // 显式设置 REXYN_BRIDGE_URL 时只连接不托管。
+  const bridgeSupervisor = new RexynBridgeSupervisor({
+    repoRoot: app.isPackaged ? undefined : app.getAppPath().split(/[\\/]packages[\\/]desktop/)[0],
+    resourcesDir: process.resourcesPath,
+    log: (message) => logger.info(`[rexyn-bridge] ${message}`),
+  });
+  registerRexynBridgeSupervisorIpc(bridgeSupervisor);
+  app.once("before-quit", () => bridgeSupervisor.dispose());
+  void bridgeSupervisor
+    .start()
+    .then((status) => logger.info("[rexyn-bridge] supervisor ready", status))
+    .catch((error: unknown) => logger.warn("[rexyn-bridge] supervisor failed", error));
   registerRexynBridgeIpc();
   // 预打包技能：随包发布、首启安装到 ~/.agents/skills，之后就是可卸载的普通技能。
   // 失败只记日志，不阻塞启动；设置页的「恢复预装技能」复用同一对路径。

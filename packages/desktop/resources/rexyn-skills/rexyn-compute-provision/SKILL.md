@@ -17,7 +17,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 1. **凭证就绪检查** → 缺则一次性开通（见“凭证开通”）。
 2. **实时发现** → `GET /api/providers/discover`（可用区、可售机型、镜像、VPC/子网/安全组/密钥对）。
-3. **网络就绪** → `POST /api/providers/tencent/network/ensure`（子网 + 安全组 + 固定端口规则，含出站）。
+3. **网络就绪** → `POST /api/providers/<vendor>/network/ensure`（子网 + 安全组 + 固定端口规则，含出站）。
 4. **SSH 访问方式三选一** → 按选择创建/导入密钥或生成密码。
 5. **出采购计划** → `RexynCloudPlan`（真实询价，超出预算即拒绝）。
 6. **人工审批（弹窗，不跳页）** → 调 `rexyn_cloud_approve`（或 `POST /api/cloud/compute/approve`）。RexynDesktop 会在当前会话之上弹出审批卡片，操作员点「批准并购买」或「拒绝」，工具等到决定才返回。**不要**让用户切到 RexynOps 页面，**不要**用 AskUserQuestion 问审批方式，也**不要**自己调 `/api/plans/approve` 签发。
@@ -98,16 +98,17 @@ bash scripts/import-tencent-credential.sh --csv <csv 路径> --region <region>
 
 不要凭模型记忆列可用区、机型、库存、镜像或价格。
 
-- 有凭证：`/api/providers/discover?provider=tencent&region=<region>&zone=<zone>` 是唯一事实来源。它按段独立失败，`errors` 字段会指出缺哪条权限。
+- 有凭证：`/api/providers/discover?provider=<vendor>&region=<region>&zone=<zone>` 是唯一事实来源。它按段独立失败，`errors` 字段会指出缺哪条权限。
 - 无凭证：**先进控制台**读实时创建页，再向用户提问。不要在没读实时页面前声称“参数已齐全”。
 - 服务端静态 catalog 只作辅助，永不覆盖实时结果。
+- **可用区、机型、镜像、VPC、子网、安全组、密钥对一律来自 `discover` 的实时响应，不得在提示词、脚本或弹窗里写死任何具体值**；`discover` 没返回之前，不要向用户提供任何候选项。
 
 ## 网络就绪（API 优先，不再手工点控制台）
 
 ```bash
-curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/network/ensure \
+curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/network/ensure \
   -H 'Content-Type: application/json' -d '{
-    "region":"ap-guangzhou","vpc_id":"vpc-xxx","zone":"ap-guangzhou-6",
+    "region":"<region>","vpc_id":"<vpc_id>","zone":"<zone>",
     "name":"<项目前缀>-test-k3s","vpc_cidr":"10.10.0.0/16",
     "ssh_cidr":"<操作者公网 IP>/32"
   }'
@@ -135,31 +136,39 @@ curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/network/ensure \
 
 NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.0/0` 一条了事：VPC CIDR 那条是**正确性**需要（kube-proxy DNAT 后流量可能落到另一台节点），`ssh_cidr` 那条是**可用性**需要（运维本机浏览器要能打开 NodePort 暴露的面板）。响应里的 `node_ports{exposed, range, cidrs}` 就是回显这个决定，报告时直接引用。
 
-## SSH 访问方式（三选一，由用户决定）
+## SSH 访问方式（四选一，由用户决定）
 
-必须用一张 `AskUserQuestion` 问一次，三个选项：
+必须用一张 `AskUserQuestion` 问一次。**只使用下面四个选项，文案与顺序不得增删改**；
+用户本机没有 `~/.ssh/*.pub` 时省略第 1 项，其余三项仍要完整给出。
 
-1. **本机生成密钥对（推荐）**：私钥从不离开本机。
+1. **用本机已有私钥（推荐）**：复用 `~/.ssh` 里已有的密钥对，只把公钥导入云端，私钥从不离开本机。
    ```bash
-   ssh-keygen -t ed25519 -N '' -C "<项目前缀>@rexynops" -f <workspace>/ssh/<项目前缀>_ed25519
-   curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/keypairs \
-     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat <workspace>/ssh/<项目前缀>_ed25519.pub)\"}"
+   ls ~/.ssh/*.pub   # 选一个已有公钥；没有就省略本项
+   curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
+     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat ~/.ssh/<已有公钥>)\"}"
    # 返回 key_id，填入 RexynCloudPlan 的 key_ids
    ```
-2. **腾讯云侧创建密钥对**：用户在控制台创建并下载私钥；或用 API 让腾讯云生成（私钥只返回一次，Bridge 会写成 0600 文件并只返回路径）：
+2. **Rexyn 生成一组新密钥对**：在项目工作目录生成新的 ed25519 密钥，只把公钥导入云端，私钥留在 `<workspace>/ssh/`（0600）并随项目归档。
    ```bash
-   curl -s -X POST http://127.0.0.1:8787/api/providers/tencent/keypairs \
+   ssh-keygen -t ed25519 -N '' -C "<项目前缀>@rexynops" -f <workspace>/ssh/<项目前缀>_ed25519
+   curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
+     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat <workspace>/ssh/<项目前缀>_ed25519.pub)\"}"
+   ```
+   与第 1 项的区别：不动 `~/.ssh`，密钥与项目一一对应，删项目即删密钥。
+3. **在云端新建密钥对**：由云厂商侧生成，私钥只在创建时返回一次，Bridge 写成 0600 文件并只返回路径。
+   ```bash
+   curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
      -H 'Content-Type: application/json' -d '{"action":"create","region":"<region>","name":"<项目前缀>_k3s","output_dir":"<workspace>/ssh"}'
    ```
-   若用户在控制台创建：提醒「私钥只在创建时能下载一次」，并核对 `DescribeKeyPairs` 里该密钥对本机是否真的持有私钥。**不要在未核对前断言“私钥没落盘”**。
-3. **账号密码**：`RexynCloudPlan` 传 `ssh_access_mode=password`（且不传 `key_ids`）。Bridge 生成强密码、写 0600 文件、只把路径放进计划，密码不出现在计划正文与响应里。
+   若用户在控制台创建：提醒「私钥只在创建时能下载一次」，并核对 `discover` 返回的密钥对列表中该密钥对本机是否真的持有私钥。**不要在未核对前断言“私钥没落盘”**。
+4. **账号密码**：`RexynCloudPlan` 传 `ssh_access_mode=password`（且不传 `key_ids`）。Bridge 生成强密码、写 0600 文件、只把路径放进计划，密码不出现在计划正文与响应里。
    ```bash
    # 引导阶段用密码换密钥：装一次公钥后即可改用密钥
    bash scripts/k3s-bootstrap.sh ... --ssh-password-file <password_file>
    ```
    本机没有 `sshpass` 时，脚本会打印 `ssh-copy-id` 命令并**退出码 3**（不是失败，是“需要人工一步”）。请用户执行一次，然后**原样重跑同一条命令**：脚本会先验证私钥能否登录全部主机，能就自动继续，不需要 `--ssh-key`、不需要改参数。不要把退出码 3 当错误上报，也不要建议用户去装 `sshpass`。
 
-**已有实例补绑密钥**（例如购买时漏了）：`POST /api/providers/tencent/keypairs`，`action=attach`。Bridge 会自动「普通关机 → 绑定 → 启动」，并提示**公网 IP 可能变化**。不要自己按 Stop/Start，尤其不要用 `STOP_CHARGING`（该模式不支持绑定密钥）。
+**已有实例补绑密钥**（例如购买时漏了）：`POST /api/providers/<vendor>/keypairs`，`action=attach`。Bridge 会自动「普通关机 → 绑定 → 启动」，并提示**公网 IP 可能变化**。不要自己按 Stop/Start，尤其不要用 `STOP_CHARGING`（该模式不支持绑定密钥）。
 
 ## 出采购计划
 

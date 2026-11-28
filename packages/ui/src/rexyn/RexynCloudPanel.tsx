@@ -166,7 +166,8 @@ export function RexynCloudPanel(): ReactElement {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [purchase, setPurchase] = useState({
-    region: "ap-guangzhou",
+    // 地域/可用区/机型全部来自 /api/providers/discover 的实时结果，不预设任何具体值。
+    region: "",
     zone: "",
     instance_type: "",
     image_id: "",
@@ -347,6 +348,11 @@ export function RexynCloudPanel(): ReactElement {
   }
 
   async function loadInventory() {
+    // 地域是实时发现的必填输入；没有它就不去猜一个默认地域。
+    if (!purchase.region.trim()) {
+      setError("请先选择地域（从厂商支持的地域列表中选择），再读取可售清单。");
+      return;
+    }
     setBusy("inventory");
     setError("");
     try {
@@ -675,7 +681,7 @@ export function RexynCloudPanel(): ReactElement {
                   list="rexyn-instance-types"
                   value={purchase.instance_type}
                   onChange={(event) => setPurchaseField("instance_type", event.target.value)}
-                  placeholder="S5.MEDIUM4"
+                  placeholder="从可售清单选择"
                 />
                 <datalist id="rexyn-instance-types">
                   {(inventory?.instance_types || []).map((item) => (
