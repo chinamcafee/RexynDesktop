@@ -6803,7 +6803,7 @@ const enUS: Record<string, string> = {
   "chat.toolCall.execute.terminal": "Terminal",
   "chat.toolCall.execute.expandCommand": "Show full command",
   "chat.toolCall.execute.collapseCommand": "Collapse",
-  "chat.toolCall.execute.noOutput": "No output.",
+  "chat.toolCall.execute.noOutput": "The command finished with no stdout/stderr. If output was expected, check the exit code, background task, or log file.",
   "chat.toolCall.nodeRepl.processing": "Working",
   "chat.toolCall.nodeRepl.completed": "Completed",
   "chat.toolCall.nodeRepl.finished": "Operation completed",

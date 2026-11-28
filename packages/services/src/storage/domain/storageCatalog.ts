@@ -134,8 +134,8 @@ const PREFIX_INDEX: Array<{ prefix: string; categoryId: StorageCategoryId }> = O
 
 /** 任何类别下都不能删除的文件：启动引导文件、凭据、Helper broker 凭据、诊断开关、活动崩溃现场。 */
 const PROTECTED_BASENAMES = new Set([
-  "setting.json",
-  "setting.json.lock",
+  "settings.json",
+  "settings.json.lock",
   "credentials.json",
   ".credentials.json",
   ".tokens",

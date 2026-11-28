@@ -1163,6 +1163,17 @@ export function ModelProviderSection({
       onReorderProviderIds={handleReorderProviderIds}
       reorderableProviderIds={reorderableProviderIds}
     >
+      <section className="mb-4 rounded-xl border border-dashed border-border bg-surface px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-ui-base font-semibold text-foreground">Rexyn 内置网关</h3>
+            <p className="mt-1 text-ui-sm leading-relaxed text-foreground-subtle">
+              建设中。当前版本不提供任何内置模型端点；请点击右上角“添加供应商”配置 OpenAI 或 Anthropic 兼容 API。
+            </p>
+          </div>
+          <span className="rounded-full border border-border px-2 py-0.5 text-ui-xs text-foreground-subtle">占位</span>
+        </div>
+      </section>
       {(invalidProviderTarget || navigationUnavailable) && !templatePickerOpen ? (
         <p role="alert" className="mb-3 text-ui-base text-destructive">
           {intl.formatMessage({

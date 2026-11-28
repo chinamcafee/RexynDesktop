@@ -35,18 +35,19 @@ export function ProviderTemplatePicker({
   const { intl, locale } = useZCodeIntl();
   const { dismissFeedback, showFeedback } = useProviderDetailFeedback();
   const customLabel = intl.formatMessage({ id: "settings.modelProvider.newProviderName" });
-  const zhipuIds = ["bigmodel-api", "zai-api", "bigmodel-standard-api", "zai-standard-api"];
+  // RexynDesktop does not expose first-party Zhipu/Z.ai/BigModel endpoints.
+  // Legacy templates may still exist in the provider registry; filter them so
+  // users cannot recreate the removed built-in path from the picker.
+  const removedTemplateIds = new Set([
+    "bigmodel-api",
+    "zai-api",
+    "bigmodel-standard-api",
+    "zai-standard-api",
+    "bigmodel-coding-plan",
+    "zai-coding-plan",
+  ]);
   const groups = [
-    {
-      id: "zhipu",
-      templates: zhipuIds.flatMap((id) =>
-        templates.filter((template) => template.templateId === id),
-      ),
-    },
-    {
-      id: "other",
-      templates: templates.filter((template) => !zhipuIds.includes(template.templateId)),
-    },
+    { id: "other", templates: templates.filter((template) => !removedTemplateIds.has(template.templateId)) },
   ] as const;
   const createWithFeedback = async (create: () => Promise<void>) => {
     const feedbackKey = "provider-template-create";

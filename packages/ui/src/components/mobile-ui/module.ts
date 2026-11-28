@@ -7,7 +7,8 @@ export const mobileUiModule = {
     "index.ts",
     "contract.ts",
     "DevicePlatformIcon.tsx",
-    "ZCodeAppLogo.tsx",
+    "RexynAppLogo.tsx",
+    "RexynBrandLogos.tsx",
     "bottom-sheet.tsx",
   ],
 } as const;

@@ -1,7 +1,9 @@
 /* eslint-disable max-lines -- IAB owner registry、ready/abort lifecycle 与 guest CDP 状态必须在同一状态机内原子维护，拆散会重新引入跨 scope 竞态。 */
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { webContents, type WebFrameMain } from "electron";
 import {
   BROWSER_VIEW_DRAFT_SESSION_ID,
@@ -110,7 +112,9 @@ interface GuestWebContents {
 }
 
 interface GuestDownloadItem {
+  getFilename(): string;
   getSavePath(): string;
+  setSavePath(path: string): void;
   once(event: "done", listener: (event: unknown, state: string) => void): void;
 }
 
@@ -439,6 +443,29 @@ function safeNumber(read: () => number | undefined): number | undefined {
     // guest 已销毁时访问 id 会抛错；资源管理器只需跳过该 tab。
     return undefined;
   }
+}
+
+function resolveIabDownloadPath(item: GuestDownloadItem): string | null {
+  if (process.env.REXYN_BROWSER_AUTO_SAVE_DOWNLOADS === "0") return null;
+  const root =
+    process.env.REXYN_HOME?.trim() ||
+    join(homedir(), ".RexynDesktop");
+  const directory = join(root, "downloads");
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+  } catch {
+    return null;
+  }
+  const suggested = safeStr(() => item.getFilename(), "") || `download-${Date.now()}`;
+  const leaf = basename(suggested).replace(/[\x00-\x1f]/g, "_").slice(0, 180) || `download-${Date.now()}`;
+  let target = join(directory, leaf);
+  if (existsSync(target)) {
+    const dot = leaf.lastIndexOf(".");
+    const stem = dot > 0 ? leaf.slice(0, dot) : leaf;
+    const ext = dot > 0 ? leaf.slice(dot) : "";
+    target = join(directory, `${stem}-${Date.now()}${ext}`);
+  }
+  return target;
 }
 
 export class BrowserGuestManager {
@@ -3601,10 +3628,21 @@ export class BrowserGuestManager {
     if (!guest.session) return;
     const listener = (_event: unknown, item: GuestDownloadItem, contents: GuestWebContents) => {
       if (contents !== guest || tab.guest !== guest || tab.lifecycle === "closed") return;
+      // Agent-controlled IAB downloads must not stop at a native Save dialog that
+      // Browser Use cannot observe. Save into a known Rexyn downloads directory;
+      // the agent can move the file into the project workspace afterwards.
+      const targetPath = resolveIabDownloadPath(item);
+      if (targetPath) {
+        try {
+          item.setSavePath(targetPath);
+        } catch {
+          // Fall back to the platform save dialog; CUA handles it when it appears.
+        }
+      }
       const downloadId = `iab-download:${randomUUID()}`;
       const record: DownloadRecord = {
         tabId: tab.tabId,
-        path: safeStr(() => item.getSavePath(), "") || null,
+        path: targetPath || safeStr(() => item.getSavePath(), "") || null,
         state: "pending",
       };
       this.downloads.set(downloadId, record);

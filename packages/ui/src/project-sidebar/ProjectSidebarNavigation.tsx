@@ -1,4 +1,4 @@
-import { Blocks, CalendarClock } from "lucide-react";
+import { Blocks, CalendarClock, ShieldCheck } from "lucide-react";
 import { memo } from "react";
 import { TID_AUTOMATIONS_OPEN } from "@zcode/shared/test-ids";
 import type { ProjectSidebarProps } from "@/project-sidebar/contract.js";
@@ -21,6 +21,10 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
     | "automationsActive"
     | "onOpenPluginStore"
     | "pluginStoreActive"
+    | "onOpenRexynOps"
+    | "rexynActive"
+    | "onSelectRexynProject"
+    | "onCreateRexynTask"
     | "webRemoteControlWorkspaceSwitcher"
     | "navPrimarySlot"
     | "workspacePath"
@@ -38,7 +42,7 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
     >
       {/* Relay V2 远控：当前电脑是项目与任务的上一级，放在导航首行；手机端占用原顶部留白。 */}
       {deviceNavigation ? <WebRemoteControlDeviceHeader navigation={deviceNavigation} /> : null}
-      <NewTaskButtonGroup onCreateTask={onCreate} />
+      <NewTaskButtonGroup onCreateTask={props.rexynActive && props.onCreateRexynTask ? props.onCreateRexynTask : onCreate} />
       {/* 远控主视图会把自动化和插件市场重置为聊天；入口必须一同隐藏，避免点击无效。 */}
       {!props.isWebRemoteControl && props.onOpenAutomations ? (
         <Button
@@ -68,6 +72,19 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
         </Button>
       ) : null}
       {/* 扩展导航条目（nav.primary）：手机远控与「插件市场」一同隐藏；逻辑都在 extension-slots。 */}
+      {!props.isWebRemoteControl ? (
+        <Button
+          variant="ghost"
+          size="lg"
+          className={`w-full justify-start gap-2 ${props.rexynActive ? "bg-selected text-foreground" : ""}`}
+          aria-pressed={props.rexynActive ?? false}
+          data-testid="rexynops-sidebar-open"
+          onClick={() => props.onOpenRexynOps?.()}
+        >
+          <ShieldCheck className="size-4" />
+          RexynOps
+        </Button>
+      ) : null}
       {!props.isWebRemoteControl && props.navPrimarySlot ? (
         <NavPrimarySlot
           workspacePath={props.workspacePath}

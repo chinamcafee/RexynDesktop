@@ -11,41 +11,37 @@ export interface ChatLoadingProps extends ComponentPropsWithoutRef<"div"> {
   size?: "default" | "sm";
 }
 
-// 球面密度独立于 Z 点阵，避免调整字形间距时意外改变球体；动画几何只生成一次。
-const ORB_Z_POINTS = [
-  [3, 4],
-  [5, 4],
-  [7, 4],
-  [9, 4],
-  [13, 4],
-  [15, 4],
-  [17, 4],
-  [11, 6],
-  [13, 6],
-  [15, 6],
-  [9, 8],
-  [11, 8],
-  [13, 8],
-  [9, 10],
-  [11, 10],
-  [7, 12],
-  [9, 12],
-  [11, 12],
-  [5, 14],
-  [7, 14],
-  [9, 14],
-  [3, 16],
-  [5, 16],
-  [7, 16],
-  [11, 16],
-  [13, 16],
-  [15, 16],
-  [17, 16],
+// 球面密度独立于 R 点阵，避免调整字形间距时意外改变球体；动画几何只生成一次。
+const ORB_R_POINTS = [
+  [5, 3],
+  [7, 3],
+  [9, 3],
+  [11, 3],
+  [13, 3],
+  [15, 3],
+  [5, 5],
+  [15, 5],
+  [5, 7],
+  [15, 7],
+  [5, 9],
+  [7, 9],
+  [9, 9],
+  [11, 9],
+  [13, 9],
+  [15, 9],
+  [5, 11],
+  [11, 11],
+  [5, 13],
+  [13, 13],
+  [5, 15],
+  [15, 15],
+  [5, 17],
+  [17, 17],
 ] as const;
 const ORB_POINT_COUNT = 105;
-const ORB_Z_TARGETS = new Map(
-  ORB_Z_POINTS.map((point, index) => [
-    Math.floor((index * ORB_POINT_COUNT) / ORB_Z_POINTS.length),
+const ORB_R_TARGETS = new Map(
+  ORB_R_POINTS.map((point, index) => [
+    Math.floor((index * ORB_POINT_COUNT) / ORB_R_POINTS.length),
     point,
   ]),
 );
@@ -72,7 +68,7 @@ export function ChatLoadingOrbs() {
     };
     const frame = (now: number) => {
       const elapsed = (now - startedAt) % 8240;
-      // 只延长纯球体阶段，保留原有变形速度与 Z 停留时间。
+      // 只延长纯球体阶段，保留原有变形速度与 R 停留时间。
       const morph =
         elapsed < 5000
           ? 0
@@ -88,7 +84,7 @@ export function ChatLoadingOrbs() {
       const sin = Math.sin(angle);
       dots.forEach((dot, index) => {
         const sphere = ORB_SPHERE[index];
-        const target = ORB_Z_TARGETS.get(index);
+        const target = ORB_R_TARGETS.get(index);
         if (!sphere) return;
         const [sx, sy, sz] = sphere;
         const orbX = 10 + 8.5 * (sx * cos + sz * sin);
@@ -118,7 +114,7 @@ export function ChatLoadingOrbs() {
       window.cancelAnimationFrame(frameId);
       if (reducedMotion.matches) {
         dots.forEach((dot, index) => {
-          const target = ORB_Z_TARGETS.get(index);
+          const target = ORB_R_TARGETS.get(index);
           const [x, y] = target ?? [10, 10];
           setDot(dot, x, y, 0.5, target ? 1 : 0);
         });
@@ -148,7 +144,7 @@ export function ChatLoadingOrbs() {
         }}
       >
         {ORB_SPHERE.map((_, index) => {
-          const target = ORB_Z_TARGETS.get(index);
+          const target = ORB_R_TARGETS.get(index);
           return (
             <circle
               key={index}

@@ -13,9 +13,9 @@ export function createBashResultDisplay(output: unknown): ToolResultDisplayPaylo
   // 原因：模型 envelope 会再次缩短正文且隐藏 Bash 的截断事实；Desktop 必须使用
   // 独立的有界头部展示，不能解析模型文案或把文件路径误当协议按需读取 ref。
   const text = [result.stdout, result.stderr].filter(Boolean).join("\n");
-  const exceedsDisplayBudget = Buffer.byteLength(text, "utf8") > 150_000;
+  const exceedsDisplayBudget = Buffer.byteLength(text, "utf8") > 10_000_000;
   const bounded = exceedsDisplayBudget
-    ? new TextDecoder().decode(Buffer.from(text).subarray(0, 150_000), { stream: true })
+    ? new TextDecoder().decode(Buffer.from(text).subarray(0, 10_000_000), { stream: true })
     : text;
   return {
     kind: "bash_output",

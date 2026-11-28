@@ -237,7 +237,7 @@ export function useModelProviderNavigation({
       },
     ];
 
-    return groups;
+    return groups.filter((group) => group.items.length > 0);
   }, [
     customProviders,
     codingPlanItems,

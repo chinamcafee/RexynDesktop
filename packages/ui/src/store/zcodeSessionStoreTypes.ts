@@ -130,6 +130,8 @@ export interface ComposerTextInsertRequest {
   requestId: number;
   text: string;
   mention?: ComposerMentionPrefill;
+  /** 预填文本中需要渲染为 skill chip 的技能名；与 text 中的 `$skill` token 对应。 */
+  skillMentions?: string[];
   mode?: "replace" | "prepend-if-missing";
 }
 
@@ -261,6 +263,7 @@ export interface ZCodeSessionStoreState {
     workspaceIdentity?: string,
     mention?: ComposerMentionPrefill,
     mode?: "replace" | "prepend-if-missing",
+    skillMentions?: string[],
   ) => number;
   clearComposerTextInsertRequest: (
     workspacePath: string,

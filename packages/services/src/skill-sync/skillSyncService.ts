@@ -34,7 +34,7 @@ export function resolveUserHomeDir(): string {
 }
 
 export function getUserZcodeSkillRoot(): string {
-  return join(resolveUserHomeDir(), ".zcode", "skills");
+  return join(resolveUserHomeDir(), ".RexynDesktop", "skills");
 }
 
 function getUserAgentsSkillRoot(): string {

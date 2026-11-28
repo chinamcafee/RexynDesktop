@@ -55,9 +55,14 @@ import {
 } from "@/lib/settingsNavigation.js";
 import { runWorkspaceVisibleCommand } from "@/lib/workspaceVisibleCommand.js";
 import { ZCODE_PRODUCT_DOCS_URL } from "@/lib/productDocs.js";
-import appLogoUrl from "@/assets/provider-icons/logo-zai.svg";
 import { resolveTheme } from "@/useTheme.js";
 import { WorkspaceShellLayout } from "@/app-shell/WorkspaceShellLayout.js";
+import {
+  REXYN_PROJECT_CREATE_VIBE_MENTION,
+  REXYN_PROJECT_CREATE_VIBE_PROMPT,
+  REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
+} from "@/rexyn/creationPrompt.js";
+import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
 import { useAppChromeState } from "@/app-shell/useAppChromeState.js";
 import { useWorkspaceSessionReload } from "@/app-shell/useWorkspaceSessionReload.js";
 import { useWorkspaceShellLifecycle } from "@/app-shell/useWorkspaceShellLifecycle.js";
@@ -901,7 +906,9 @@ export function App({
     ],
   );
   useTestActions(testActions);
-  const [workspaceMainView, setWorkspaceMainView] = useState<WorkspaceMainView>("chat");
+  const [workspaceMainView, setWorkspaceMainView] = useState<WorkspaceMainView>("rexyn");
+  const [activeRexynProjectId, setActiveRexynProjectId] = useState<string>("");
+  const [activeRexynProjectWorkspace, setActiveRexynProjectWorkspace] = useState<string>("");
   const [openAutomationId, setOpenAutomationId] = useState<string | null>(null);
   const [openAutomationTab, setOpenAutomationTab] = useState<NonNullable<
     AutomationsNavigationTarget["automationTab"]
@@ -929,6 +936,18 @@ export function App({
     workspaceMainView,
     onExitSettings: handleNavigateToTaskMain,
   });
+  useEffect(() => {
+    const rexyn = (window as Window & {
+      rexyn?: { onNavigate?: (callback: (view: string) => void) => () => void };
+    }).rexyn;
+    if (!rexyn?.onNavigate) return;
+    return rexyn.onNavigate((view) => {
+      if (view === "rexyn") {
+        preserveNextSettingsExit();
+        setWorkspaceMainView("rexyn");
+      }
+    });
+  }, [preserveNextSettingsExit]);
   const handleNavigateToAutomationsMain = useCallback((target: AutomationsNavigationTarget) => {
     setOpenAutomationId(target.automationId ?? null);
     setOpenAutomationTab(target.automationTab ?? null);
@@ -939,6 +958,147 @@ export function App({
     preserveNextSettingsExit();
     setWorkspaceMainView("plugin-store");
   }, [preserveNextSettingsExit]);
+  const handleOpenRexynOps = useCallback(() => {
+    preserveNextSettingsExit();
+    setWorkspaceMainView("rexyn");
+  }, [preserveNextSettingsExit]);
+  const handleSelectRexynProject = useCallback(
+    (project: { id: string; name: string; workspace_path?: string }) => {
+      setActiveRexynProjectId(project.id);
+      setActiveRexynProjectWorkspace(project.workspace_path ?? "");
+      setWorkspaceMainView("rexyn");
+    },
+    [],
+  );
+  const handleRexynProjectDeleted = useCallback(
+    (project: DeploymentProject) => {
+      if (activeRexynProjectId !== project.id) return;
+      // 清空后现有自动选中逻辑会在下一次项目列表中选第一个，或保持空态。
+      setActiveRexynProjectId("");
+      setActiveRexynProjectWorkspace("");
+      setWorkspaceMainView("rexyn");
+    },
+    [activeRexynProjectId],
+  );
+  const handleOpenRexynProjectVibe = useCallback(
+    (project: DeploymentProject) => {
+      setActiveRexynProjectId(project.id);
+      setActiveRexynProjectWorkspace(project.workspace_path ?? "");
+      preserveNextSettingsExit();
+      setWorkspaceMainView("chat");
+      handleCreateTaskIfWritable({
+        ...(project.workspace_path
+          ? { targetWorkspace: { workspacePath: project.workspace_path } }
+          : {}),
+        initialPrompt: `在部署项目「${project.name}」中继续 Vibe 运维。先确认当前目标与只读诊断，再进行最小变更；所有 L2+ 变更必须生成计划并等待人工审批。`,
+        rexynPhase: "ops",
+      });
+    },
+    [handleCreateTaskIfWritable, preserveNextSettingsExit],
+  );
+  const handlePurchaseRexynCluster = useCallback(
+    (project: DeploymentProject) => {
+      setActiveRexynProjectId(project.id);
+      setActiveRexynProjectWorkspace(project.workspace_path ?? "");
+      preserveNextSettingsExit();
+      setWorkspaceMainView("chat");
+      handleCreateTaskIfWritable({
+        ...(project.workspace_path
+          ? { targetWorkspace: { workspacePath: project.workspace_path } }
+          : {}),
+        initialPrompt: `使用 $rexyn-compute-provision 技能，为部署项目「${project.name}」添加计算资源。provider=${project.provider ?? "未指定，请先确认"}。先用选项卡片确认资源形态（HA K3s / 单机 K3s / Docker / 裸机 Linux）、主机数量、地域/AZ、实例规格、预算和 SSH 登录方式；同一个项目可组合并多次添加不同形态的资源。采购前给出成本预估并等待我明确确认。整个过程留在当前 Vibe 对话中，不要要求我切换到 RexynOps Tab。`,
+        rexynPhase: "cluster-create",
+      });
+    },
+    [handleCreateTaskIfWritable, preserveNextSettingsExit],
+  );
+  const handleStartRexynVibe = useCallback(
+    (
+      prompt: string,
+      mention?: import("@/store/zcodeSessionStoreTypes.js").ComposerMentionPrefill,
+      phase?: import("@/rexyn/phases.js").RexynPhase,
+      skillMentions?: string[],
+    ) => {
+      preserveNextSettingsExit();
+      setWorkspaceMainView("chat");
+      onCreateTask({
+        initialPrompt: prompt,
+        ...(mention ? { initialPromptMention: mention } : {}),
+        ...(skillMentions?.length ? { initialPromptSkillMentions: skillMentions } : {}),
+        ...(phase ? { rexynPhase: phase } : {}),
+        ...(activeRexynProjectWorkspace
+          ? {
+              targetWorkspace: { workspacePath: activeRexynProjectWorkspace },
+            }
+          : {}),
+      });
+    },
+    [activeRexynProjectId, activeRexynProjectWorkspace, onCreateTask, preserveNextSettingsExit],
+  );
+  const handleOpenRexynCreateProject = useCallback(() => {
+    preserveNextSettingsExit();
+    // 创建阶段只保留 Vibe；表单无法表达可组合的计算资源。
+    handleStartRexynVibe(
+      REXYN_PROJECT_CREATE_VIBE_PROMPT,
+      REXYN_PROJECT_CREATE_VIBE_MENTION,
+      "project-create",
+      REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
+    );
+  }, [handleStartRexynVibe, preserveNextSettingsExit]);
+  const handleOpenRexynConsole = useCallback(
+    (url: string) => {
+      // The Browser side pane is owned by the chat/workbench view; switch there
+      // before opening so the embedded browser is actually visible.
+      setWorkspaceMainView("chat");
+      handleOpenBrowserUrl(url);
+    },
+    [handleOpenBrowserUrl],
+  );
+  const handleCreateRexynTask = useCallback(() => {
+    preserveNextSettingsExit();
+    setWorkspaceMainView("chat");
+    if (activeRexynProjectWorkspace) {
+      handleCreateTaskIfWritable({
+        targetWorkspace: { workspacePath: activeRexynProjectWorkspace },
+      });
+      return;
+    }
+    // No deployment project selected: open a guided Vibe conversation that
+    // creates project metadata through option cards. Never fail silently.
+    handleCreateTaskIfWritable({
+      initialPrompt: REXYN_PROJECT_CREATE_VIBE_PROMPT,
+      initialPromptMention: REXYN_PROJECT_CREATE_VIBE_MENTION,
+      initialPromptSkillMentions: REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
+      rexynPhase: "project-create",
+    });
+  }, [activeRexynProjectWorkspace, handleCreateTaskIfWritable, preserveNextSettingsExit]);
+  useEffect(() => {
+    if (!workspaceAbsPath) return;
+    const rexyn = (window as Window & {
+      rexyn?: { request(input: { path: string }): Promise<{ status: number; body: string }> };
+    }).rexyn;
+    if (!rexyn) return;
+    let cancelled = false;
+    void rexyn
+      .request({ path: "/api/projects" })
+      .then((response) => {
+        if (cancelled || response.status < 200 || response.status >= 300) return;
+        const payload = JSON.parse(response.body) as {
+          projects?: { id: string; name: string; workspace_path?: string }[];
+        };
+        const match = payload.projects?.find((project) => project.workspace_path === workspaceAbsPath);
+        // 有部署项目但当前没有选中项时，RexynOps 不应继续展示“还没有部署项目”的空态。
+        const target = match ?? (activeRexynProjectId ? undefined : payload.projects?.[0]);
+        if (target) {
+          setActiveRexynProjectId(target.id);
+          setActiveRexynProjectWorkspace(target.workspace_path ?? "");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRexynProjectId, workspaceAbsPath]);
   const handleOpenAutomationConsumed = useCallback(() => {
     setOpenAutomationId(null);
     setOpenAutomationTab(null);
@@ -1259,6 +1419,17 @@ export function App({
             onOpenAutomationConsumed={handleOpenAutomationConsumed}
             handleOpenAutomations={handleOpenAutomations}
             handleOpenPluginStore={handleOpenPluginStoreForScope}
+            handleOpenRexynOps={handleOpenRexynOps}
+            rexynActive={workspaceMainView === "rexyn"}
+            activeRexynProjectId={activeRexynProjectId}
+            onSelectRexynProject={handleSelectRexynProject}
+            onOpenRexynProjectVibe={handleOpenRexynProjectVibe}
+            onPurchaseRexynCluster={handlePurchaseRexynCluster}
+            onStartRexynVibe={handleStartRexynVibe}
+            onCreateRexynTask={handleCreateRexynTask}
+            onOpenCreateRexynProject={handleOpenRexynCreateProject}
+            onRexynProjectDeleted={handleRexynProjectDeleted}
+            onOpenRexynConsole={handleOpenRexynConsole}
             onConnectRemote={onConnectRemote}
             onSelectRemoteProject={onSelectRemoteProject}
             onCancelRemoteProject={onCancelRemoteProject}
@@ -1354,7 +1525,6 @@ export function App({
             fileChangeFindNavigationRequestId={fileChangeFindState.navigationRequestId}
             fileChangeFindQuery={fileChangeFindState.query}
             onFileChangeFindMatchCountChange={setFileChangeFindMatchCount}
-            appLogoUrl={appLogoUrl}
             platform={platform}
             reloadSessionDisabled={reloadSessionDisabled}
             reloadSessionPending={reloadSessionPending}

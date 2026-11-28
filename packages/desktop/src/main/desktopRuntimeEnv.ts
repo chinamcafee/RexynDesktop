@@ -59,12 +59,12 @@ function isTruthyRuntimeEnvOverride(name: string): boolean {
   return value === "1" || value === "true" || value === "yes" || value === "on";
 }
 
-// e2e 运行的是生产构建，默认会和本机正式版 ZCode 共用 app name / userData，
+// e2e 运行的是生产构建，默认会和本机正式版 RexynDesktop 共用 app name / userData，
 // 触发 Electron 单实例锁后只激活已有窗口，Chromedriver 无法接管测试进程。
 // 这里允许测试显式隔离运行时身份，正常桌面/远控路径保持原来的默认值。
 export const runtimeApplicationName =
   readRuntimeEnvOverride("ZCODE_DESKTOP_APPLICATION_NAME") ??
-  (isLocalDevelopmentRuntime ? "ZCode Dev" : isPreviewPackagedRuntime ? "ZCode Preview" : "ZCode");
+  (isLocalDevelopmentRuntime ? "RexynDesktop Dev" : isPreviewPackagedRuntime ? "RexynDesktop Preview" : "RexynDesktop");
 // Electron 的 app.getPath("home") 不一定跟随测试进程里的 HOME 覆盖。
 // e2e 默认工作区依赖 home 路径，因此提供显式覆盖，避免测试写到开发者真实 ~/ZCodeProject。
 export const runtimeHomePath = readRuntimeEnvOverride("ZCODE_DESKTOP_HOME_DIR");
@@ -507,6 +507,12 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
     larkCliBinaryPath,
   );
   const dataBaseDir = getDataBaseDir();
+  // Never inherit a ZCode home. RexynDesktop has its own local data root.
+  // REXYN_HOME is the explicit root; otherwise isolate Dev instances by ZCODE_DESKTOP_HOME_DIR.
+  const configuredRexynHome = process.env.REXYN_HOME?.trim();
+  const rexynHome = configuredRexynHome
+    ? resolve(configuredRexynHome)
+    : join(runtimeHomePath || homedir(), ".RexynDesktop");
   const rawInheritedEnv = {
     ...hostProcessLocalEnv,
     ...readDefinedProcessEnv(),
@@ -525,7 +531,7 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
             )
           ? rawInheritedEnv.ZCODE_CUA_BUNDLED_HELPER_APP_PATH?.trim() ||
             join(
-              rawInheritedEnv.ZCODE_HOME?.trim() || join(homedir(), ".zcode"),
+              rexynHome,
               "computer-use",
               "dev",
               DEV_HELPER_APP_NAME,
@@ -572,6 +578,15 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
     // ZCode 运行时不再使用 NODE_ENV；它会被用户 shell、包管理器和测试框架复用。
     // 这里显式下发 ZCODE_RUNTIME_ENV，并在继承环境里清掉 NODE_ENV，避免 host/agent/Bash 被污染。
     [ZCODE_RUNTIME_ENV_KEY]: resolveHostProcessNodeEnv(),
+    // RexynDesktop-owned roots; inherited ZCode paths must not leak into host/agent.
+    ZCODE_HOME: rexynHome,
+    // 显式数据根必须下发给 Host，否则 settings/provider_config 会回落到 HOME 下的另一套目录。
+    REXYN_HOME: rexynHome,
+    ZCODE_DATA_BASE_DIR: dataBaseDir,
+    // Local Desktop only: enables the typed RexynProjectCreate tool. Remote hosts
+    // without a Bridge keep the tool unregistered instead of failing at call time.
+    REXYN_BRIDGE_URL:
+      rawInheritedEnv.REXYN_BRIDGE_URL?.trim() || "http://127.0.0.1:8787",
     // 显式注入编译期产品身份，保证主进程与 host 的身份语义一致；地址独立解析。
     // inheritedEnv 从 .env 通用变量补齐 ZCode/ZAI 链接，未覆盖时统一使用线上默认值。
     ZCODE_ENV,

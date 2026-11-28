@@ -400,6 +400,8 @@ export interface V4ComposerToolbarProps {
   draftMode?: boolean;
   /** 当前 scope 的 Composer 选择；新任务与已有会话都只显示这份状态。 */
   draftConfig?: Partial<SessionConfigState>;
+  /** Rexyn phase constraints; UI-only, not part of the protocol session config. */
+  rexynPhase?: import("@/rexyn/phases.js").RexynPhase;
   usage: SessionUsageState | null;
   disabled: boolean;
   modelSelectionPending?: boolean;

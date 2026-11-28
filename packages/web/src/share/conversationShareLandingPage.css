@@ -149,6 +149,6 @@
 }
 [data-share-brand-wordmark="true"] {
   width: 62px;
-  height: 14px;
+  height: auto;
   flex-shrink: 0;
 }

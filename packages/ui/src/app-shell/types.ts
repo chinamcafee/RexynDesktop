@@ -88,6 +88,10 @@ export interface CreateTaskOptions {
   worktree?: { startRef?: string };
   /** 与 initialPrompt canonical 前缀对应的结构化 mention；仅用于编辑器展示。 */
   initialPromptMention?: ComposerMentionPrefill;
+  /** 预填文本中需要渲染为 skill chip 的技能名。 */
+  initialPromptSkillMentions?: string[];
+  /** Rexyn 任务阶段；使 Composer 限制不适用权限模式并重置安全默认值。 */
+  rexynPhase?: import("@/rexyn/phases.js").RexynPhase;
   /** 新任务落在哪个 workspace；缺省取活动 workspace。 */
   targetWorkspace?: {
     projectId?: string | null;
@@ -213,7 +217,7 @@ export interface GitChangeSummary {
   removed: number;
 }
 
-export type WorkspaceMainView = "chat" | "automations" | "plugin-store";
+export type WorkspaceMainView = "chat" | "automations" | "plugin-store" | "rexyn";
 
 export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackService"> {
   workspaceReadOnlyReason?: string;
@@ -233,6 +237,23 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   onOpenAutomationConsumed: () => void;
   handleOpenAutomations: OpenAutomationsMain;
   handleOpenPluginStore: () => void;
+  handleOpenRexynOps: () => void;
+  rexynActive: boolean;
+  activeRexynProjectId: string;
+  onSelectRexynProject: (project: import("@/rexyn/RexynProjectSections.js").DeploymentProject) => void;
+  onOpenRexynProjectVibe: (
+    project: import("@/rexyn/RexynProjectSections.js").DeploymentProject,
+  ) => void;
+  onPurchaseRexynCluster: (
+    project: import("@/rexyn/RexynProjectSections.js").DeploymentProject,
+  ) => void;
+  onStartRexynVibe: (prompt: string, mention?: ComposerMentionPrefill, phase?: import("@/rexyn/phases.js").RexynPhase, skillMentions?: string[]) => void;
+  onCreateRexynTask: () => void;
+  onOpenCreateRexynProject: () => void;
+  onRexynProjectDeleted: (
+    project: import("@/rexyn/RexynProjectSections.js").DeploymentProject,
+  ) => void;
+  onOpenRexynConsole: (url: string) => void;
   workspaceShellZCodeState: WorkspaceShellZCodeState;
   theme: Theme;
   isMacFullscreen: boolean;
@@ -314,7 +335,6 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   fileChangeFindNavigationRequestId: number;
   fileChangeFindQuery: string;
   onFileChangeFindMatchCountChange: (count: number) => void;
-  appLogoUrl: string;
   platform: IPlatformService;
   reloadSessionDisabled: boolean;
   reloadSessionPending: boolean;

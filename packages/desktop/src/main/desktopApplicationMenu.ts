@@ -11,6 +11,7 @@ import {
   type Locale,
 } from "@zcode/shared";
 import { readZCodeStdioTapDevState } from "@zcode/services/node";
+import { openRexynOpsWorkbench } from "./rexynOpsConsoleWindow.js";
 import { CHECK_FOR_UPDATE_MENU_ID, setAutoUpdaterMenuLocale } from "./autoUpdater.js";
 import {
   DESKTOP_ZOOM_MAX_LEVEL,
@@ -342,6 +343,10 @@ function buildApplicationMenuTemplate(options: {
         {
           label: getLabel(desktopMenuMessageIds.helpResourceManager),
           click: () => void options.executeDesktopCommand(DesktopCommandIds.OpenResourceManager),
+        },
+        {
+          label: "RexynOps 控制台",
+          click: () => openRexynOpsWorkbench(),
         },
         { type: "separator" as const },
         {

@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:8787 ws://127.0.0.1:5174"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RexynOps 控制台</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: #08111f;
+        color: #dbe7f5;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-width: 960px;
+        background: radial-gradient(circle at 20% -10%, #13345a 0, #08111f 45%);
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+      }
+      button {
+        -webkit-appearance: none;
+        appearance: none;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 220px minmax(0, 1fr);
+        min-height: 100vh;
+      }
+      .sidebar {
+        padding: 24px 16px;
+        border-right: 1px solid #193150;
+        background: rgba(6, 17, 32, 0.76);
+      }
+      .brand {
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        color: #f2f8ff;
+      }
+      .brand small {
+        display: block;
+        margin-top: 4px;
+        font-size: 11px;
+        font-weight: 500;
+        color: #6f8caf;
+        letter-spacing: 0.8px;
+      }
+      .nav {
+        display: grid;
+        gap: 6px;
+        margin-top: 28px;
+      }
+      .nav button {
+        border: 0;
+        border-radius: 10px;
+        padding: 10px 12px;
+        text-align: left;
+        color: #9fb4cf;
+        background: transparent;
+        cursor: pointer;
+      }
+      .nav button:hover {
+        background: #0f2440;
+        color: #dbe7f5;
+      }
+      .nav button.active {
+        background: #123a63;
+        color: #f2f8ff;
+        box-shadow: inset 3px 0 0 #38bdf8;
+      }
+      .sidebar footer {
+        position: sticky;
+        top: calc(100vh - 72px);
+        margin-top: 32px;
+        font-size: 11px;
+        line-height: 1.6;
+        color: #5d7898;
+      }
+      .main {
+        padding: 24px 28px 40px;
+        min-width: 0;
+      }
+      header.top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 20px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 23px;
+        color: #f5f9ff;
+      }
+      .sub {
+        margin: 5px 0 0;
+        color: #7f98b8;
+        font-size: 12px;
+      }
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        border: 1px solid #1f3c5f;
+        color: #9fb4cf;
+        font-size: 12px;
+        background: #0b1b2f;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #f59e0b;
+      }
+      .dot.ok {
+        background: #22c55e;
+        box-shadow: 0 0 8px #22c55e88;
+      }
+      .dot.bad {
+        background: #ef4444;
+      }
+      button.primary,
+      button.secondary,
+      button.danger {
+        border-radius: 9px;
+        border: 1px solid transparent;
+        padding: 8px 12px;
+        cursor: pointer;
+        color: #eaf4ff;
+      }
+      button.primary {
+        background: #0e7490;
+        border-color: #22d3ee55;
+      }
+      button.primary:hover {
+        background: #0891b2;
+      }
+      button.secondary {
+        background: #10243d;
+        border-color: #244565;
+      }
+      button.secondary:hover {
+        background: #173252;
+      }
+      button.danger {
+        background: #7f1d1d;
+        border-color: #ef444455;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .error {
+        margin-bottom: 16px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        border: 1px solid #ef444455;
+        background: #3f1115;
+        color: #fecaca;
+        font-size: 13px;
+      }
+      .grid {
+        display: grid;
+        gap: 14px;
+      }
+      .grid.cards {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      .card,
+      .panel {
+        border: 1px solid #193150;
+        border-radius: 14px;
+        background: linear-gradient(180deg, #0c1d33 0%, #0a1729 100%);
+        padding: 16px;
+        min-width: 0;
+      }
+      .card .label {
+        font-size: 11px;
+        color: #7390b1;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+      }
+      .card .value {
+        margin-top: 8px;
+        font-size: 27px;
+        font-weight: 700;
+        color: #f2f8ff;
+      }
+      .card .hint {
+        margin-top: 4px;
+        font-size: 11px;
+        color: #6883a3;
+      }
+      .panel h2 {
+        margin: 0 0 12px;
+        font-size: 15px;
+        color: #dbe7f5;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+        gap: 14px;
+        margin-top: 14px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      th {
+        text-align: left;
+        padding: 8px 10px;
+        color: #6f8caf;
+        font-weight: 500;
+        border-bottom: 1px solid #193150;
+      }
+      td {
+        padding: 9px 10px;
+        border-bottom: 1px solid #13283f;
+        color: #b9cbe1;
+        vertical-align: top;
+      }
+      .badge {
+        display: inline-block;
+        padding: 2px 7px;
+        border-radius: 999px;
+        font-size: 11px;
+        border: 1px solid #2a4a6c;
+        color: #a9c2de;
+      }
+      .badge.P1 {
+        border-color: #ef444488;
+        background: #3b1015;
+        color: #fca5a5;
+      }
+      .badge.P2 {
+        border-color: #f59e0b88;
+        background: #3a2a08;
+        color: #fcd34d;
+      }
+      .badge.P3 {
+        border-color: #38bdf866;
+        background: #0c2c3f;
+        color: #7dd3fc;
+      }
+      .badge.OPEN,
+      .badge.denied {
+        border-color: #ef444488;
+        color: #fca5a5;
+      }
+      .badge.ACKNOWLEDGED,
+      .badge.degraded {
+        border-color: #f59e0b88;
+        color: #fcd34d;
+      }
+      .badge.RESOLVED,
+      .badge.ok {
+        border-color: #22c55e88;
+        color: #86efac;
+      }
+      .empty {
+        padding: 22px;
+        text-align: center;
+        color: #5d7898;
+        font-size: 12px;
+      }
+      .tag {
+        display: inline-block;
+        margin: 0 5px 5px 0;
+        padding: 2px 6px;
+        border-radius: 6px;
+        background: #10243d;
+        color: #8fa9c6;
+        font-size: 11px;
+      }
+      .ns {
+        margin-bottom: 10px;
+      }
+      .ns strong {
+        font-size: 12px;
+        color: #cfe2f7;
+      }
+      .field {
+        display: grid;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .field label {
+        font-size: 11px;
+        color: #7f98b8;
+      }
+      input,
+      select,
+      textarea {
+        border-radius: 9px;
+        border: 1px solid #244565;
+        background: #081727;
+        color: #dbe7f5;
+        padding: 9px 10px;
+        outline: none;
+      }
+      input:focus,
+      select:focus,
+      textarea:focus {
+        border-color: #38bdf8;
+      }
+      textarea {
+        min-height: 84px;
+        resize: vertical;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      pre {
+        margin: 0;
+        padding: 12px;
+        border-radius: 10px;
+        background: #061221;
+        border: 1px solid #142b45;
+        color: #a9c2de;
+        font-size: 11px;
+        line-height: 1.55;
+        white-space: pre-wrap;
+        overflow: auto;
+        max-height: 320px;
+      }
+      .list {
+        display: grid;
+        gap: 8px;
+      }
+      .list-item {
+        padding: 10px;
+        border: 1px solid #142b45;
+        border-radius: 10px;
+        font-size: 12px;
+      }
+      .muted {
+        color: #6f8caf;
+      }
+      .loading {
+        padding: 60px;
+        text-align: center;
+        color: #7f98b8;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./rexyn-console/main.tsx"></script>
+  </body>
+</html>

@@ -88,6 +88,8 @@ export const OFFICIAL_BROWSER_USE_REQUIRED_SEED_PATHS = [
   "scripts/browser-client.mjs",
   "skills/control-browser/SKILL.md",
   "skills/web-gui-tester/SKILL.md",
+  "skills/rexyn-compute-provision/SKILL.md",
+  "skills/rexyn-project-create/SKILL.md",
 ] as const;
 
 export const OFFICIAL_CUA_REQUIRED_SEED_PATHS = [
@@ -236,7 +238,7 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
     ],
     // 插件 package/manifest 升版时遗漏官方 seed 版本，会继续加载旧缓存目录。
     // package、manifest、definition 三处版本应保持一致，避免发布内容和安装版本再次分叉。
-    version: "0.5.1",
+    version: "0.5.4",
   },
   ...(
     [

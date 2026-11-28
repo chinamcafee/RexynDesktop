@@ -19,6 +19,8 @@ import { logger } from "@/logger.js";
  * 返回 [needsOnboarding, markOnboarded]：markOnboarded 在引导保存成功后把判定置 false
  * （记录已落盘，本次会话不再触发）。
  */
+const REXYN_ENABLE_ZCODE_ONBOARDING = false;
+
 export function useOnboardingTrigger(options: {
   onboardingRecord: ReturnType<typeof useOnboardingRecordService>;
   userId: string | null;
@@ -37,6 +39,12 @@ export function useOnboardingTrigger(options: {
   // 不再生效——不得把已放行的主界面或进行中的引导翻掉。
   const releaseDeadlineRef = useRef<number | null>(null);
   useEffect(() => {
+    // RexynDesktop has no ZCode onboarding/migration. Never auto-open the
+    // ZCode wizard; settings-triggered manual entry remains available.
+    if (!REXYN_ENABLE_ZCODE_ONBOARDING) {
+      setNeedsOnboarding(false);
+      return;
+    }
     let cancelled = false;
     // 服务不可用（旧测试 double / 未注册的 host）保守判不引导：老用户一定不弹，
     // 真新用户等装配修复后下次启动补弹或走设置页手动入口。

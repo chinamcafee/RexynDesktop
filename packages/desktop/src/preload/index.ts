@@ -279,6 +279,16 @@ window.addEventListener("DOMContentLoaded", updateRendererProcessTitle, {
  * 凭据管理已迁移到 host process 的 ICredentialService，
  * 通过 MessagePort RPC 访问，不再经过此 bridge。
  */
+contextBridge.exposeInMainWorld("rexyn", {
+  request: (input: { path: string; method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown }) =>
+    ipcRenderer.invoke("rexyn:console:request", input),
+  onNavigate: (callback: (view: string) => void) => {
+    const listener = (_event: unknown, view: string) => callback(view);
+    ipcRenderer.on("rexyn:navigate", listener);
+    return () => ipcRenderer.removeListener("rexyn:navigate", listener);
+  },
+});
+
 contextBridge.exposeInMainWorld("zcode", {
   connectRemote: (
     options: RemoteTarget,

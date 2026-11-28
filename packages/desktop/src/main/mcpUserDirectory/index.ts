@@ -39,8 +39,8 @@ interface DirectoryMcpDescriptor {
 const ZCODE_MCP_DESCRIPTOR: DirectoryMcpDescriptor = {
   source: "zcodeagentmcp",
   directorySource: "zcode",
-  userConfigDirSegments: [".zcode", "cli"],
-  workspaceConfigDirSegments: [".zcode"],
+  userConfigDirSegments: [".RexynDesktop", "cli"],
+  workspaceConfigDirSegments: [".RexynDesktop"],
   fileName: "config.json",
   format: "json",
   configKeyName: "mcp.servers",

@@ -20,26 +20,21 @@ export function getNodePtyPrebuildPath({ platform, arch, nodePtyRoot }) {
 export function decideNodePtyRebuild({ platform, arch, nodePtyRoot, existingPaths }) {
   const prebuildPath = getNodePtyPrebuildPath({ platform, arch, nodePtyRoot });
 
-  if (platform !== "win32") {
-    return {
-      shouldRebuild: true,
-      prebuildPath,
-      reason: "non-windows-platform",
-    };
-  }
-
+  // node-pty 1.1 ships N-API prebuilds. When the target prebuild exists, using it
+  // avoids a node-gyp headers download during install and still matches Electron's
+  // N-API ABI. Only rebuild when the platform prebuild is absent.
   if (existingPaths.has(prebuildPath)) {
     return {
       shouldRebuild: false,
       prebuildPath,
-      reason: "windows-prebuild-available",
+      reason: `${platform}-prebuild-available`,
     };
   }
 
   return {
     shouldRebuild: true,
     prebuildPath,
-    reason: "windows-prebuild-missing",
+    reason: `${platform}-prebuild-missing`,
   };
 }
 

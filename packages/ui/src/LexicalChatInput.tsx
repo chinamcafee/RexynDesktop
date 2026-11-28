@@ -113,6 +113,8 @@ export interface LexicalChatInputHandle {
   insertMention: (mention: ComposerMentionPrefill, selectionState?: EditorState) => void;
   setText: (text: string) => void;
   setTextWithPluginMentions: (text: string) => void;
+  /** 预填文本里的 `$skill` token 转成真实 skill chip；只转换显式传入的技能名。 */
+  setTextWithSkillMentions: (text: string, skillNames: string[]) => void;
   setEditorStateJson: (editorStateJson: string) => void;
   setSkillMention: (skillName: string, markdown?: string, trailingText?: string) => void;
   setSlashCommandMention: (commandName: string, markdown?: string, trailingText?: string) => void;
@@ -258,6 +260,49 @@ function replaceEditorTextWithPluginMentions(editor: LexicalEditor, text: string
               value: pluginId,
               markdown,
               data: { pluginId },
+            }),
+          );
+          cursor = start + markdown.length;
+        }
+        if (cursor < line.length || paragraph.getChildrenSize() === 0) {
+          paragraph.append($createTextNode(line.slice(cursor)));
+        }
+        root.append(paragraph);
+      }
+      root.getLastChild()?.selectEnd();
+    },
+    { tag: PROGRAMMATIC_UPDATE_TAG },
+  );
+}
+
+const INLINE_SKILL_MENTION_PATTERN = /\$([a-zA-Z0-9._-]+)/g;
+
+function replaceEditorTextWithSkillMentions(
+  editor: LexicalEditor,
+  text: string,
+  skillNames: readonly string[],
+) {
+  const allowed = new Set(skillNames);
+  editor.update(
+    () => {
+      const root = $getRoot();
+      root.clear();
+      for (const line of text.split("\n\n")) {
+        const paragraph = $createParagraphNode();
+        let cursor = 0;
+        for (const match of line.matchAll(INLINE_SKILL_MENTION_PATTERN)) {
+          const skillName = match[1] ?? "";
+          if (!allowed.has(skillName)) continue;
+          const start = match.index ?? 0;
+          if (start > cursor) paragraph.append($createTextNode(line.slice(cursor, start)));
+          const markdown = match[0];
+          paragraph.append(
+            $createPromptMentionNode({
+              id: `skill:${skillName}`,
+              category: "skills",
+              label: skillName,
+              value: skillName,
+              markdown,
             }),
           );
           cursor = start + markdown.length;
@@ -1256,6 +1301,8 @@ function E2ELexicalInputBridgePlugin({ inputTestId }: { inputTestId?: string }) 
       setText: (text: string) => replaceEditorText(editor, text),
       setTextWithPluginMentions: (text: string) =>
         replaceEditorTextWithPluginMentions(editor, text),
+      setTextWithSkillMentions: (text: string, skillNames: string[]) =>
+        replaceEditorTextWithSkillMentions(editor, text, skillNames),
       setEditorStateJson: (editorStateJson: string) =>
         replaceEditorStateJson(editor, editorStateJson),
     };
@@ -1644,6 +1691,8 @@ function EditorApiPlugin({
       setText: (text: string) => replaceEditorText(editor, text),
       setTextWithPluginMentions: (text: string) =>
         replaceEditorTextWithPluginMentions(editor, text),
+      setTextWithSkillMentions: (text: string, skillNames: string[]) =>
+        replaceEditorTextWithSkillMentions(editor, text, skillNames),
       setEditorStateJson: (editorStateJson: string) =>
         replaceEditorStateJson(editor, editorStateJson),
       setSkillMention: (skillName: string, markdown = `$${skillName}`, trailingText = " ") =>

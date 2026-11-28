@@ -54,6 +54,8 @@ import { RemoteProjectPicker } from "@/project-sidebar/RemoteProjectPicker.js";
 import { ProjectSections } from "@/project-sidebar/ProjectSections.js";
 import { ProjectSidebarListHeader } from "@/project-sidebar/ProjectSidebarListHeader.js";
 import { ProjectSidebarNavigation } from "@/project-sidebar/ProjectSidebarNavigation.js";
+import { RexynProjectSections } from "@/rexyn/RexynProjectSections.js";
+import { useDeploymentProjects } from "@/rexyn/useDeploymentProjects.js";
 import { HomeOnlyWorkspaceRows } from "@/project-sidebar/HomeOnlyWorkspaceRows.js";
 import { WorkspaceSidebarFooter } from "@/WorkspaceSidebarFooter.js";
 import { SidebarBottomActivity } from "@/sidebar-activity/SidebarBottomActivity.js";
@@ -175,7 +177,42 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       ...(hostId ? { hostId } : {}),
     });
   };
-  const projects = preferences.sort(selectSortedProjects(tree));
+  // Vibe 任务与部署项目共用侧栏：部署项目 workspace 下的会话归项目卡，普通列表不重复渲染。
+  const deployment = useDeploymentProjects();
+  const deploymentWorkspacePaths = useMemo(
+    () =>
+      new Set(
+        deployment.projects
+          .map((project) => project.workspace_path?.trim())
+          .filter((path): path is string => Boolean(path)),
+      ),
+    [deployment.projects],
+  );
+  const deploymentTaskIds = useMemo(
+    () =>
+      new Set(
+        deployment.projects
+          .map((project) => project.source_session_id?.trim())
+          .filter((id): id is string => Boolean(id)),
+      ),
+    [deployment.projects],
+  );
+  const sidebarTree = useMemo(() => {
+    if (deploymentWorkspacePaths.size === 0 && deploymentTaskIds.size === 0) return tree;
+    return {
+      ...tree,
+      tasks: tree.tasks.filter(
+        (task) =>
+          !deploymentWorkspacePaths.has(task.workspacePath) &&
+          !deploymentTaskIds.has(task.taskId),
+      ),
+      projects: tree.projects.filter(
+        (project) =>
+          !project.roots.some((root) => deploymentWorkspacePaths.has(root.rootPath)),
+      ),
+    };
+  }, [deploymentTaskIds, deploymentWorkspacePaths, tree]);
+  const projects = preferences.sort(selectSortedProjects(sidebarTree));
   const expandableProjects = projects.filter(
     (project) => availability.get(projectKey(project))?.online !== false,
   );
@@ -199,9 +236,9 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       diagnostics={diagnostics.get(project.hostId)}
       expanded={preferences.isExpanded(project)}
       onExpandedChange={preferences.setExpanded}
-      hasUnread={projectHasUnread(authoritativeTree, project)}
+      hasUnread={projectHasUnread(sidebarTree, project)}
       availability={availability.get(projectKey(project))}
-      tasks={selectProjectRows(tree, {
+      tasks={selectProjectRows(sidebarTree, {
         kind: "project",
         projectId: project.id,
         hostId: project.hostId,
@@ -268,13 +305,38 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                   <div ref={setGroupedSticky} />
                   <ScrollFadeViewport ref={scrollRef} className="overflow-x-hidden">
                     <div className="flex flex-col gap-3 pb-3">
+                      {deployment.available ? (
+                        <>
+                          <RexynProjectSections
+                            projects={deployment.projects}
+                            applications={deployment.applications}
+                            error={deployment.error}
+                            activeProjectId={props.activeRexynProjectId}
+                            tasks={tree.tasks}
+                            onSelectProject={props.onSelectRexynProject}
+                            onOpenVibe={props.onOpenRexynProjectVibe}
+                            onPurchaseCluster={props.onPurchaseRexynCluster}
+                            onSelectTask={onSelectTask}
+                            refreshTasks={refresh}
+                            onCreateProject={() => props.onOpenCreateRexynProject?.()}
+                            onDeleted={props.onRexynProjectDeleted}
+                            onReload={deployment.reload}
+                          />
+                          <div className="mx-2 border-t border-border/50" role="presentation" />
+                          {sidebarTree.tasks.length > 0 || sidebarTree.projects.length > 0 ? (
+                            <div className="px-2 pt-1 text-[11px] uppercase tracking-wide text-foreground-subtle">
+                              其他任务
+                            </div>
+                          ) : null}
+                        </>
+                      ) : null}
                       {homeOnlySwitcher ? (
                         <HomeOnlyWorkspaceRows switcher={homeOnlySwitcher} />
-                      ) : view === "projects" ? (
+                      ) : sidebarTree.tasks.length === 0 && sidebarTree.projects.length === 0 ? null : view === "projects" ? (
                         <>
                           <ProjectTaskRows
                             kind="pinned"
-                            tasks={selectProjectRows(tree, { kind: "pinned" })}
+                            tasks={selectProjectRows(sidebarTree, { kind: "pinned" })}
                             onSelect={onSelectTask}
                             refresh={refresh}
                           />
@@ -284,7 +346,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                             onReorder={reorder}
                           />
                           <ProjectSections
-                            tree={tree}
+                            tree={sidebarTree}
                             projects={projects}
                             directory={directory}
                             renderProject={renderProject}
@@ -305,12 +367,12 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                         <>
                           <ProjectTaskRows
                             kind="pinned"
-                            tasks={selectProjectRows(tree, { kind: "pinned" })}
+                            tasks={selectProjectRows(sidebarTree, { kind: "pinned" })}
                             onSelect={onSelectTask}
                             refresh={refresh}
                           />
                           <TaskGroupedView
-                            tasks={tree.tasks}
+                            tasks={sidebarTree.tasks}
                             onSelect={onSelectTask}
                             refresh={refresh}
                             scrollRef={scrollRef}
@@ -328,7 +390,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                         <ProjectTaskRows
                           key={view}
                           kind={view}
-                          tasks={selectProjectRows(view === "unread" ? authoritativeTree : tree, {
+                          tasks={selectProjectRows(sidebarTree, {
                             kind: view,
                           })}
                           onSelect={onSelectTask}

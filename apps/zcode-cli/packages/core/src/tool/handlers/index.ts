@@ -19,6 +19,10 @@ import {
   LIST_WORKFLOW_RUNS_TOOL_NAME,
   RESOLVE_WORKFLOW_QUESTION_TOOL_NAME,
   RESUME_WORKFLOW_RUN_TOOL_NAME,
+  REXYN_CLOUD_EXECUTE_TOOL_NAME,
+  REXYN_CLOUD_PLAN_TOOL_NAME,
+  REXYN_PROJECT_BIND_CLUSTER_TOOL_NAME,
+  REXYN_PROJECT_CREATE_TOOL_NAME,
   SAVE_WORKFLOW_TOOL_NAME,
   SUBMIT_RESULT_TOOL_NAME,
   type JsonSchema,
@@ -61,6 +65,10 @@ import {
 } from "./plan-mode.js";
 import { askUserQuestionToolEntry } from "./ask-user-question.js";
 import { sendMessageToolEntry } from "./send-message.js";
+import { rexynProjectCreateToolEntry } from "./rexyn-project.js";
+import { rexynProjectBindClusterToolEntry } from "./rexyn-bind-cluster.js";
+import { rexynCloudExecuteToolEntry, rexynCloudPlanToolEntry } from "./rexyn-cloud.js";
+import { rexynProviderStatusToolEntry } from "./rexyn-provider.js";
 import { respondToCoordinatorToolEntry } from "./respond-to-coordinator.js";
 import { createSubmitResultToolEntry, submitResultToolEntry } from "./submit-result.js";
 import { escalateToolEntry } from "./escalate.js";
@@ -112,6 +120,11 @@ export const builtInTools: ToolEntry[] = [
   exitPlanModeToolEntry,
   askUserQuestionToolEntry,
   sendMessageToolEntry,
+  rexynProjectCreateToolEntry,
+  rexynProjectBindClusterToolEntry,
+  rexynCloudPlanToolEntry,
+  rexynCloudExecuteToolEntry,
+  rexynProviderStatusToolEntry,
   respondToCoordinatorToolEntry,
   submitResultToolEntry,
   // actor 的升级通道。与 submit_result 完全同构：
@@ -335,6 +348,17 @@ export function registerBuiltInTools(
       continue;
     }
     if (entry.metadata.name === "js" && options.includeNodeRepl !== true) {
+      continue;
+    }
+    // RexynBridge 是桌面本地能力；普通 CLI 或没有 Bridge 的远程 Host 不注册该工具，
+    // 避免模型在无处可写时看到 project.create。
+    if (
+      (entry.metadata.name === REXYN_PROJECT_CREATE_TOOL_NAME ||
+        entry.metadata.name === REXYN_PROJECT_BIND_CLUSTER_TOOL_NAME ||
+        entry.metadata.name === REXYN_CLOUD_PLAN_TOOL_NAME ||
+        entry.metadata.name === REXYN_CLOUD_EXECUTE_TOOL_NAME) &&
+      !process.env.REXYN_BRIDGE_URL?.trim()
+    ) {
       continue;
     }
     registry.register(resolveBuiltInToolEntryForBranch(entry, options), {

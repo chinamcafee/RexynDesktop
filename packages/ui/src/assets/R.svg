@@ -1,0 +1,23 @@
+<svg width="400" height="320" viewBox="0 0 400 320" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g opacity="0.15" filter="url(#filter0_f_rexyn_r)">
+<path fill-rule="evenodd" clip-rule="evenodd" transform="translate(-115.2 -147.8) scale(0.6024)" d="M286 262 H566 C676 262 748 332 748 446 C748 526 714 582 648 612 L760 760 H600 L488 612 H406 V760 H286 Z M406 382 H536 L596 448 L536 512 H406 Z" fill="url(#paint0_linear_rexyn_r)"/>
+</g>
+<path fill="none" fill-rule="evenodd" clip-rule="evenodd" transform="translate(-115.2 -147.8) scale(0.6024)" d="M286 262 H566 C676 262 748 332 748 446 C748 526 714 582 648 612 L760 760 H600 L488 612 H406 V760 H286 Z M406 382 H536 L596 448 L536 512 H406 Z" stroke="url(#paint1_linear_rexyn_r)" stroke-width="2"/>
+<defs>
+<filter id="filter0_f_rexyn_r" x="-10%" y="-10%" width="120%" height="120%" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feGaussianBlur stdDeviation="1.2" result="effect1_foregroundBlur_rexyn_r"/>
+</filter>
+<linearGradient id="paint0_linear_rexyn_r" x1="0" y1="0" x2="0" y2="1">
+<stop stop-color="#444444" stop-opacity="0.6"/>
+<stop offset="0.5" stop-color="#2A2A2A" stop-opacity="0.3"/>
+<stop offset="1" stop-color="#1A1A1A" stop-opacity="0.1"/>
+</linearGradient>
+<linearGradient id="paint1_linear_rexyn_r" x1="0" y1="0" x2="0" y2="1">
+<stop stop-color="#444444" stop-opacity="0.6"/>
+<stop offset="0.5" stop-color="#2A2A2A" stop-opacity="0.3"/>
+<stop offset="1" stop-color="#1A1A1A" stop-opacity="0.1"/>
+</linearGradient>
+</defs>
+</svg>

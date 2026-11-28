@@ -288,10 +288,10 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
   }, [toolCall.raw]);
   const resultText = outputDisplay?.output ?? outputText ?? rawOutputText;
   const outputPreview = useMemo(() => {
-    if (!isRunning || !isPlainRecord(toolCall.raw)) return undefined;
+    if (!isPlainRecord(toolCall.raw)) return undefined;
     const parsed = executionOutputPreviewSchema.safeParse(toolCall.raw.outputPreview);
     return parsed.success ? parsed.data : undefined;
-  }, [isRunning, toolCall.raw]);
+  }, [toolCall.raw]);
   const failureVisibleText =
     toolCall.status === "failed" ? (errorText ?? resultText ?? undefined) : undefined;
   const secondaryTextNode = useMemo(
@@ -317,7 +317,7 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
 
         {context.isPermissionPreview ? null : outputPreview || failureVisibleText || resultText ? (
           <ExecuteOutput
-            text={outputPreview?.fullText ?? failureVisibleText ?? resultText ?? ""}
+            text={failureVisibleText ?? resultText ?? outputPreview?.fullText ?? ""}
             running={isRunning}
           />
         ) : (

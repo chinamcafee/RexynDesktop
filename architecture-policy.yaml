@@ -635,7 +635,8 @@ modules:
       - packages/ui/src/components/mobile-ui/index.ts
       - packages/ui/src/components/mobile-ui/contract.ts
       - packages/ui/src/components/mobile-ui/DevicePlatformIcon.tsx
-      - packages/ui/src/components/mobile-ui/ZCodeAppLogo.tsx
+      - packages/ui/src/components/mobile-ui/RexynAppLogo.tsx
+      - packages/ui/src/components/mobile-ui/RexynBrandLogos.tsx
       - packages/ui/src/components/mobile-ui/bottom-sheet.tsx
     layers:
       contract: contract.ts
@@ -1844,6 +1845,30 @@ global:
   acceptedUpstreamSnapshot: scripts/architecture/upstream-snapshot.json
 
 exceptions:
+  # RexynOps 专用 DeploymentProject 元数据创建工具：只新增一个 contracts 契约和一个 core handler，
+  # 不接管整个 zcode-cli 未受管模块；云资源采购/集群操作仍走后续的高风险工具与 Provider adapter。
+  - id: rexyn-project-create-tool
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/contracts/src/tools/rexyn-project.ts
+      - apps/zcode-cli/packages/contracts/src/tools/rexyn-cloud.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/rexyn-project.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/rexyn-bind-cluster.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/rexyn-cloud.ts
+      - apps/zcode-cli/packages/contracts/src/tools/rexyn-provider.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/rexyn-provider.ts
+    reason: 专用于 Rexyn DeploymentProject 元数据创建的低风险 typed tool，避免创建阶段依赖通用 Bash/curl；不改变 zcode-cli 的模块边界。
+  - id: rexyn-shell-output-renderer
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/ToolCallBlocks/renderers/ExecuteOutput.tsx]
+    reason: 完整 Shell 输出需要可折叠滚动与运行期预览回退；该既有渲染器位于未受管 ui 模块，本次不接管整个 ToolCallBlocks 目录。
+  - id: rexyn-phase-ui
+    rule: unmanaged-new-file
+    paths:
+      - packages/ui/src/rexyn/phases.ts
+      - packages/ui/src/rexyn/useDeploymentProjects.ts
+      - packages/ui/src/rexyn/creationPrompt.ts
+    reason: Rexyn 三阶段权限模式收口所需的纯 UI 类型/映射，以及 Sidebar/Ops 共用的部署项目只读事实源 hook；不接管整个 ui/rexyn 未受管目录。
   - id: region-copy-suggested-prompts-edit
     rule: unmanaged-new-file
     paths: [packages/ui/src/v4/featureSuggestedPrompts.ts]

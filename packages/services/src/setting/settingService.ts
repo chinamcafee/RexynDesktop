@@ -23,6 +23,7 @@ import {
   copyDataDirectory,
   getAgentUserInstructionsFilePath,
   getDataBaseDir,
+  resolveExplicitRexynDataRootDir,
   validateDataBaseDirTarget,
 } from "../paths.js";
 import { isEffectiveDevelopmentNodeEnv } from "../runtime-tools/nodeEnv.js";
@@ -252,7 +253,12 @@ export function createSettingServiceWithMigrations(dependencies: SettingServiceD
 } {
   // 原因：每次 IO 动态读 HOME 会让旧异步投影写进后来实例的目录。
   // 在实例创建时取值，既支持测试/Host 注入，也让读取、文件锁与替换始终同源。
-  const settingsFile = join(resolveUserHomeDir(), ".zcode", "v2", "setting.json");
+  // REXYN_HOME 是显式数据根，Dev/测试 profile 用它让设置和供应商配置一起跨重编译保留。
+  const settingsFile = join(
+    resolveExplicitRexynDataRootDir() ?? join(resolveUserHomeDir(), ".RexynDesktop"),
+    "v2",
+    "settings.json",
+  );
   // 个性化指令文件与 settingsFile 同理：实例创建时取值，读取与写入始终同源。
   const userInstructionsFile = getAgentUserInstructionsFilePath();
   // 修复原因（评审 CR-01）：atomicWriteText 只保证单次替换完整，不保证多次保存的提交顺序；

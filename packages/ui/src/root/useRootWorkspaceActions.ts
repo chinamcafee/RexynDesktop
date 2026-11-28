@@ -203,6 +203,7 @@ export function useRootWorkspaceActions({
           ...(options?.initialComposerDraft?.draft ?? savedDraft),
           projectId,
           taskGroupId,
+          ...(options?.rexynPhase ? { rexynPhase: options.rexynPhase, mode: "build" as const } : {}),
         },
         scope,
       );
@@ -229,6 +230,7 @@ export function useRootWorkspaceActions({
       const initialPrompt = options?.initialPrompt;
       if (initialPrompt?.trim()) {
         const mention = options?.initialPromptMention;
+        const skillMentions = options?.initialPromptSkillMentions;
         persistV4ComposerDraft(
           workspacePath,
           workspaceIdentity,
@@ -238,12 +240,21 @@ export function useRootWorkspaceActions({
             projectId,
             taskGroupId,
             ...(mention ? { mention } : {}),
+            ...(skillMentions?.length ? { skillMentions } : {}),
+            ...(options?.rexynPhase ? { rexynPhase: options.rexynPhase, mode: "build" as const } : {}),
           },
           scope,
         );
         useZCodeSessionStore
           .getState()
-          .requestComposerTextInsert(workspacePath, initialPrompt, workspaceIdentity, mention);
+          .requestComposerTextInsert(
+            workspacePath,
+            initialPrompt,
+            workspaceIdentity,
+            mention,
+            undefined,
+            skillMentions,
+          );
       }
     },
     [workbenchGroupClientMode, composerClientNamespace],

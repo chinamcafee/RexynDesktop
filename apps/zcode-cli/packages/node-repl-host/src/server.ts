@@ -15,6 +15,7 @@ import {
   type NodeReplRunResult,
 } from "@zcode/core/repl";
 import { createComputerUseRuntime, type ComputerUseRuntime } from "@zcode/zcode-cua";
+import { createComputerUseRuntime as createRexynComputerUseRuntime } from "@rexynops/cua";
 // 只加载 broker 协议常量；shared 总入口会初始化无关领域的 schema。
 import {
   NODE_REPL_BROWSER_BROKER_SOCKET_ENV,
@@ -453,11 +454,20 @@ if (!isMainThread && isWorkerCallData(workerData)) {
 export function captureComputerUseRuntimeFromEnvironment(
   env: NodeJS.ProcessEnv = process.env,
 ): ComputerUseRuntime | undefined {
+  const mode = (env.REXYN_CUA_MODE ?? "driver").trim();
+  if (mode === "off") return undefined;
   const socketPath = env.ZCODE_CUA_PERMISSION_BROKER_SOCKET?.trim();
-  if (!socketPath) return undefined;
-  return createComputerUseRuntime({
+  if (mode === "placeholder") {
+    if (!socketPath) return undefined;
+    return createComputerUseRuntime({
+      brokerSocketPath: socketPath,
+      refreshMarkerPath: env.ZCODE_CUA_PERMISSION_BROKER_REFRESH_MARKER?.trim(),
+    });
+  }
+  return createRexynComputerUseRuntime({
     brokerSocketPath: socketPath,
     refreshMarkerPath: env.ZCODE_CUA_PERMISSION_BROKER_REFRESH_MARKER?.trim(),
+    env: env as Record<string, string | undefined>,
   });
 }
 

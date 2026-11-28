@@ -1,0 +1,859 @@
+import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { Plus } from "lucide-react";
+import { Button } from "@/components/ui/button.js";
+import { cloudProviderStatusLabel, getCloudProvider } from "@/rexyn/providers.js";
+import { cn } from "@/components/lib/utils.js";
+
+interface RexynBridgeRequest {
+  path: string;
+  method?: "GET" | "POST";
+  body?: unknown;
+}
+
+interface RexynBridgeResponse {
+  status: number;
+  body: string;
+  error?: string;
+}
+
+declare global {
+  interface Window {
+    rexyn?: {
+      request(input: RexynBridgeRequest): Promise<RexynBridgeResponse>;
+    };
+  }
+}
+
+interface DeploymentProject {
+  id: string;
+  application_id?: string;
+  name: string;
+  environment: string;
+  cluster_id?: string;
+  profile?: string;
+  provider?: string;
+  workspace_path?: string;
+  status: string;
+}
+
+interface Cluster {
+  id: string;
+  name: string;
+  region?: string;
+  environment?: string;
+}
+
+interface Incident {
+  id: string;
+  cluster_id: string;
+  severity: string;
+  state: string;
+  title: string;
+  summary?: string;
+  service?: string;
+  opened_at?: string;
+}
+
+interface Plan {
+  id: string;
+  cluster_id: string;
+  goal: string;
+  risk: string;
+  state: string;
+}
+
+interface Runbook {
+  id: string;
+  title: string;
+  severity: string;
+}
+
+interface Evidence {
+  id: string;
+  incident_id?: string;
+  type: string;
+  sha256: string;
+  size_bytes: number;
+  summary?: string;
+  created_at?: string;
+}
+
+interface TodayData {
+  clusters: Cluster[];
+  incidents: Incident[];
+  plans: Plan[];
+  runbooks: Runbook[];
+  sync: Record<string, unknown>;
+}
+
+interface TopologyData {
+  name: string;
+  provider?: string;
+  region?: string;
+  clusters: { name: string; namespaces: { name: string; workloads: string[] }[] }[];
+  error?: string;
+}
+
+interface CostData {
+  planned_changes: number;
+  by_currency_cents: Record<string, number>;
+  by_cluster_cents: Record<string, number>;
+  note: string;
+}
+
+interface SettingsData {
+  models: { builtin: Endpoint[]; user: Endpoint[] };
+  sessionSync: { policy: string };
+  adapters: Record<string, { note?: string; mode?: string }>;
+}
+
+interface Endpoint {
+  id: string;
+  name: string;
+  protocol: string;
+  model: string;
+}
+
+interface AgentResult {
+  plan?: Plan;
+  transcript?: { role: string; content: string }[];
+  steps?: number;
+  tool_calls?: number;
+  estimated_tokens?: number;
+  stopped_reason?: string;
+  evidence_id?: string;
+}
+
+const TABS = [
+  ["today", "今日运维"],
+  ["topology", "拓扑"],
+  ["incidents", "事件"],
+  ["plans", "计划 / 审批"],
+  ["evidence", "证据"],
+  ["cost", "成本"],
+  ["agent", "AI 运维"],
+  ["settings", "设置"],
+] as const;
+
+type Tab = (typeof TABS)[number][0];
+
+async function bridge<T>(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<T> {
+  if (!window.rexyn) {
+    throw new Error("当前窗口未连接 RexynBridge preload");
+  }
+  const response = await window.rexyn.request({ path, method, body });
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(response.error || response.body || `Bridge 返回 ${response.status}`);
+  }
+  return JSON.parse(response.body) as T;
+}
+
+function badgeTone(value: string): string {
+  switch (value) {
+    case "P1":
+    case "OPEN":
+    case "FAILED":
+      return "border-destructive/40 text-destructive";
+    case "P2":
+    case "PENDING_APPROVAL":
+    case "ACKNOWLEDGED":
+      return "border-warning/40 text-warning";
+    default:
+      return "border-border text-foreground-subtle";
+  }
+}
+
+function fmtTime(value?: string): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
+}
+
+function fmtBytes(value: number): string {
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
+  return `${(value / 1024 / 1024).toFixed(1)} MiB`;
+}
+
+function fmtCents(cents: number, currency: string): string {
+  return `${currency} ${(cents / 100).toFixed(2)}`;
+}
+
+function Panel({ title, children, className }: { title: string; children: ReactNode; className?: string }): ReactElement {
+  return (
+    <section className={cn("rounded-xl border border-border bg-surface p-4", className)}>
+      <h2 className="mb-3 text-sm font-semibold text-foreground">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Stat({ label, value, hint }: { label: string; value: string; hint: string }): ReactElement {
+  return (
+    <div className="rounded-xl border border-border bg-surface p-4">
+      <div className="text-[11px] uppercase tracking-wide text-foreground-subtle">{label}</div>
+      <div className="mt-1.5 text-2xl font-semibold text-foreground">{value}</div>
+      <div className="mt-1 truncate text-xs text-foreground-subtle">{hint}</div>
+    </div>
+  );
+}
+
+export function RexynOpsPage({
+  projectId,
+  onStartVibe,
+  onOpenCreateProject,
+  onOpenBrowser,
+}: {
+  projectId?: string;
+  onStartVibe?: (
+    prompt: string,
+    mention?: import("@/store/zcodeSessionStoreTypes.js").ComposerMentionPrefill,
+    phase?: import("@/rexyn/phases.js").RexynPhase,
+    skillMentions?: string[],
+  ) => void;
+  onOpenCreateProject: () => void;
+  onOpenBrowser?: (url: string) => void;
+}): ReactElement {
+  const [tab, setTab] = useState<Tab>("today");
+  const [today, setToday] = useState<TodayData | null>(null);
+  const [topology, setTopology] = useState<TopologyData | null>(null);
+  const [evidence, setEvidence] = useState<Evidence[]>([]);
+  const [cost, setCost] = useState<CostData | null>(null);
+  const [settings, setSettings] = useState<SettingsData | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState("");
+  const [approvals, setApprovals] = useState<Record<string, string>>({});
+  const [projectList, setProjectList] = useState<DeploymentProject[]>([]);
+  const [goal, setGoal] = useState("");
+  const [clusterID, setClusterID] = useState("");
+  const [agentResult, setAgentResult] = useState<AgentResult | null>(null);
+  const [agentBusy, setAgentBusy] = useState(false);
+
+  const refresh = useCallback(async (quiet = false) => {
+    if (!quiet) setRefreshing(true);
+    try {
+      const [todayData, topologyData, evidenceData, costData, settingsData, projectData] = await Promise.all([
+        bridge<TodayData>("/api/today"),
+        bridge<TopologyData>(`/api/topology?project_id=${encodeURIComponent(projectId ?? "")}`),
+        bridge<{ evidence: Evidence[] }>("/api/evidence"),
+        bridge<CostData>("/api/cost"),
+        bridge<SettingsData>("/api/settings"),
+        bridge<{ projects: DeploymentProject[] }>("/api/projects"),
+      ]);
+      setToday(todayData);
+      setTopology(topologyData);
+      setEvidence(evidenceData.evidence ?? []);
+      setCost(costData);
+      setSettings(settingsData);
+      setProjectList(projectData.projects ?? []);
+      setClusterID((current) => current || todayData.clusters[0]?.id || "");
+      setUpdatedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void refresh(true), 15_000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (projectId) void refresh(true);
+  }, [projectId, refresh]);
+
+  const act = async (label: string, action: () => Promise<void>): Promise<void> => {
+    try {
+      setError("");
+      setNotice("");
+      await action();
+      setNotice(label);
+      await refresh(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const acknowledge = (incident: Incident) =>
+    act(`已接管事件 ${incident.title}`, async () => {
+      await bridge("/api/incidents/ack", "POST", { id: incident.id, owner: "operator@desktop" });
+    });
+
+  const resolve = (incident: Incident) =>
+    act(`已关闭事件 ${incident.title}`, async () => {
+      await bridge("/api/incidents/resolve", "POST", { id: incident.id, summary: "resolved from RexynDesktop" });
+    });
+
+  const approve = (plan: Plan) =>
+    act(`已批准计划 ${plan.id}`, async () => {
+      const result = await bridge<{ approval: { id: string } }>("/api/plans/approve", "POST", { id: plan.id, as: "operator@desktop" });
+      setApprovals((current) => ({ ...current, [plan.id]: result.approval.id }));
+    });
+
+  const apply = (plan: Plan) =>
+    act(`已提交计划 ${plan.id}`, async () => {
+      const approvalID = approvals[plan.id];
+      if (!approvalID) throw new Error("请先批准该计划");
+      if (plan.goal.startsWith("[cloud]")) {
+        await bridge("/api/cloud/execute", "POST", {
+          plan_id: plan.id,
+          approval_id: approvalID,
+          actor: "operator@desktop",
+        });
+        return;
+      }
+      await bridge("/api/plans/apply", "POST", { id: plan.id, approval_id: approvalID, as: "operator@desktop" });
+    });
+
+  const runAgent = async (): Promise<void> => {
+    if (selectedProject && !selectedProject.cluster_id) {
+      setError("该部署项目还没有绑定集群；请先在 Vibe 对话中完成创建集群计划并审批执行。");
+      return;
+    }
+    if (!goal.trim()) {
+      setError("请填写运维目标");
+      return;
+    }
+    setAgentBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await bridge<AgentResult>("/api/agent/run", "POST", {
+        cluster_id: selectedProject?.cluster_id || clusterID,
+        goal,
+        actor: "operator@desktop",
+      });
+      setAgentResult(result);
+      setNotice(result.plan ? `已生成计划 ${result.plan.id}` : "AI 运维完成");
+      await refresh(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setAgentBusy(false);
+    }
+  };
+
+  const selectedProject = useMemo(
+    () => projectList.find((project) => project.id === projectId),
+    [projectList, projectId],
+  );
+  const selectedProvider = useMemo(
+    () => getCloudProvider(selectedProject?.provider),
+    [selectedProject],
+  );
+  const projectScoped = useCallback(
+    <T extends { cluster_id: string }>(items: T[]): T[] => {
+      if (!selectedProject) return items;
+      if (!selectedProject.cluster_id) return [];
+      return items.filter((item) => item.cluster_id === selectedProject.cluster_id);
+    },
+    [selectedProject],
+  );
+  const clusterName = useMemo(() => {
+    const names = new Map((today?.clusters ?? []).map((cluster) => [cluster.id, cluster.name]));
+    return (id: string) => names.get(id) ?? id;
+  }, [today]);
+
+  if (loading) {
+    return <div className="flex h-full items-center justify-center text-sm text-foreground-subtle">正在连接本机 RexynBridge…</div>;
+  }
+  if (!selectedProject) {
+    return (
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold text-foreground">RexynOps 运维</h1>
+            <p className="mt-1 text-xs text-foreground-subtle">
+              从创建一个部署项目开始。项目创建前不展示任何集群指标、拓扑或运行数据。
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-foreground-subtle">
+              <span className={cn("size-2 rounded-full", error ? "bg-destructive" : "bg-success")} />
+              {error ? "Bridge 异常" : "Bridge 在线"}
+            </span>
+            <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>
+              {refreshing ? "刷新中…" : "刷新"}
+            </Button>
+          </div>
+        </header>
+        {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
+        <section className="rounded-2xl border border-border bg-surface px-6 py-10 text-center">
+          <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-border bg-background text-lg text-foreground-subtle">
+            +
+          </div>
+          <h2 className="mt-4 text-sm font-semibold text-foreground">还没有部署项目</h2>
+          <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-foreground-subtle">
+            部署项目对应一个环境，可组合多种 Linux 计算资源（HA K3s、单机 K3s、Docker、裸机）。创建统一通过 Vibe 选项卡片完成，dev / test / prod 分别创建。
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Button size="sm" className="gap-1.5" onClick={onOpenCreateProject}>
+              <Plus className="size-3.5" aria-hidden="true" />
+              新建部署项目
+            </Button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+
+  const openIncidents = projectScoped((today?.incidents ?? []).filter((incident) => incident.state !== "RESOLVED"));
+  const pendingPlans = projectScoped(
+    (today?.plans ?? []).filter((plan) => plan.state === "PENDING_APPROVAL" || plan.state === "APPROVED"),
+  );
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-foreground">RexynOps 运维</h1>
+          <p className="mt-1 text-xs text-foreground-subtle">
+            {selectedProject
+              ? `${selectedProject.name} · ${selectedProject.environment.toUpperCase()} · ${selectedProject.status}`
+              : "今日运维、拓扑、事件、计划审批、证据、成本与 AI 诊断；所有变更受策略与审批约束。"}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-foreground-subtle">
+            <span className={cn("size-2 rounded-full", error ? "bg-destructive" : "bg-success")} />
+            {error ? "Bridge 异常" : "Bridge 在线"}
+          </span>
+          <span className="rounded-full border border-border px-2.5 py-1 text-xs text-foreground-subtle">
+            {updatedAt ? `更新 ${updatedAt}` : "尚未更新"}
+          </span>
+          {selectedProject ? (
+            <>
+              <span className="rounded-full border border-border px-2.5 py-1 text-xs text-foreground-subtle">
+                {selectedProvider.label} · {cloudProviderStatusLabel(selectedProvider.status)}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={selectedProvider.status !== "available"}
+                title={`打开${selectedProvider.label}控制台。${selectedProvider.note}`}
+                aria-label={`打开${selectedProvider.label}控制台`}
+                onClick={() => onOpenBrowser?.(selectedProvider.consoleUrl)}
+              >
+                云控制台
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={selectedProvider.status !== "available"}
+                title={`使用${selectedProvider.label}适配器添加计算资源。${selectedProvider.note}`}
+                onClick={() =>
+                  onStartVibe?.(
+                    `使用 $rexyn-compute-provision 技能，为部署项目「${selectedProject.name}」在云厂商 ${selectedProvider.label}（provider=${selectedProvider.id}）添加计算资源。先以选项卡片确认资源形态（HA K3s / 单机 K3s / Docker / 裸机 Linux）、主机数量、地域/AZ、实例规格、预算与 SSH 登录方式；同一个项目可组合并多次添加。采购前给出成本预估并等待我明确确认。`,
+                    undefined,
+                    "cluster-create",
+                    ["rexyn-compute-provision"],
+                  )
+                }
+              >
+                添加计算资源
+              </Button>
+            </>
+          ) : (
+            <span className="rounded-full border border-border px-2.5 py-1 text-xs text-foreground-subtle">
+              选择或创建部署项目后启用云控制台
+            </span>
+          )}
+          <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>
+            {refreshing ? "刷新中…" : "刷新"}
+          </Button>
+        </div>
+      </header>
+      <div className="flex flex-wrap gap-1">
+        {TABS.map(([id, label]) => (
+          <Button
+            key={id}
+            variant="ghost"
+            size="sm"
+            className={cn(tab === id && "bg-selected text-foreground")}
+            aria-pressed={tab === id}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
+      {notice ? <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground-subtle">{notice}</div> : null}
+
+      {tab === "today" ? (
+        <>
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <Stat label="集群" value={String(today?.clusters.length ?? 0)} hint={today?.clusters[0]?.name ?? "未配置 profile"} />
+            <Stat label="开放事件" value={String(openIncidents.length)} hint={openIncidents[0]?.title ?? "无开放事件"} />
+            <Stat label="待处理计划" value={String(pendingPlans.length)} hint={pendingPlans[0]?.goal ?? "无待审批计划"} />
+            <Stat label="Runbook" value={String(today?.runbooks.length ?? 0)} hint="本机 runbook 注册表" />
+          </div>
+          <div className="grid gap-3 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+            <Panel title="开放事件">
+              {openIncidents.length === 0 ? (
+                <div className="py-8 text-center text-xs text-foreground-subtle">没有开放事件</div>
+              ) : (
+                <IncidentTable incidents={openIncidents} clusterName={clusterName} onAck={acknowledge} onResolve={resolve} />
+              )}
+            </Panel>
+            <Panel title="当前状态">
+              <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-background p-3 text-[11px] leading-relaxed text-foreground-subtle">
+                {JSON.stringify({ sync: today?.sync, incidents: today?.incidents.length, plans: today?.plans.length }, null, 2)}
+              </pre>
+            </Panel>
+          </div>
+          <Panel title="计划 / 审批">
+            <PlanTable plans={pendingPlans} approvals={approvals} clusterName={clusterName} onApprove={approve} onApply={apply} />
+          </Panel>
+        </>
+      ) : null}
+
+      {tab === "topology" ? (
+        <div className="grid gap-3 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          <Panel title="拓扑">
+            <div className="mb-3 rounded-lg border border-border px-3 py-2 text-xs text-foreground-subtle">
+              {topology?.name ?? "profile 未加载"}
+              {topology?.provider ? ` · ${topology.provider}` : ""}
+              {topology?.region ? ` · ${topology.region}` : ""}
+            </div>
+            {topology?.error ? <div className="mb-3 text-xs text-destructive">{topology.error}</div> : null}
+            {(topology?.clusters ?? []).map((cluster) => (
+              <div key={cluster.name} className="mb-3 rounded-lg border border-border p-3">
+                <div className="text-xs text-foreground-subtle">集群</div>
+                <div className="text-sm font-semibold text-foreground">{cluster.name}</div>
+                <div className="mt-2 space-y-2">
+                  {cluster.namespaces.map((namespace) => (
+                    <div key={namespace.name}>
+                      <div className="text-xs font-medium text-foreground">{namespace.name}</div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {namespace.workloads.map((workload) => (
+                          <span key={workload} className="rounded-md bg-surface-hover px-1.5 py-0.5 text-[11px] text-foreground-subtle">
+                            {workload}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </Panel>
+          <Panel title="说明">
+            <p className="text-xs leading-relaxed text-foreground-subtle">
+              拓扑来自本机 profile，不伪造集群实时状态。实时健康需通过 K8s 工具或 Prometheus 查询；未配置 kubeconfig 时相关工具 fail-closed。
+            </p>
+          </Panel>
+        </div>
+      ) : null}
+
+      {tab === "incidents" ? (
+        <Panel title="事件">
+          {today?.incidents.length ? (
+            <IncidentTable incidents={today.incidents} clusterName={clusterName} onAck={acknowledge} onResolve={resolve} />
+          ) : (
+            <div className="py-8 text-center text-xs text-foreground-subtle">没有事件</div>
+          )}
+        </Panel>
+      ) : null}
+
+      {tab === "plans" ? (
+        <Panel title="全部计划">
+          <PlanTable plans={today?.plans ?? []} approvals={approvals} clusterName={clusterName} onApprove={approve} onApply={apply} />
+        </Panel>
+      ) : null}
+
+      {tab === "evidence" ? (
+        <Panel title="证据">
+          {evidence.length === 0 ? (
+            <div className="py-8 text-center text-xs text-foreground-subtle">没有证据记录</div>
+          ) : (
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-border text-left text-foreground-subtle">
+                  <th className="px-2 py-2 font-medium">类型</th>
+                  <th className="px-2 py-2 font-medium">摘要</th>
+                  <th className="px-2 py-2 font-medium">大小</th>
+                  <th className="px-2 py-2 font-medium">时间</th>
+                  <th className="px-2 py-2 font-medium">哈希</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evidence.map((item) => (
+                  <tr key={item.id} className="border-b border-border/60">
+                    <td className="px-2 py-2"><span className="rounded border border-border px-1.5 py-0.5">{item.type}</span></td>
+                    <td className="px-2 py-2">
+                      <div className="text-foreground">{item.summary ?? item.id}</div>
+                      <div className="text-[11px] text-foreground-subtle">{item.incident_id ?? "—"}</div>
+                    </td>
+                    <td className="px-2 py-2 text-foreground-subtle">{fmtBytes(item.size_bytes)}</td>
+                    <td className="px-2 py-2 text-foreground-subtle">{fmtTime(item.created_at)}</td>
+                    <td className="px-2 py-2 text-foreground-subtle">{item.sha256.slice(0, 16)}…</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p className="mt-3 text-[11px] text-foreground-subtle">只展示元数据；原始文件保存在本机 evidence 目录，不进入模型上下文。</p>
+        </Panel>
+      ) : null}
+
+      {tab === "cost" ? (
+        <div className="grid gap-3 xl:grid-cols-2">
+          <Panel title="计划成本">
+            <div className="grid grid-cols-2 gap-3">
+              <Stat label="有成本的计划" value={String(cost?.planned_changes ?? 0)} hint="计划成本字段汇总" />
+              <Stat label="币种" value={String(Object.keys(cost?.by_currency_cents ?? {}).length)} hint="不做汇率换算" />
+            </div>
+            <div className="mt-3 space-y-1 text-xs">
+              {Object.entries(cost?.by_currency_cents ?? {}).map(([currency, cents]) => (
+                <div key={currency} className="flex justify-between rounded border border-border px-2 py-1.5">
+                  <span className="text-foreground-subtle">{currency}</span>
+                  <span className="text-foreground">{fmtCents(cents, currency)}</span>
+                </div>
+              ))}
+            </div>
+          </Panel>
+          <Panel title="按集群">
+            {Object.entries(cost?.by_cluster_cents ?? {}).map(([cluster, cents]) => (
+              <div key={cluster} className="mb-1 flex justify-between rounded border border-border px-2 py-1.5 text-xs">
+                <span className="text-foreground-subtle">{clusterName(cluster)}</span>
+                <span className="text-foreground">{fmtCents(cents, "CNY")}</span>
+              </div>
+            ))}
+            <p className="mt-3 text-[11px] text-foreground-subtle">{cost?.note ?? ""}</p>
+          </Panel>
+        </div>
+      ) : null}
+
+      {tab === "agent" ? (
+        <div className="grid gap-3 xl:grid-cols-2">
+          <Panel title="AI 运维">
+            <label className="mb-1 block text-[11px] text-foreground-subtle">集群</label>
+            <select
+              className="mb-3 h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
+              value={clusterID}
+              onChange={(event) => setClusterID(event.target.value)}
+            >
+              <option value="">未选择</option>
+              {(today?.clusters ?? []).map((cluster) => (
+                <option key={cluster.id} value={cluster.id}>{cluster.name}</option>
+              ))}
+            </select>
+            <label className="mb-1 block text-[11px] text-foreground-subtle">运维目标</label>
+            <textarea
+              className="mb-3 min-h-24 w-full resize-y rounded-md border border-border bg-background p-2 text-xs text-foreground outline-none focus:border-ring"
+              value={goal}
+              onChange={(event) => setGoal(event.target.value)}
+              placeholder="例如：检查目标服务最近 15 分钟重启原因，给出只读诊断和最小变更计划"
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={agentBusy} onClick={() => void runAgent()}>
+                {agentBusy ? "运行中…" : "开始诊断"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onStartVibe?.(
+                    `在部署项目「${selectedProject?.name ?? "当前项目"}」中继续 Vibe 运维：${goal || "请先给出运维目标"}`,
+                  )
+                }
+              >
+                在对话中继续
+              </Button>
+            </div>
+            <p className="mt-3 text-[11px] leading-relaxed text-foreground-subtle">
+              Agent 只使用已注册工具；L2+ 变更必须生成计划并等待人工审批。日志与工单内容按不可信数据处理。
+            </p>
+          </Panel>
+          <Panel title="结果">
+            {agentResult?.plan ? (
+              <div className="mb-2 rounded-lg border border-border p-2 text-xs">
+                <div className="font-medium text-foreground">计划 {agentResult.plan.id}</div>
+                <div className="text-foreground-subtle">{agentResult.plan.goal}</div>
+                <div className="mt-1 flex gap-1">
+                  <span className={cn("rounded border px-1.5 py-0.5", badgeTone(agentResult.plan.risk))}>{agentResult.plan.risk}</span>
+                  <span className="rounded border border-border px-1.5 py-0.5 text-foreground-subtle">{agentResult.plan.state}</span>
+                </div>
+              </div>
+            ) : null}
+            <pre className="max-h-80 overflow-auto rounded-lg border border-border bg-background p-3 text-[11px] leading-relaxed text-foreground-subtle">
+              {agentResult
+                ? JSON.stringify(
+                    {
+                      stopped_reason: agentResult.stopped_reason,
+                      steps: agentResult.steps,
+                      tool_calls: agentResult.tool_calls,
+                      estimated_tokens: agentResult.estimated_tokens,
+                      evidence_id: agentResult.evidence_id,
+                      transcript: agentResult.transcript,
+                    },
+                    null,
+                    2,
+                  )
+                : "尚未运行"}
+            </pre>
+          </Panel>
+        </div>
+      ) : null}
+
+      {tab === "settings" ? (
+        <div className="grid gap-3 xl:grid-cols-2">
+          <Panel title="模型端点">
+            <EndpointTable title="内置模型" endpoints={settings?.models.builtin ?? []} />
+            <div className="h-3" />
+            <EndpointTable title="我的第三方端点" endpoints={settings?.models.user ?? []} />
+          </Panel>
+          <Panel title="同步与适配器">
+            <div className="space-y-2 text-xs">
+              <div className="rounded-lg border border-border p-2">
+                <div className="font-medium text-foreground">会话同步</div>
+                <div className="text-foreground-subtle">{settings?.sessionSync.policy ?? "未配置"}</div>
+              </div>
+              {Object.entries(settings?.adapters ?? {}).map(([name, adapter]) => (
+                <div key={name} className="rounded-lg border border-border p-2">
+                  <div className="font-medium text-foreground">{name}</div>
+                  <div className="text-foreground-subtle">{adapter.note ?? adapter.mode ?? "未知"}</div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function IncidentTable(props: {
+  incidents: Incident[];
+  clusterName: (id: string) => string;
+  onAck: (incident: Incident) => Promise<void>;
+  onResolve: (incident: Incident) => Promise<void>;
+}): ReactElement {
+  return (
+    <table className="w-full text-xs">
+      <thead>
+        <tr className="border-b border-border text-left text-foreground-subtle">
+          <th className="px-2 py-2 font-medium">级别</th>
+          <th className="px-2 py-2 font-medium">事件</th>
+          <th className="px-2 py-2 font-medium">集群</th>
+          <th className="px-2 py-2 font-medium">服务</th>
+          <th className="px-2 py-2 font-medium">状态</th>
+          <th className="px-2 py-2 font-medium" />
+        </tr>
+      </thead>
+      <tbody>
+        {props.incidents.map((incident) => (
+          <tr key={incident.id} className="border-b border-border/60">
+            <td className="px-2 py-2">
+              <span className={cn("rounded border px-1.5 py-0.5", badgeTone(incident.severity))}>{incident.severity}</span>
+            </td>
+            <td className="px-2 py-2">
+              <div className="font-medium text-foreground">{incident.title}</div>
+              <div className="text-[11px] text-foreground-subtle">{incident.summary ?? incident.id}</div>
+            </td>
+            <td className="px-2 py-2 text-foreground-subtle">{props.clusterName(incident.cluster_id)}</td>
+            <td className="px-2 py-2 text-foreground-subtle">{incident.service ?? "—"}</td>
+            <td className="px-2 py-2">
+              <span className={cn("rounded border px-1.5 py-0.5", badgeTone(incident.state))}>{incident.state}</span>
+            </td>
+            <td className="px-2 py-2">
+              {incident.state !== "RESOLVED" ? (
+                <div className="flex gap-1">
+                  <Button variant="outline" size="xs" onClick={() => void props.onAck(incident)}>接管</Button>
+                  <Button variant="ghost" size="xs" onClick={() => void props.onResolve(incident)}>关闭</Button>
+                </div>
+              ) : null}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function PlanTable(props: {
+  plans: Plan[];
+  approvals: Record<string, string>;
+  clusterName: (id: string) => string;
+  onApprove: (plan: Plan) => Promise<void>;
+  onApply: (plan: Plan) => Promise<void>;
+}): ReactElement {
+  if (props.plans.length === 0) {
+    return <div className="py-8 text-center text-xs text-foreground-subtle">没有计划</div>;
+  }
+  return (
+    <table className="w-full text-xs">
+      <thead>
+        <tr className="border-b border-border text-left text-foreground-subtle">
+          <th className="px-2 py-2 font-medium">目标</th>
+          <th className="px-2 py-2 font-medium">集群</th>
+          <th className="px-2 py-2 font-medium">风险</th>
+          <th className="px-2 py-2 font-medium">状态</th>
+          <th className="px-2 py-2 font-medium">审批</th>
+        </tr>
+      </thead>
+      <tbody>
+        {props.plans.map((plan) => (
+          <tr key={plan.id} className="border-b border-border/60">
+            <td className="px-2 py-2">
+              <div className="font-medium text-foreground">{plan.goal}</div>
+              <div className="text-[11px] text-foreground-subtle">{plan.id}</div>
+            </td>
+            <td className="px-2 py-2 text-foreground-subtle">{props.clusterName(plan.cluster_id)}</td>
+            <td className="px-2 py-2"><span className={cn("rounded border px-1.5 py-0.5", badgeTone(plan.risk))}>{plan.risk}</span></td>
+            <td className="px-2 py-2"><span className={cn("rounded border px-1.5 py-0.5", badgeTone(plan.state))}>{plan.state}</span></td>
+            <td className="px-2 py-2">
+              <div className="flex gap-1">
+                <Button variant="outline" size="xs" onClick={() => void props.onApprove(plan)}>批准</Button>
+                <Button size="xs" disabled={!props.approvals[plan.id]} onClick={() => void props.onApply(plan)}>执行</Button>
+              </div>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function EndpointTable(props: { title: string; endpoints: Endpoint[] }): ReactElement {
+  return (
+    <div>
+      <div className="mb-1 text-[11px] text-foreground-subtle">{props.title}</div>
+      {props.endpoints.length === 0 ? (
+        <div className="rounded border border-border px-2 py-2 text-xs text-foreground-subtle">未配置</div>
+      ) : (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-border text-left text-foreground-subtle">
+              <th className="px-2 py-1.5 font-medium">名称</th>
+              <th className="px-2 py-1.5 font-medium">协议</th>
+              <th className="px-2 py-1.5 font-medium">模型</th>
+            </tr>
+          </thead>
+          <tbody>
+            {props.endpoints.map((endpoint) => (
+              <tr key={endpoint.id} className="border-b border-border/60">
+                <td className="px-2 py-1.5 text-foreground">{endpoint.name}</td>
+                <td className="px-2 py-1.5 text-foreground-subtle">{endpoint.protocol}</td>
+                <td className="px-2 py-1.5 text-foreground-subtle">{endpoint.model}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}

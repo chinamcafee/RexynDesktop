@@ -6370,7 +6370,7 @@ const zhCN: Record<string, string> = {
   "chat.toolCall.execute.terminal": "终端",
   "chat.toolCall.execute.expandCommand": "展开命令",
   "chat.toolCall.execute.collapseCommand": "收起",
-  "chat.toolCall.execute.noOutput": "没有输出。",
+  "chat.toolCall.execute.noOutput": "命令已结束，没有 stdout/stderr。若预期有输出，请检查退出码、后台任务或日志文件。",
   "chat.toolCall.nodeRepl.processing": "正在执行代码",
   "chat.toolCall.nodeRepl.completed": "已完成",
   "chat.toolCall.nodeRepl.finished": "操作已完成",

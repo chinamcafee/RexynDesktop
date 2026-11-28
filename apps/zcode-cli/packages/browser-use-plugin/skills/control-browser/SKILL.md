@@ -149,6 +149,7 @@ string id, recover the same verified tab before every status/cancel batch, and p
   `scroll({x,y,scrollX,scrollY})`, full-path `drag({path})`, `keypress({keys})`, and `type`. Pair with
   `nodeRepl.emitImage(await tab.screenshot())` to aim. Use for canvas / custom-drawn / non-DOM widgets the snapshot misses.
 - `tab.dom_cua.*` — node path (`node_id` comes from `get_visible_dom()`): `click({node_id})`, `double_click({node_id})`, `scroll({node_id?,x,y})`, `keypress({keys})`, and `type({text})` after focusing the target.
+- **Virtualized dropdown fallback**: if a dropdown trigger exists but its options never appear in a fresh `domSnapshot()` after one rebuild, treat it as a DOM capability boundary. Switch to `tab.cua` immediately: screenshot → click trigger → screenshot → click option → verify selected value. Do not retry the same DOM locator and do not stop for manual completion while CUA is available. Use `cua.scroll` for options below the fold.
 - `tab.playwright.waitForTimeout(timeoutMs)` — fixed wait for the rare case where no concrete
   page state can be observed yet. `timeoutMs` must be a non-negative integer. Do not call
   `tab.waitForTimeout(...)`; that root-level API does not exist. Prefer a targeted wait or fresh `domSnapshot()`

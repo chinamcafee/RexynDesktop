@@ -286,6 +286,7 @@ export interface ExternalTextInsertRequest {
   requestId: number;
   text: string;
   mention?: ComposerMentionPrefill;
+  skillMentions?: string[];
   mode?: "replace" | "prepend-if-missing";
 }
 
@@ -294,10 +295,10 @@ export function restorePersistedComposerDraftIntoInput({
   inputApi,
   onEditorStateError,
 }: {
-  draft: Pick<V4ComposerDraft, "editorStateJson" | "mention" | "text">;
+  draft: Pick<V4ComposerDraft, "editorStateJson" | "mention" | "skillMentions" | "text">;
   inputApi: Pick<
     LexicalChatInputHandle,
-    "getMarkdown" | "setEditorStateJson" | "setMention" | "setText"
+    "getMarkdown" | "setEditorStateJson" | "setMention" | "setText" | "setTextWithSkillMentions"
   >;
   onEditorStateError?: (error: unknown) => void;
 }): string {
@@ -308,6 +309,10 @@ export function restorePersistedComposerDraftIntoInput({
     } catch (error) {
       onEditorStateError?.(error);
     }
+  }
+  if (draft.skillMentions?.length) {
+    inputApi.setTextWithSkillMentions(draft.text, draft.skillMentions);
+    return draft.text;
   }
   if (draft.mention && draft.text.startsWith(draft.mention.markdown)) {
     // Workspace 插件详情会卸载聊天 Composer。结构化 mention 必须从共享草稿事实源恢复，
@@ -335,6 +340,7 @@ export function applyExternalTextInsertRequestToComposer({
     | "setMention"
     | "setText"
     | "setTextWithPluginMentions"
+    | "setTextWithSkillMentions"
   > | null;
   request: ExternalTextInsertRequest | null | undefined;
   requestFocus: () => void;
@@ -358,7 +364,9 @@ export function applyExternalTextInsertRequestToComposer({
     requestFocus();
     return request.requestId;
   }
-  if (request.mention && request.text.startsWith(request.mention.markdown)) {
+  if (request.skillMentions?.length) {
+    inputApi.setTextWithSkillMentions(request.text, request.skillMentions);
+  } else if (request.mention && request.text.startsWith(request.mention.markdown)) {
     // 根因：商店试用以前只传 canonical 文本，Lexical 无法知道开头链接是结构化 Plugin mention。
     // request 同时携带 display-only 节点数据；发送与草稿事实源仍使用 request.text 原文。
     inputApi.setMention(request.mention, request.text.slice(request.mention.markdown.length));
@@ -2813,6 +2821,7 @@ function ConversationComposerImpl({
           workspaceIdentity={workspaceIdentity}
           provider={provider}
           draftConfig={draftConfig}
+          rexynPhase={composerDraft.rexynPhase}
           disabled={disabled || runtimeBlocked}
           activeConfigPicker={activeConfigPicker}
           onConfigPickerOpenChange={handleConfigPickerOpenChange}

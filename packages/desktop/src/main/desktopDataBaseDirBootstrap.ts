@@ -1,10 +1,27 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setDataBaseDir } from "@zcode/services/node";
 
-export function resolveBootstrapSettingsFile(homePath: string = homedir()): string {
-  return join(homePath, ".zcode", "v2", "setting.json");
+/** 与 settingService 的 resolveUserHomeDir 保持同一优先级，避免隔离 Dev 实例读真实 Home。 */
+export function resolveBootstrapHomeDir(): string {
+  const envHome =
+    process.env.ZCODE_DESKTOP_HOME_DIR?.trim() ||
+    process.env.HOME?.trim() ||
+    process.env.USERPROFILE?.trim();
+  return envHome && envHome.length > 0 ? envHome : homedir();
+}
+
+/** Rexyn 数据根：显式 REXYN_HOME 优先，否则为 `{home}/.RexynDesktop`。 */
+export function resolveBootstrapRexynRootDir(homePath: string = resolveBootstrapHomeDir()): string {
+  const explicit = process.env.REXYN_HOME?.trim();
+  return explicit ? resolve(explicit) : join(homePath, ".RexynDesktop");
+}
+
+export function resolveBootstrapSettingsFile(
+  homePath: string = resolveBootstrapHomeDir(),
+): string {
+  return join(resolveBootstrapRexynRootDir(homePath), "v2", "settings.json");
 }
 
 export function extractBootstrapDataBaseDir(rawValue: unknown): string | null {

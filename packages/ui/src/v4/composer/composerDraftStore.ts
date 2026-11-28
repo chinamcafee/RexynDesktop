@@ -16,6 +16,7 @@ import {
 } from "@zcode/shared";
 import { submissionModeSchema, type SubmissionMode } from "@zcode/shared/zcode-protocol-v4";
 import type { ComposerMentionPrefill } from "@/store/zcodeSessionStoreTypes.js";
+import type { RexynPhase } from "@/rexyn/phases.js";
 import { isComposerEditScopeId } from "@/composer-edit-mode/contract.js";
 
 export interface V4ComposerDraft {
@@ -25,10 +26,14 @@ export interface V4ComposerDraft {
   taskGroupId?: string | null;
   editorStateJson?: string;
   mention?: ComposerMentionPrefill;
+  /** 多个 skill 预填时必须保留全部 chip，不能在重挂载后退化为纯文本。 */
+  skillMentions?: string[];
   /** 有合法 mode 表示已经初始化；没有模型仍是明确空态，不能按旧文本草稿补默认。 */
   mode?: SubmissionMode;
   planEnabled?: boolean;
   modelSelection?: ModelSelection;
+  /** Rexyn phase-specific permission constraints; absent for ordinary ZCode tasks. */
+  rexynPhase?: RexynPhase;
   updatedAt: number;
 }
 
@@ -289,6 +294,10 @@ function readDraft(value: unknown): V4ComposerDraft | null {
       ? { editorStateJson: value.editorStateJson }
       : {}),
     ...(hasMention ? { mention: mention as unknown as ComposerMentionPrefill } : {}),
+    ...(Array.isArray(value.skillMentions) &&
+    value.skillMentions.every((item) => typeof item === "string")
+      ? { skillMentions: value.skillMentions as string[] }
+      : {}),
     ...(mode.success ? { mode: mode.data === "plan" ? ("build" as const) : mode.data } : {}),
     ...(typeof value.planEnabled === "boolean"
       ? { planEnabled: value.planEnabled }
@@ -296,6 +305,11 @@ function readDraft(value: unknown): V4ComposerDraft | null {
         ? { planEnabled: mode.data === "plan" }
         : {}),
     ...(modelSelection ? { modelSelection } : {}),
+    ...(value.rexynPhase === "project-create" ||
+    value.rexynPhase === "cluster-create" ||
+    value.rexynPhase === "ops"
+      ? { rexynPhase: value.rexynPhase as RexynPhase }
+      : {}),
     updatedAt:
       typeof value.updatedAt === "number" && Number.isFinite(value.updatedAt) ? value.updatedAt : 0,
   };
