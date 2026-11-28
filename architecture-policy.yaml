@@ -2646,3 +2646,8 @@ exceptions:
     paths:
       - packages/rexyn-cua/src/observation.ts
     reason: Rexyn CUA 适配层的观察账本（capture/snapshot 绑定、动作坐标空间准入）是纯函数式状态机，只被同目录已存在的 index.ts 使用，不新增进程、协议或模块边界；接管整个 packages/rexyn-cua 未受管目录不在本次范围内。
+  - id: rexyn-node-repl-no-progress-guard
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/node-repl-host/src/no-progress-guard.ts
+    reason: 合入 4.0 时上游删除了该文件及其全部引用，但 Rexyn 侧的 server.ts 保留并在用（按「结果未变」判定单 turn 内无进展，防止弱模型反复调用 js 耗尽额度）；此处恢复该文件而不是摘掉引用。文件只被同包 server.ts 使用，不新增模块边界。
