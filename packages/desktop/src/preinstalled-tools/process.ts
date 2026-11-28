@@ -66,7 +66,9 @@ async function initialize(
     tools: message.tools,
     appStartup: message.autoPrepare,
     windowsEntryShim: message.windowsEntryShim,
-    readAutoInstall: async () => (await settings.get()).preinstalledToolsAutoInstall ?? true,
+    // Rexyn：ZCode 预装工具（Python/Node 等）从 cdn-zcode.z.ai 拉取，不属于 VibeOps 能力面，
+    // 默认关闭自动预装；用户显式开启后才下载。
+    readAutoInstall: async () => (await settings.get()).preinstalledToolsAutoInstall ?? false,
     persistAutoInstall: (enabled) => settings.update({ preinstalledToolsAutoInstall: enabled }),
     readAgentDisabled: async () => (await settings.get()).preinstalledToolsAgentDisabled ?? [],
     persistAgentDisabled: (toolIds) => settings.update({ preinstalledToolsAgentDisabled: toolIds }),

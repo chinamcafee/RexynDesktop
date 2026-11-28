@@ -27,7 +27,8 @@ export class PreinstalledToolsCoordinator {
   private readonly owners: Map<string, PreinstalledToolOwner>;
   private readonly queue: QueuedPreparation[] = [];
   private pump?: Promise<void>;
-  private autoInstallEnabled = true;
+  // Rexyn：默认不自动预装 ZCode 工具链，见 process.ts 的 readAutoInstall。
+  private autoInstallEnabled = false;
   private agentDisabled = new Set<string>();
   private initialization?: Promise<boolean>;
   private initialized = false;
