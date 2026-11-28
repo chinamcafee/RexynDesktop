@@ -18,7 +18,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 1. **凭证就绪检查** → 缺则一次性开通（见“凭证开通”）。
 2. **实时发现** → `GET /api/providers/discover`（可用区、可售机型、镜像、VPC/子网/安全组/密钥对）。
 3. **网络就绪** → `POST /api/providers/<vendor>/network/ensure`（子网 + 安全组 + 固定端口规则，含出站）。
-4. **SSH 访问方式三选一** → 按选择创建/导入密钥或生成密码。
+4. **SSH 访问方式四选一** → 按选择导入本机已有私钥 / 生成新密钥对 / 云端新建 / 账号密码（见“SSH 访问方式”）。
 5. **出采购计划** → `RexynCloudPlan`（真实询价，超出预算即拒绝）。
 6. **人工审批（弹窗，不跳页）** → 调 `rexyn_cloud_approve`（或 `POST /api/cloud/compute/approve`）。RexynDesktop 会在当前会话之上弹出审批卡片，操作员点「批准并购买」或「拒绝」，工具等到决定才返回。**不要**让用户切到 RexynOps 页面，**不要**用 AskUserQuestion 问审批方式，也**不要**自己调 `/api/plans/approve` 签发。
 7. **执行** → `rexyn_cloud_buy`（或 `RexynCloudExecute`），回读校验 VPC/子网/安全组/计费方式/密钥。
