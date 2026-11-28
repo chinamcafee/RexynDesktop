@@ -164,7 +164,11 @@
         "src/runtime/agent-runtime.ts",
         "src/tool/executor/call-runner.ts",
         "src/runtime/methods/compact-active.ts",
-        "**/packages/ui/src/remote-connection-flow/index.ts"
+        "**/packages/ui/src/remote-connection-flow/index.ts",
+        // Rexyn 自建的两个工作台页面按功能块聚合（云资源面板与项目主页），
+        // 拆分需先抽出面板组件，暂按存量例外处理。
+        "**/packages/ui/src/rexyn/RexynOpsPage.tsx",
+        "**/packages/ui/src/rexyn/RexynCloudPanel.tsx"
       ],
       "rules": {
         "max-lines": ["warn", { "max": 800, "skipBlankLines": true, "skipComments": true }]
@@ -227,6 +231,7 @@
     "packages/formal-proof",
     "apps/zcode-cli",
     "packages/zcode-cua",
+    "vendor",
     "docs/electron"
   ]
 }
