@@ -2641,3 +2641,8 @@ exceptions:
     paths:
       - apps/zcode-cli/packages/cli/src/browser-state-option.ts
     reason: --browser-state 与 --no-browser-state 的参数校验与来源解析（docs/browser-use/2026-11-17-cli-browser-state-spec.md §4），只被已有 unmanaged 的 CLI 入口 run.ts 调用。不新增模块边界或状态 owner；接管整个 zcode-cli 不在本次范围内。
+  - id: rexyn-cua-observation-ledger
+    rule: unmanaged-new-file
+    paths:
+      - packages/rexyn-cua/src/observation.ts
+    reason: Rexyn CUA 适配层的观察账本（capture/snapshot 绑定、动作坐标空间准入）是纯函数式状态机，只被同目录已存在的 index.ts 使用，不新增进程、协议或模块边界；接管整个 packages/rexyn-cua 未受管目录不在本次范围内。
