@@ -9,6 +9,8 @@ import {
   permanentlyDeleteProjectTask,
 } from "@/project-sidebar/task-mutation.js";
 import { archiveTaskKey } from "@/project-sidebar/archive-view.js";
+import { archiveVaultSessionOrigin } from "@/rexyn/bridge.js";
+import { parseRemoteWorkspaceIdentity } from "@zcode/shared";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { resolveRemoteWorkspaceSessionIdForTarget } from "@/hooks/useResolvedRemoteWorkspaceSessionId.js";
 import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
@@ -187,6 +189,10 @@ export function useArchiveManagement() {
         counts.skipped = blocked.length;
         counts.details.push(...blocked);
       }
+      // 会话被永久删除后，本地工作区的凭据副本要转入「未归属」。先收集成功的
+      // 工作区，循环结束后再判断是否还有别的会话在用同一个工作区。
+      const deletedTaskKeys = new Set<string>();
+      const deletedWorkspaces = new Set<string>();
       for (const task of candidates) {
         if (operation === "delete" && !previews.has(archiveTaskKey(task))) continue;
         if (
@@ -227,6 +233,9 @@ export function useArchiveManagement() {
               );
               removeTaskState(task.workspacePath, id, task.workspaceIdentity);
             }
+            deletedTaskKeys.add(archiveTaskKey(task));
+            const workspacePath = vaultWorkspacePath(task);
+            if (workspacePath) deletedWorkspaces.add(workspacePath);
           } else {
             const remoteSessionId = resolveRemoteWorkspaceSessionIdForTarget({
               ...task,
@@ -251,6 +260,13 @@ export function useArchiveManagement() {
           });
         }
       }
+      for (const workspacePath of deletedWorkspaces) {
+        const stillAlive = latest.current.tree.tasks.some(
+          (task) =>
+            vaultWorkspacePath(task) === workspacePath && !deletedTaskKeys.has(archiveTaskKey(task)),
+        );
+        if (!stillAlive) void archiveVaultSessionOrigin(workspacePath);
+      }
       await latest.current
         .refresh()
         .catch((error) => logger.warn("[archive-management] 刷新失败", { error }));
@@ -263,4 +279,16 @@ export function useArchiveManagement() {
     }
   };
   return { ...directory, busy, result, run };
+}
+
+/**
+ * 本地工作区路径；远端会话没有本地保险箱，返回空串。
+ *
+ * 保险箱 origin 由 `workspace:<path>` 解析，所以这里必须给路径而不是 identity
+ * 键——identity 只用于区分 Source。
+ */
+function vaultWorkspacePath(task: ProjectTask): string {
+  const identity = parseRemoteWorkspaceIdentity(task.workspaceIdentity ?? "");
+  if (identity?.kind === "server") return "";
+  return task.workspacePath?.trim() ?? "";
 }

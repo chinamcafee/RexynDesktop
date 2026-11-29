@@ -622,7 +622,7 @@ export function RexynOpsPage({
           onCreateSession={onCreateSession ? () => onCreateSession(selectedProject) : undefined}
         />
       ) : null}
-      {tab === "vault" ? <RexynVaultPanel project={selectedProject} /> : null}
+      {tab === "vault" ? <RexynVaultPanel project={selectedProject} projects={projectList} /> : null}
       {tab === "knowledge" ? <RexynKnowledgePanel project={selectedProject} /> : null}
       {tab === "handoff" ? <RexynHandoffPanel project={selectedProject} /> : null}
 

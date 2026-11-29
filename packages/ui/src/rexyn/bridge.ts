@@ -81,6 +81,30 @@ export function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+/**
+ * 会话被永久删除后，把它的凭据范围转入「未归属」。
+ *
+ * 需求来自「删了会话，私钥还在吗」：凭据按 workspace 归属，会话删除后工作区
+ * 可能被清理，但保险箱里的唯一副本必须留下。转成未归属后仍可归入项目或按保留期
+ * 清理（决策 D2）。只在该工作区已经没有其它会话时调用。
+ *
+ * 归档是尽力而为：项目工作区不是 session origin，旧版 Bridge 也没有这个端点，
+ * 失败不应影响已经成功的会话删除。
+ */
+export async function archiveVaultSessionOrigin(workspacePath: string): Promise<void> {
+  const path = workspacePath?.trim();
+  if (!path) return;
+  try {
+    await bridge("/local/vault/archive", "POST", {
+      origin: `workspace:${path}`,
+      actor: "desktop",
+      reason: "session_deleted",
+    });
+  } catch {
+    // Best effort by design; see the doc comment above.
+  }
+}
+
 export function formatBytes(value: number): string {
   if (!value) return "—";
   if (value < 1024) return `${value} B`;

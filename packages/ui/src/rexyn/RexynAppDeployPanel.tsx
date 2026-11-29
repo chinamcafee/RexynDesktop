@@ -82,6 +82,8 @@ interface Deployment {
   steps: DeploymentStep[];
   state: string;
   outputs?: Record<string, string>;
+  /** secret 产出的保险箱引用（vault://...）；明文只在保险箱里。 */
+  output_refs?: Record<string, string>;
   checks?: Check[];
   ready: boolean;
   last_error?: string;
@@ -531,8 +533,12 @@ export function RexynAppDeployPanel(): ReactElement {
             {current.last_error ? <Notice tone="error">{current.last_error}</Notice> : null}
           </Panel>
 
-          <Panel title="产出" description="secret 类产出在记录里打码；真实值只在机器上。">
-            {current.outputs && Object.keys(current.outputs).length ? (
+          <Panel
+            title="产出"
+            description="secret 类产出不再写入部署记录：明文只在凭据保险箱（本机）里，这里只保留引用。"
+          >
+            {(current.outputs && Object.keys(current.outputs).length) ||
+            Object.keys(current.output_refs ?? {}).length ? (
               <table className="w-full border-collapse">
                 <thead>
                   <tr>
@@ -541,10 +547,18 @@ export function RexynAppDeployPanel(): ReactElement {
                   </tr>
                 </thead>
                 <tbody>
-                  {Object.entries(current.outputs).map(([key, value]) => (
+                  {Object.entries(current.outputs ?? ({} as Record<string, string>)).map(([key, value]) => (
                     <tr key={key}>
                       <td className={cn(TABLE_CELL, "px-2 py-1")}>{key}</td>
                       <td className={cn(TABLE_CELL, "px-2 py-1 break-all")}>{value}</td>
+                    </tr>
+                  ))}
+                  {Object.entries(current.output_refs ?? ({} as Record<string, string>)).map(([key, ref]) => (
+                    <tr key={`ref-${key}`}>
+                      <td className={cn(TABLE_CELL, "px-2 py-1")}>{key}</td>
+                      <td className={cn(TABLE_CELL, "px-2 py-1 break-all font-mono text-[11px] text-foreground-subtle")}>
+                        {ref}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -615,18 +629,22 @@ const MASK_MARK = "******";
 
 function DeploymentCompletion(props: { deployment: Deployment }): ReactElement | null {
   const outputs = props.deployment.outputs ?? {};
+  const outputRefs = props.deployment.output_refs ?? {};
   // 至少要有一个登录信息才值得占一块区域；四项齐全才算完整。
-  const available = SUMMARY_FIELDS.filter((field) => (outputs[field.key] ?? "") !== "");
+  const available = SUMMARY_FIELDS.filter((field) => (outputs[field.key] ?? "") !== "" || Boolean(outputRefs[field.key]));
   if (available.length === 0) return null;
   const complete = available.length === SUMMARY_FIELDS.length;
   const summaryPath = outputs.summary_path || "/opt/kkrepo/conf/deploy-summary.txt";
+  const sealed = available.filter((field) => Boolean(outputRefs[field.key])).length;
 
   return (
     <Panel
       title="部署完成总结"
       description={
         complete
-          ? "登录这套 kkRepo 需要的全部信息；密码与 Token 只在机器上保留明文。"
+          ? sealed > 0
+            ? "密码与 Token 已存入本机凭据保险箱（明文不再写进部署记录）。"
+            : "登录这套 kkRepo 需要的全部信息；密码与 Token 只在机器上保留明文。"
           : "本次部署是旧版 recipe，缺少下面标记的产出；重新部署一次即可补齐。"
       }
       actions={badge("SUCCEEDED", "SUCCEEDED")}
@@ -634,8 +652,9 @@ function DeploymentCompletion(props: { deployment: Deployment }): ReactElement |
       <div className="grid gap-2 sm:grid-cols-2">
         {SUMMARY_FIELDS.map((row) => {
           const value = outputs[row.key] ?? "";
-          const missing = value === "";
-          const masked = !missing && value.includes(MASK_MARK);
+          const inVault = Boolean(outputRefs[row.key]);
+          const missing = value === "" && !inVault;
+          const masked = !missing && !inVault && value.includes(MASK_MARK);
           return (
             <div
               key={row.key}
@@ -649,20 +668,35 @@ function DeploymentCompletion(props: { deployment: Deployment }): ReactElement |
                 <span
                   className={cn(
                     "min-w-0 flex-1 break-all font-mono text-xs",
-                    missing || masked ? "text-foreground-subtle" : "text-foreground",
+                    missing || masked || inVault ? "text-foreground-subtle" : "text-foreground",
                   )}
                 >
-                  {missing ? "未产出（旧版 recipe，请重新部署）" : masked ? "已隐藏（见下方文件）" : value}
+                  {missing
+                    ? "未产出（旧版 recipe，请重新部署）"
+                    : inVault
+                      ? "已存入凭据保险箱"
+                      : masked
+                        ? "已隐藏（见下方文件）"
+                        : value}
                 </span>
-                {missing || masked ? null : <CopyValue value={value} />}
+                {missing || masked || inVault ? null : <CopyValue value={value} />}
               </div>
             </div>
           );
         })}
       </div>
       <p className="mt-2 text-[11px] leading-relaxed text-foreground-subtle">
-        明文凭据写在机器的 <span className="font-mono">{summaryPath}</span>（0600）。在部署终端里执行{" "}
-        <span className="font-mono">sudo cat {summaryPath}</span> 即可取回，不要把它贴回对话。
+        {sealed > 0 ? (
+          <>
+            明文在「RexynOps → 凭据保险箱 → 本机」下，按条目「查看内容」并留读取审计。机器的{" "}
+            <span className="font-mono">{summaryPath}</span>（0600）仍是第二份副本。
+          </>
+        ) : (
+          <>
+            明文凭据写在机器的 <span className="font-mono">{summaryPath}</span>（0600）。在部署终端里执行{" "}
+            <span className="font-mono">sudo cat {summaryPath}</span> 即可取回，不要把它贴回对话。
+          </>
+        )}
       </p>
     </Panel>
   );
