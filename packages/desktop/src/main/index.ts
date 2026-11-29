@@ -135,6 +135,7 @@ import {
   registerPrepackagedSkillsIpc,
   registerRexynBridgeIpc,
   registerRexynBridgeSupervisorIpc,
+  registerRexynShellIpc,
 } from "./rexynBridgeIpc.js";
 import { RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
 import { startRexynConsoleExecutor } from "./rexynConsoleExecutor.js";
@@ -2623,6 +2624,7 @@ app.whenReady().then(async () => {
     log: (message) => logger.info(`[rexyn-bridge] ${message}`),
   });
   registerRexynBridgeSupervisorIpc(bridgeSupervisor);
+  registerRexynShellIpc();
   app.once("before-quit", () => bridgeSupervisor.dispose());
   void bridgeSupervisor
     .start()

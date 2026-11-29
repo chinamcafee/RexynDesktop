@@ -294,7 +294,7 @@ interface RexynConsoleOpenPayload {
 }
 
 contextBridge.exposeInMainWorld("rexyn", {
-  request: (input: { path: string; method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown }) =>
+  request: (input: { path: string; method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown }) =>
     ipcRenderer.invoke("rexyn:console:request", input),
   onOpenOps: (callback: () => void) => {
     const listener = () => callback();
@@ -319,6 +319,9 @@ contextBridge.exposeInMainWorld("rexyn", {
   /** 设置页：恢复预装技能（清空移除记录后重装）。 */
   restorePrepackagedSkills: (): Promise<{ removed: string[] }> =>
     ipcRenderer.invoke("rexyn:prepackaged-skills:restore"),
+  /** 凭据保险箱：在 Finder/资源管理器中定位导出目录。 */
+  revealPath: (target: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke("rexyn:shell:reveal", target),
 });
 
 contextBridge.exposeInMainWorld("zcode", {

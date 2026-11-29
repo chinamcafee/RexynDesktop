@@ -3942,7 +3942,11 @@ const jaJP: Record<string, string> = {
     "証明書の設定を保存しました。反映にはアプリの再起動が必要です。",
   "settings.cloudCredentials.nav": "パブリッククラウド資格情報",
   "settings.cloudCredentials.title": "パブリッククラウド資格情報",
-  "settings.cloudCredentials.section": "ローカル資格情報",
+
+  "settings.vault.nav": "認証情報保管庫",
+  "settings.vault.title": "認証情報保管庫",
+  "settings.vault.description": "デバイス・デプロイプロジェクト・単独セッションの認証情報を一元表示し、任意のフォルダーへバックアップできます。",
+  "rexyn.vault.title": "認証情報保管庫",  "settings.cloudCredentials.section": "ローカル資格情報",
   "settings.cloudCredentials.description":
     "ローカルの Bridge はクラウド API キーを 0600 権限で保存します。ここでの削除はローカルコピーのみで、クラウド側のキーは削除・失効されません。キーが残っている場合は各クラウドのコンソールで削除してください。",
   "settings.cloudCredentials.loading": "クラウドプロバイダーを読み込み中…",

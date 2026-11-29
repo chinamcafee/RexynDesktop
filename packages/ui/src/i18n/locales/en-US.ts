@@ -4277,7 +4277,11 @@ const enUS: Record<string, string> = {
     "Certificate setting saved. Restart the app to take effect.",
   "settings.cloudCredentials.nav": "Cloud credentials",
   "settings.cloudCredentials.title": "Cloud credentials",
-  "settings.cloudCredentials.section": "Local credentials",
+
+  "settings.vault.nav": "Credential Vault",
+  "settings.vault.title": "Credential Vault",
+  "settings.vault.description": "One place for credentials from the device, deployment projects and standalone sessions; export backups to a folder you choose.",
+  "rexyn.vault.title": "Credential Vault",  "settings.cloudCredentials.section": "Local credentials",
   "settings.cloudCredentials.description":
     "The local Bridge stores cloud API keys with 0600 permissions. Clearing here only removes the local copy; it does not delete or revoke the key in the cloud. If the key still exists, delete it in the provider console.",
   "settings.cloudCredentials.loading": "Loading cloud providers…",

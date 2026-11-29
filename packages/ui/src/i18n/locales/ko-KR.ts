@@ -3842,7 +3842,11 @@ const koKR: Record<string, string> = {
     "인증서 설정이 저장되었습니다. 앱을 다시 시작해야 적용됩니다.",
   "settings.cloudCredentials.nav": "퍼블릭 클라우드 자격 증명",
   "settings.cloudCredentials.title": "퍼블릭 클라우드 자격 증명",
-  "settings.cloudCredentials.section": "로컬 자격 증명",
+
+  "settings.vault.nav": "자격 증명 보관소",
+  "settings.vault.title": "자격 증명 보관소",
+  "settings.vault.description": "장치, 배포 프로젝트, 독립 세션의 자격 증명을 한곳에서 보고 선택한 폴더로 백업합니다.",
+  "rexyn.vault.title": "자격 증명 보관소",  "settings.cloudCredentials.section": "로컬 자격 증명",
   "settings.cloudCredentials.description":
     "로컬 Bridge는 클라우드 API 키를 0600 권한으로 저장합니다. 여기서 정리해도 로컬 사본만 삭제되며 클라우드 측 키는 삭제되거나 폐기되지 않습니다. 키를 폐기하려면 해당 콘솔에서 삭제하세요.",
   "settings.cloudCredentials.loading": "클라우드 공급자를 불러오는 중…",

@@ -196,6 +196,15 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     contentTitleId: "settings.cloudCredentials.title",
     groupId: "dataAndStats",
   },
+  // 凭据保险箱：库位置、备份目录与上次导出。与「公有云凭据」分开——那份管
+  // 云厂商 API 密钥，这份管 Rexyn 自己产生的文件与凭据。
+  {
+    id: "credentialVault",
+    icon: KeyRound,
+    titleId: "settings.vault.nav",
+    contentTitleId: "settings.vault.title",
+    groupId: "dataAndStats",
+  },
   {
     id: "usage",
     icon: BarChart3,

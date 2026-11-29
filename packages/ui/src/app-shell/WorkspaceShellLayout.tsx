@@ -324,11 +324,13 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleOpenAutomations,
   handleOpenPluginStore,
   handleOpenRexynOps,
+  handleOpenRexynVault,
+  rexynOpsTab,
   rexynActive,
   activeRexynProjectId,
   onSelectRexynProject,
   onStartRexynProjectSession,
-  onChooseRexynVaultFolder,
+  onChooseRexynBackupDir,
   rexynCreateMode,
   onSelectRexynCreateMode,
   onOpenRexynProjectVibe,
@@ -1989,7 +1991,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             // 未绑定项目、且当前还是默认会话目录时，明确标红：发给谁必须先说清楚。
             invalid={!activeRexynProjectId && activeWorkspacePurpose !== "project"}
             onSelectProject={onStartRexynProjectSession}
-            onChooseVaultFolder={() => void onChooseRexynVaultFolder()}
+            onChooseBackupDir={() => void onChooseRexynBackupDir()}
           />
         )}
       </div>
@@ -2000,7 +2002,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       activeRexynProjectId,
       activeWorkspacePurpose,
       onStartRexynProjectSession,
-      onChooseRexynVaultFolder,
+      onChooseRexynBackupDir,
       rexynCreateMode,
       onSelectRexynCreateMode,
     ],
@@ -2388,7 +2390,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       onOpenPluginStore={handleOpenPluginStore}
       pluginStoreActive={workspaceMainView === "plugin-store"}
       onOpenRexynOps={handleOpenRexynOps}
+      onOpenRexynVault={handleOpenRexynVault}
       rexynActive={rexynActive}
+      rexynVaultActive={Boolean(rexynActive && rexynOpsTab === "vault")}
       activeRexynProjectId={activeRexynProjectId}
       onSelectRexynProject={onSelectRexynProject}
       onOpenRexynProjectVibe={onOpenRexynProjectVibe}
@@ -3032,6 +3036,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                           <main className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-gutter:stable]">
                             <RexynOpsPage
                               projectId={activeRexynProjectId}
+                              initialTab={rexynOpsTab}
                               activeTaskId={activeTaskId ?? undefined}
                               onStartVibe={onStartRexynVibe}
                               onOpenCreateProject={onOpenCreateRexynProject}

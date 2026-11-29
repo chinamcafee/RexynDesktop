@@ -158,12 +158,13 @@ NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.
      -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat ~/.ssh/<已有公钥>)\"}"
    # 返回 key_id，填入 RexynCloudPlan 的 key_ids
    ```
-2. **Rexyn 生成一组新密钥对**：在项目工作目录生成新的 ed25519 密钥，只把公钥导入云端，私钥留在 `<workspace>/ssh/`（0600）并随项目归档。
+2. **Rexyn 生成一组新密钥对**：生成新的 ed25519 密钥，公钥导入云端，私钥**立刻收进凭据保险箱**（不是留在会话工作区）。
    ```bash
    ssh-keygen -t ed25519 -N '' -C "<项目前缀>@rexynops" -f <workspace>/ssh/<项目前缀>_ed25519
    curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
      -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat <workspace>/ssh/<项目前缀>_ed25519.pub)\"}"
    ```
+   然后调 **`rexyn_vault_import`**：`origin` 传 `project:<项目id>` 或 `workspace:<当前工作区>`，`source_path` 传私钥绝对路径，`kind=credential.ssh.private_key`，`remove_source=true`。**把返回的 `absolute_path` 作为后续所有 `ssh_key` / `--ssh-key` 的值。**
    与第 1 项的区别：不动 `~/.ssh`，密钥与项目一一对应，删项目即删密钥。
 3. **在云端新建密钥对**：由云厂商侧生成，私钥只在创建时返回一次，Bridge 写成 0600 文件并只返回路径。
    ```bash
@@ -171,12 +172,15 @@ NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.
      -H 'Content-Type: application/json' -d '{"action":"create","region":"<region>","name":"<项目前缀>_k3s","output_dir":"<workspace>/ssh"}'
    ```
    若用户在控制台创建：提醒「私钥只在创建时能下载一次」，并核对 `discover` 返回的密钥对列表中该密钥对本机是否真的持有私钥。**不要在未核对前断言“私钥没落盘”**。
+   拿到私钥文件后同样要 `rexyn_vault_import` 收进保险箱，再用返回路径。
 4. **账号密码**：`RexynCloudPlan` 传 `ssh_access_mode=password`（且不传 `key_ids`）。Bridge 生成强密码、写 0600 文件、只把路径放进计划，密码不出现在计划正文与响应里。
    ```bash
    # 引导阶段用密码换密钥：装一次公钥后即可改用密钥
    bash scripts/k3s-bootstrap.sh ... --ssh-password-file <password_file>
    ```
    本机没有 `sshpass` 时，脚本会打印 `ssh-copy-id` 命令并**退出码 3**（不是失败，是“需要人工一步”）。请用户执行一次，然后**原样重跑同一条命令**：脚本会先验证私钥能否登录全部主机，能就自动继续，不需要 `--ssh-key`、不需要改参数。不要把退出码 3 当错误上报，也不要建议用户去装 `sshpass`。
+
+> **私钥一律入库**：无论私钥来自本机生成、云端创建返回，还是密码换密钥后的新文件，只要落在 `<workspace>` 下，就立刻 `rexyn_vault_import`（`remove_source=true`），并用返回的 `absolute_path`。会话工作区会被清理，保险箱才是长期副本；留在工作区的私钥一旦丢失，已购机器就再也连不上。
 
 **已有实例补绑密钥**（例如购买时漏了）：`POST /api/providers/<vendor>/keypairs`，`action=attach`。Bridge 会自动「普通关机 → 绑定 → 启动」，并提示**公网 IP 可能变化**。不要自己按 Stop/Start，尤其不要用 `STOP_CHARGING`（该模式不支持绑定密钥）。
 

@@ -9,7 +9,7 @@
 
 export interface RexynBridgeRequest {
   path: string;
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
 }
 
@@ -40,13 +40,15 @@ declare global {
       getPrepackagedSkillsStatus?: () => Promise<{ installed: string[]; removed: string[] }>;
       /** 预打包技能：恢复被移除的条目。 */
       restorePrepackagedSkills?: () => Promise<{ removed: string[] }>;
+      /** 凭据保险箱：在系统文件管理器中定位导出目录。 */
+      revealPath?: (target: string) => Promise<{ ok: boolean; error?: string }>;
     };
   }
 }
 
 export async function bridge<T>(
   path: string,
-  method: "GET" | "POST" | "PATCH" | "DELETE" = "GET",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET",
   body?: unknown,
 ): Promise<T> {
   if (!window.rexyn) {

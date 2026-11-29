@@ -1,24 +1,47 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Search } from "lucide-react";
+import {
+  Archive,
+  Download,
+  FolderOpen,
+  KeyRound,
+  RefreshCw,
+  ScanLine,
+  Search,
+  ShieldAlert,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.js";
 import { Input } from "@/components/ui/input.js";
 import { cn } from "@/components/lib/utils.js";
+import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { bridge, errorText, formatBytes, formatTime } from "./bridge.js";
 import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "./ui.js";
 
 /**
- * File vault panel.
+ * 凭据保险箱（统一视图）。
  *
- * The vault is authoritative on the Bridge (a directory it owns); the server only
- * ever receives path/purpose/AI-affinity metadata. Everything here is a thin view
- * over `/local/vault/*`, so the panel stays correct even if the vault is scanned
- * by the CLI while this page is open.
+ * 一个 Bridge 一个库，库内按 origin 分区：设备 / 部署项目 / 独立会话 / 未归属。
+ * 页面只做三件事：看得见（按归属筛选）、看得懂（用途+场景+敏感度）、拿得走
+ * （导出到备份目录）。写入由部署与采购链路完成，这里不提供手工上传入口。
  */
+
+interface VaultOrigin {
+  kind: string;
+  id: string;
+  name?: string;
+  path?: string;
+  entries: number;
+  secrets: number;
+  lastAt?: string;
+}
 
 interface VaultEntry {
   id: string;
+  originKind: string;
+  originId: string;
+  originName?: string;
+  originPath?: string;
   relPath: string;
   kind: string;
   label: string;
@@ -30,12 +53,25 @@ interface VaultEntry {
   sizeBytes: number;
   fileMode?: string;
   status: string;
+  externalPath?: string;
   tags: string[];
   sceneAction?: string;
+  scenePlanId?: string;
+  sceneTrigger?: string;
   createdAt: string;
 }
 
-interface VaultScan {
+interface VaultSummary {
+  root: string;
+  scope: string;
+  counts: { total: number; full: number; metadataOnly: number; denied: number; secrets: number };
+  byOrigin: VaultOrigin[];
+  lastScanAt: string;
+  settings: { backupDir: string; lastExportAt: string };
+}
+
+interface ScanResult {
+  origin: string;
   scanned: number;
   registered: number;
   untracked: string[];
@@ -43,15 +79,14 @@ interface VaultScan {
   missing: string[];
   symlinks: string[];
   tooLarge: string[];
-  durationMs: number;
-  scannedAt: string;
 }
 
-interface VaultSummary {
-  root: string;
-  project: { name?: string; projectId?: string; clusterId?: string; env?: string };
-  counts: { total: number; full: number; metadataOnly: number; denied: number };
-  lastScanAt: string;
+interface ExportResult {
+  path: string;
+  origin: string;
+  entries: number;
+  bytes: number;
+  exportedAt: string;
 }
 
 const ACCESS_LABEL: Record<string, string> = {
@@ -60,73 +95,515 @@ const ACCESS_LABEL: Record<string, string> = {
   deny: "完全禁止",
 };
 
-const ACCESS_HINT: Record<string, string> = {
-  full: "模型可以读取内容，用于排障推理",
-  "metadata-only": "模型只知道存在与用途，读不到字节",
-  deny: "模型连存在都不可见",
-};
-
-const ACCESS_CLASS: Record<string, string> = {
-  full: "border-success/40 bg-success/10 text-success",
-  "metadata-only": "border-warning/40 bg-warning/10 text-warning",
-  deny: "border-destructive/40 bg-destructive/10 text-destructive",
-};
-
 const SENSITIVITY_LABEL: Record<string, string> = {
   public: "公开",
   internal: "内部",
   secret: "机密",
-  "secret-non-exportable": "不可导出",
+  "secret-non-exportable": "禁止导出",
 };
 
-const GROUP_ORDER = ["credentials", "artifacts", "notes", "logs"] as const;
-const GROUP_LABEL: Record<string, string> = {
-  credentials: "凭据",
-  artifacts: "产物",
-  notes: "笔记",
-  logs: "日志",
+const KIND_LABEL: Record<string, string> = {
+  "credential.ssh.private_key": "SSH 私钥",
+  "credential.ssh.public_key": "SSH 公钥",
+  "credential.ssh.password": "SSH 密码",
+  "credential.kube.config": "kubeconfig",
+  "credential.kube.token": "k3s token",
+  "credential.cloud.subaccount_csv": "云子账号 CSV",
+  "credential.app.login": "应用登录凭据",
+  "credential.app.api_token": "应用 API Token",
+  "credential.cloud.api_key": "云 API 密钥",
+  "artifact.plan.json": "计划快照",
+  "artifact.log.bootstrap": "引导日志",
+  "artifact.manifest.k8s": "K8s 清单",
+  "artifact.lock.versions": "版本锁",
+  "note.markdown": "说明/笔记",
+  "artifact.unknown": "未分类产物",
 };
 
-type AnomalyKind = "untracked" | "modified" | "missing" | "symlinks";
+const ORIGIN_KIND_LABEL: Record<string, string> = {
+  device: "设备",
+  project: "项目",
+  session: "会话",
+  unassigned: "未归属",
+};
 
-export function RexynVaultPanel(props: {
-  project?: { name: string; environment: string; cluster_id?: string };
-}): ReactElement {
-  const [summary, setSummary] = useState<VaultSummary | null>(null);
+function originKey(o: { kind: string; id: string }): string {
+  return `${o.kind}:${o.id}`;
+}
+
+function originLabel(o: VaultOrigin): string {
+  if (o.kind === "device") return o.name || "本机";
+  return o.name || o.id;
+}
+
+export function RexynVaultPanel(_props: { project?: { name: string; environment: string } }): ReactElement {
+  const platform = useOptionalPlatform();
+  const [origin, setOrigin] = useState("all");
+  const [origins, setOrigins] = useState<VaultOrigin[]>([]);
   const [entries, setEntries] = useState<VaultEntry[]>([]);
-  const [scan, setScan] = useState<VaultScan | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [selected, setSelected] = useState<VaultEntry | null>(null);
-  const [filter, setFilter] = useState<AnomalyKind | "">("");
+  const [summary, setSummary] = useState<VaultSummary | null>(null);
+  const [scan, setScan] = useState<ScanResult | null>(null);
   const [query, setQuery] = useState("");
-  const [revealed, setRevealed] = useState<{ relPath: string; content: string } | null>(null);
-  const [revealError, setRevealError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [detail, setDetail] = useState<VaultEntry | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
 
-  const load = useCallback(async () => {
+  const reload = useCallback(async (scope = origin) => {
+    setError("");
     try {
-      const [nextSummary, list] = await Promise.all([
-        bridge<VaultSummary>("/local/vault/summary"),
-        bridge<{ entries: VaultEntry[] }>("/local/vault/entries"),
+      const [summaryPayload, originsPayload, entriesPayload] = await Promise.all([
+        bridge<VaultSummary>(`/local/vault/summary?origin=${encodeURIComponent(scope)}`),
+        bridge<{ origins: VaultOrigin[] }>("/local/vault/origins"),
+        bridge<{ entries: VaultEntry[] }>(`/local/vault/entries?origin=${encodeURIComponent(scope)}`),
       ]);
-      setSummary(nextSummary);
-      setEntries(list.entries ?? []);
-      setError("");
+      setSummary(summaryPayload);
+      setOrigins(originsPayload.origins ?? []);
+      setEntries(entriesPayload.entries ?? []);
     } catch (cause) {
       setError(errorText(cause));
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [origin]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void reload();
+  }, [reload]);
 
-  const runScan = async (register: boolean) => {
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return entries;
+    return entries.filter(
+      (entry) =>
+        entry.relPath.toLowerCase().includes(needle) ||
+        entry.purpose.toLowerCase().includes(needle) ||
+        (entry.originName ?? "").toLowerCase().includes(needle),
+    );
+  }, [entries, query]);
+
+  const groups = useMemo(
+    () => ({
+      project: origins.filter((item) => item.kind === "project"),
+      session: origins.filter((item) => item.kind === "session"),
+      unassigned: origins.filter((item) => item.kind === "unassigned"),
+      device: origins.find((item) => item.kind === "device"),
+    }),
+    [origins],
+  );
+
+  const runScan = useCallback(
+    async (register: boolean) => {
+      setBusy(register ? "scan-register" : "scan");
+      setError("");
+      setNotice("");
+      try {
+        const scopes = origin === "all" ? origins.map(originKey) : [origin];
+        const results: ScanResult[] = [];
+        for (const scope of scopes.length ? scopes : ["device"]) {
+          results.push(
+            await bridge<ScanResult>("/local/vault/scan", "POST", { origin: scope, register, actor: "desktop" }),
+          );
+        }
+        const total = results.reduce(
+          (acc, item) => ({
+            scanned: acc.scanned + item.scanned,
+            registered: acc.registered + item.registered,
+            untracked: acc.untracked + item.untracked.length,
+            modified: acc.modified + item.modified.length,
+            missing: acc.missing + item.missing.length,
+            symlinks: acc.symlinks + item.symlinks.length,
+          }),
+          { scanned: 0, registered: 0, untracked: 0, modified: 0, missing: 0, symlinks: 0 },
+        );
+        setScan(
+          results[0]
+            ? {
+                ...results[0],
+                scanned: total.scanned,
+                registered: total.registered,
+                untracked: results.flatMap((item) => item.untracked),
+                modified: results.flatMap((item) => item.modified),
+                missing: results.flatMap((item) => item.missing),
+                symlinks: results.flatMap((item) => item.symlinks),
+              }
+            : null,
+        );
+        setNotice(
+          `扫描完成：${total.scanned} 个文件，新登记 ${total.registered}，未登记 ${total.untracked}，` +
+            `已修改 ${total.modified}，失联 ${total.missing}，软链 ${total.symlinks}`,
+        );
+        await reload();
+      } catch (cause) {
+        setError(errorText(cause));
+      } finally {
+        setBusy("");
+      }
+    },
+    [origin, origins, reload],
+  );
+
+  const archiveOrigin = useCallback(
+    async (target: VaultEntry) => {
+      if (
+        !window.confirm(
+          `把「${target.originName || target.originId}」的条目转入「未归属」？\n文件会保留 30 天，不会被删除。`,
+        )
+      ) {
+        return;
+      }
+      setBusy("archive");
+      setError("");
+      try {
+        const scope = originKey({ kind: target.originKind, id: target.originId });
+        const result = await bridge<{ moved: number }>("/local/vault/archive", "POST", {
+          origin: scope,
+          actor: "desktop",
+        });
+        setNotice(`已转入「未归属」：${result.moved} 条；文件未被删除`);
+        setDetail(null);
+        setOrigin("all");
+        await reload("all");
+      } catch (cause) {
+        setError(errorText(cause));
+      } finally {
+        setBusy("");
+      }
+    },
+    [reload],
+  );
+
+  const reveal = useCallback((target: string) => {
+    void window.rexyn?.revealPath?.(target);
+  }, []);
+
+  return (
+    <div className="space-y-3">
+      <Panel
+        title="凭据保险箱"
+        description="Rexyn 产生的凭据、密钥与产物都收在这里：按归属查看，按需导出。内容默认不下发给模型。"
+        actions={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button type="button" variant="ghost" size="sm" disabled={Boolean(busy)} onClick={() => void runScan(false)}>
+              <ScanLine className="size-3.5" />
+              {busy === "scan" ? "扫描中…" : "扫描"}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" disabled={Boolean(busy)} onClick={() => void runScan(true)}>
+              登记新文件
+            </Button>
+            <Button type="button" variant="ghost" size="sm" disabled={Boolean(busy)} onClick={() => setExportOpen(true)}>
+              <Download className="size-3.5" />
+              导出
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => void reload()}>
+              <RefreshCw className="size-3.5" />
+              刷新
+            </Button>
+          </div>
+        }
+      >
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Stat label="条目" value={String(summary?.counts.total ?? 0)} hint="当前筛选范围" />
+          <Stat label="凭据" value={String(summary?.counts.secrets ?? 0)} hint="secret 与禁止导出" />
+          <Stat label="仅元数据" value={String(summary?.counts.metadataOnly ?? 0)} hint="Agent 只能看用途" />
+          <Stat label="AI 可读" value={String(summary?.counts.full ?? 0)} hint="日志、笔记、产物" />
+        </div>
+
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        {notice ? <Notice tone="ok">{notice}</Notice> : null}
+
+        <div className="mt-3 grid gap-3 lg:grid-cols-[210px_minmax(0,1fr)]">
+          <aside className="space-y-2">
+            <OriginRow
+              active={origin === "all"}
+              label="全部"
+              count={origins.reduce((sum, item) => sum + item.entries, 0)}
+              onSelect={() => setOrigin("all")}
+            />
+            {groups.device ? (
+              <OriginRow
+                active={origin === originKey(groups.device)}
+                label="本机"
+                count={groups.device.entries}
+                hint="设备级：云 API 密钥、审批密钥"
+                onSelect={() => setOrigin(originKey(groups.device as VaultOrigin))}
+              />
+            ) : null}
+            <OriginGroup
+              title="部署项目"
+              empty="还没有项目凭据"
+              items={groups.project}
+              origin={origin}
+              onSelect={setOrigin}
+            />
+            <OriginGroup
+              title="独立会话"
+              empty="独立会话部署后会出现在这里"
+              items={groups.session}
+              origin={origin}
+              onSelect={setOrigin}
+            />
+            <OriginGroup
+              title="未归属"
+              empty="没有待认领的条目"
+              items={groups.unassigned}
+              origin={origin}
+              onSelect={setOrigin}
+            />
+            <div className="rounded-lg border border-border bg-background px-2.5 py-2 text-[11px] leading-relaxed text-foreground-subtle">
+              <div className="font-medium text-foreground">库位置</div>
+              <div className="mt-0.5 break-all font-mono">{summary?.root ?? "…"}</div>
+              {summary?.lastScanAt ? <div className="mt-1">上次扫描 {formatTime(summary.lastScanAt)}</div> : null}
+            </div>
+          </aside>
+
+          <section className="min-w-0">
+            <div className="mb-2 flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-foreground-subtle" />
+                <Input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="按路径、用途或归属搜索"
+                  className="h-8 pl-7 text-xs"
+                />
+              </div>
+              <span className="shrink-0 text-[11px] text-foreground-subtle">{filtered.length} 条</span>
+            </div>
+
+            {loading ? (
+              <Empty>正在读取保险箱…</Empty>
+            ) : filtered.length === 0 ? (
+              <Empty>
+                {entries.length === 0
+                  ? "这个范围还没有条目。部署 kkRepo 或采购主机后，凭据会自动收进来；也可以先「登记新文件」把已有文件收编。"
+                  : "没有匹配的条目。"}
+              </Empty>
+            ) : (
+              <div className="max-h-[460px] overflow-auto rounded-lg border border-border">
+                <table className="w-full border-collapse">
+                  <thead className="sticky top-0 bg-surface">
+                    <tr>
+                      {origin === "all" ? <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>归属</th> : null}
+                      <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>路径 / 用途</th>
+                      <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>类型</th>
+                      <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>敏感度</th>
+                      <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>时间</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((entry) => (
+                      <tr
+                        key={entry.id}
+                        className="cursor-pointer border-t border-border/60 hover:bg-muted/40"
+                        onClick={() => setDetail(entry)}
+                      >
+                        {origin === "all" ? (
+                          <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
+                            <OriginBadge entry={entry} />
+                          </td>
+                        ) : null}
+                        <td className={cn(TABLE_CELL, "px-2 py-1.5")}>
+                          <div className="break-all font-mono text-[11px] text-foreground">{entry.relPath}</div>
+                          <div className="mt-0.5 line-clamp-1 text-[11px] text-foreground-subtle">{entry.purpose}</div>
+                        </td>
+                        <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
+                          {KIND_LABEL[entry.kind] ?? entry.kind}
+                        </td>
+                        <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
+                          <SensitivityBadge entry={entry} />
+                        </td>
+                        <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5 text-[11px]")}>
+                          {formatTime(entry.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {scan && (scan.untracked.length || scan.missing.length || scan.symlinks.length) ? (
+              <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-700">
+                <div className="flex items-center gap-1.5 font-medium">
+                  <ShieldAlert className="size-3.5" />
+                  扫描发现需要处理的项目
+                </div>
+                {scan.untracked.length ? (
+                  <div className="mt-1">
+                    未登记：{scan.untracked.slice(0, 6).join("、")}
+                    {scan.untracked.length > 6 ? "…" : ""}
+                  </div>
+                ) : null}
+                {scan.missing.length ? <div>失联：{scan.missing.slice(0, 6).join("、")}</div> : null}
+                {scan.symlinks.length ? <div>软链（未跟随）：{scan.symlinks.slice(0, 6).join("、")}</div> : null}
+              </div>
+            ) : null}
+          </section>
+        </div>
+      </Panel>
+
+      <EntryDialog
+        entry={detail}
+        onClose={() => setDetail(null)}
+        onArchive={archiveOrigin}
+        onReveal={reveal}
+        busy={Boolean(busy)}
+      />
+
+      <ExportDialog
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        origin={origin}
+        originLabel={
+          origin === "all"
+            ? "全部"
+            : (() => {
+                const found = origins.find((item) => originKey(item) === origin);
+                return found ? originLabel(found) : origin;
+              })()
+        }
+        backupDir={summary?.settings.backupDir ?? ""}
+        platform={platform}
+        onBackupDirChanged={() => void reload()}
+        onDone={(result) => {
+          setNotice(`已导出 ${result.entries} 条到 ${result.path}`);
+          setExportOpen(false);
+          void reload();
+        }}
+        onError={setError}
+      />
+    </div>
+  );
+}
+
+function OriginRow(props: {
+  active: boolean;
+  label: string;
+  count: number;
+  hint?: string;
+  onSelect: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={props.onSelect}
+      className={cn(
+        "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+        props.active ? "bg-selected text-foreground" : "text-foreground-subtle hover:bg-muted/60 hover:text-foreground",
+      )}
+      aria-pressed={props.active}
+    >
+      <span className="min-w-0 flex-1 truncate">
+        {props.label}
+        {props.hint ? <span className="mt-0.5 block text-[10px] text-foreground-subtle">{props.hint}</span> : null}
+      </span>
+      <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums">{props.count}</span>
+    </button>
+  );
+}
+
+function OriginGroup(props: {
+  title: string;
+  empty: string;
+  items: VaultOrigin[];
+  origin: string;
+  onSelect: (key: string) => void;
+}): ReactElement {
+  return (
+    <div className="space-y-0.5">
+      <div className="px-2 pt-1 text-[10px] font-medium uppercase tracking-wide text-foreground-subtle">
+        {props.title}
+      </div>
+      {props.items.length === 0 ? (
+        <div className="px-2 pb-1 text-[11px] text-foreground-subtle">{props.empty}</div>
+      ) : (
+        props.items.map((item) => (
+          <OriginRow
+            key={originKey(item)}
+            active={props.origin === originKey(item)}
+            label={originLabel(item)}
+            count={item.entries}
+            onSelect={() => props.onSelect(originKey(item))}
+          />
+        ))
+      )}
+    </div>
+  );
+}
+
+function OriginBadge(props: { entry: VaultEntry }): ReactElement {
+  const kind = ORIGIN_KIND_LABEL[props.entry.originKind] ?? props.entry.originKind;
+  const name = props.entry.originName || props.entry.originId;
+  return (
+    <span className="inline-flex items-center gap-1">
+      <Badge variant="outline" className="text-[10px]">
+        {kind}
+      </Badge>
+      <span className="max-w-[9rem] truncate text-[11px] text-foreground-subtle" title={props.entry.originPath}>
+        {name}
+      </span>
+    </span>
+  );
+}
+
+function SensitivityBadge(props: { entry: VaultEntry }): ReactElement {
+  const label = SENSITIVITY_LABEL[props.entry.sensitivity] ?? props.entry.sensitivity;
+  const tone =
+    props.entry.sensitivity === "public"
+      ? "border-border text-foreground-subtle"
+      : props.entry.sensitivity === "internal"
+        ? "border-primary/30 text-primary"
+        : "border-destructive/40 text-destructive";
+  return (
+    <span className="inline-flex flex-col gap-0.5">
+      <Badge variant="outline" className={cn("text-[10px]", tone)}>
+        {label}
+      </Badge>
+      <span className="text-[10px] text-foreground-subtle">
+        {ACCESS_LABEL[props.entry.aiAccess] ?? props.entry.aiAccess}
+      </span>
+    </span>
+  );
+}
+
+function EntryDialog(props: {
+  entry: VaultEntry | null;
+  busy: boolean;
+  onClose: () => void;
+  onArchive: (entry: VaultEntry) => void;
+  onReveal: (target: string) => void;
+}): ReactElement {
+  const [revealed, setRevealed] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setRevealed("");
+    setError("");
+  }, [props.entry?.id]);
+
+  if (!props.entry) return <></>;
+  const entry = props.entry;
+
+  const reveal = async () => {
+    if (
+      entry.sensitivity !== "public" &&
+      !window.confirm("这是敏感内容。确认在当前屏幕显示？（可能被录屏或截图）")
+    ) {
+      return;
+    }
     setBusy(true);
+    setError("");
     try {
-      const result = await bridge<VaultScan>("/local/vault/scan", "POST", { register, actor: "desktop" });
-      setScan(result);
-      await load();
+      const payload = await bridge<{ content: string }>("/local/vault/read", "POST", {
+        origin: originKey({ kind: entry.originKind, id: entry.originId }),
+        relPath: entry.relPath,
+        actor: "user",
+      });
+      setRevealed(payload.content);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -134,304 +611,221 @@ export function RexynVaultPanel(props: {
     }
   };
 
-  const reveal = async (entry: VaultEntry) => {
-    setRevealError("");
-    setRevealed(null);
-    try {
-      const result = await bridge<{ content: string }>("/local/vault/read", "POST", {
-        relPath: entry.relPath,
-        actor: "user",
-      });
-      setRevealed({ relPath: entry.relPath, content: result.content });
-    } catch (cause) {
-      setRevealError(errorText(cause));
-    }
-  };
-
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const anomalyPaths = filter && scan ? new Set(scan[filter]) : null;
-    return entries.filter((entry) => {
-      if (anomalyPaths && !anomalyPaths.has(entry.relPath)) return false;
-      if (!needle) return true;
-      return (
-        entry.relPath.toLowerCase().includes(needle) ||
-        entry.purpose.toLowerCase().includes(needle) ||
-        entry.kind.toLowerCase().includes(needle)
-      );
-    });
-  }, [entries, filter, query, scan]);
-
-  const grouped = useMemo(() => {
-    const map = new Map<string, VaultEntry[]>();
-    for (const entry of filtered) {
-      const group = entry.relPath.split("/")[0] ?? "其他";
-      const list = map.get(group) ?? [];
-      list.push(entry);
-      map.set(group, list);
-    }
-    return [...map.entries()].sort(
-      (a, b) => (GROUP_ORDER as readonly string[]).indexOf(a[0]) - (GROUP_ORDER as readonly string[]).indexOf(b[0]),
-    );
-  }, [filtered]);
-
-  const mismatch =
-    summary?.project.clusterId && props.project?.cluster_id && summary.project.clusterId !== props.project.cluster_id;
-
   return (
-    <div className="flex flex-col gap-3">
-      <Panel
-        title="文件保险箱"
-        description={
-          summary
-            ? `${summary.project.name || props.project?.name || "未命名项目"} · ${summary.root}`
-            : "保管箱只在本机；服务端只收到路径、用途与 AI 可读性，从不上传文件内容。"
-        }
-        actions={
-          <>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => void runScan(false)}>
-              {busy ? "扫描中…" : "扫描"}
-            </Button>
-            <Button size="sm" disabled={busy} onClick={() => void runScan(true)}>
-              扫描并登记
-            </Button>
-          </>
-        }
-      >
-        {error ? (
-          <Notice tone="error">
-            Bridge 未能返回文件保险箱：{error}
-            <div className="mt-2">
-              <Button variant="outline" size="sm" onClick={() => void load()}>
-                重试
-              </Button>
-            </div>
-          </Notice>
-        ) : !summary ? (
-          <Empty>正在读取保管箱…</Empty>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-              <Stat label="条目" value={String(summary.counts.total)} hint="登记在案的路径" />
-              <Stat label="AI 可读全文" value={String(summary.counts.full)} hint="日志、笔记、产物" />
-              <Stat label="仅元数据" value={String(summary.counts.metadataOnly)} hint="凭据默认在此档" />
-              <Stat
-                label="完全禁止"
-                value={String(summary.counts.denied)}
-                hint="云子账号等不可导出项"
-                tone={summary.counts.denied > 0 ? "warning" : "default"}
-              />
-            </div>
+    <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <KeyRound className="size-4" />
+            {entry.label || entry.kind}
+          </DialogTitle>
+          <DialogDescription>{entry.purpose || "（未填写用途）"}</DialogDescription>
+        </DialogHeader>
 
-            {mismatch ? (
-              <div className="mt-3">
-                <Notice>
-                  当前保管箱属于集群 <code>{summary.project.clusterId}</code>，与所选项目
-                  <code>{props.project?.cluster_id}</code>不同。内容仍可查看，但不要把两个环境的事实混在一起。
-                </Notice>
-              </div>
+        <dl className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-xs">
+          <dt className="text-foreground-subtle">归属</dt>
+          <dd className="col-span-2">
+            {ORIGIN_KIND_LABEL[entry.originKind] ?? entry.originKind} · {entry.originName || entry.originId}
+            {entry.originPath ? (
+              <span className="ml-2 font-mono text-[10px] text-foreground-subtle">{entry.originPath}</span>
             ) : null}
-
-            <p className="mt-3 text-[11px] leading-relaxed text-foreground-subtle">
-              保管箱只在本机；服务端只收到路径、用途与 AI 可读性，
-              <strong className="text-foreground">从不上传文件内容</strong>。
-              {summary.lastScanAt ? ` 上次扫描：${formatTime(summary.lastScanAt)}` : ""}
-            </p>
-
-            {scan ? (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    ["untracked", "未登记"],
-                    ["modified", "已修改"],
-                    ["missing", "已丢失"],
-                    ["symlinks", "符号链接"],
-                  ] as const
-                ).map(([kind, label]) => (
-                  <Button
-                    key={kind}
-                    variant="outline"
-                    size="sm"
-                    className={cn(
-                      "gap-2",
-                      kind === "missing" && "border-destructive/40 text-destructive",
-                      kind !== "missing" && scan[kind].length > 0 && "border-warning/40 text-warning",
-                      filter === kind && "bg-selected text-foreground",
-                    )}
-                    onClick={() => setFilter(filter === kind ? "" : kind)}
-                  >
-                    {label}
-                    <span className="tabular-nums">{scan[kind].length}</span>
-                  </Button>
-                ))}
-                {scan.tooLarge.length > 0 ? (
-                  <Badge variant="outline" className="text-foreground-subtle">
-                    过大未校验 {scan.tooLarge.length}
-                  </Badge>
-                ) : null}
-                <span className="ml-auto text-[11px] text-foreground-subtle">
-                  {scan.scanned} 个文件 · {scan.durationMs}ms
-                  {scan.registered > 0 ? ` · 新登记 ${scan.registered}` : ""}
-                </span>
-              </div>
-            ) : null}
-
-            <div className="mt-3 flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-foreground-subtle" />
-                <Input
-                  className="pl-8"
-                  placeholder="按路径 / 用途 / 类型筛选"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-              </div>
-              {filter ? (
-                <Button variant="ghost" size="sm" onClick={() => setFilter("")}>
-                  清除筛选
-                </Button>
-              ) : null}
-            </div>
-
-            {filtered.length === 0 ? (
-              <Empty>
-                {entries.length === 0
-                  ? "还没有登记任何文件。点「扫描并登记」把项目目录纳入保管箱。"
-                  : "当前筛选没有命中。"}
-              </Empty>
-            ) : (
-              <div className="mt-4 flex flex-col gap-5">
-                {grouped.map(([group, list]) => (
-                  <div key={group}>
-                    <div className="flex items-baseline justify-between pb-1.5 text-[11px] tracking-wide text-foreground-subtle uppercase">
-                      <span>{GROUP_LABEL[group] ?? group}</span>
-                      <span className="tabular-nums">{list.length}</span>
-                    </div>
-                    <table className="w-full border-collapse">
-                      <thead>
-                        <tr>
-                          <th className={TABLE_HEAD}>路径</th>
-                          <th className={TABLE_HEAD}>类型</th>
-                          <th className={TABLE_HEAD}>AI 可读性</th>
-                          <th className={TABLE_HEAD}>敏感度</th>
-                          <th className={TABLE_HEAD}>大小</th>
-                          <th className={TABLE_HEAD}> </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {list.map((entry) => (
-                          <tr
-                            key={entry.id}
-                            className="cursor-pointer hover:bg-selected/60"
-                            onClick={() => {
-                              setSelected(entry);
-                              setRevealed(null);
-                              setRevealError("");
-                            }}
-                          >
-                            <td className={TABLE_CELL}>
-                              <div className="font-medium">{baseName(entry.relPath)}</div>
-                              <div className="text-[11px] text-foreground-subtle">{dirName(entry.relPath)}</div>
-                            </td>
-                            <td className={TABLE_CELL}>
-                              <Badge variant="outline">{entry.label}</Badge>
-                            </td>
-                            <td className={TABLE_CELL}>
-                              <Badge variant="outline" className={ACCESS_CLASS[entry.aiAccess]}>
-                                {ACCESS_LABEL[entry.aiAccess] ?? entry.aiAccess}
-                              </Badge>
-                            </td>
-                            <td className={cn(TABLE_CELL, "text-foreground-subtle")}>
-                              {SENSITIVITY_LABEL[entry.sensitivity] ?? entry.sensitivity}
-                            </td>
-                            <td className={cn(TABLE_CELL, "text-foreground-subtle tabular-nums")}>
-                              {formatBytes(entry.sizeBytes)}
-                            </td>
-                            <td className={cn(TABLE_CELL, "text-right text-foreground-subtle")}>查看</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-      </Panel>
-
-      <Dialog
-        open={selected !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setSelected(null);
-            setRevealed(null);
-            setRevealError("");
-          }
-        }}
-      >
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>{selected ? baseName(selected.relPath) : ""}</DialogTitle>
-            <DialogDescription className="break-all">{selected?.relPath}</DialogDescription>
-          </DialogHeader>
-          {selected ? (
-            <div className="flex flex-col gap-3">
-              <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
-                <dt className="text-foreground-subtle">类型</dt>
-                <dd>
-                  {selected.label} <span className="text-foreground-subtle">({selected.kind})</span>
-                </dd>
-                <dt className="text-foreground-subtle">用途</dt>
-                <dd>{selected.purpose || <span className="text-foreground-subtle">未填写</span>}</dd>
-                <dt className="text-foreground-subtle">AI 可读性</dt>
-                <dd>
-                  {ACCESS_LABEL[selected.aiAccess]}
-                  <div className="text-[11px] text-foreground-subtle">{ACCESS_HINT[selected.aiAccess]}</div>
-                </dd>
-                <dt className="text-foreground-subtle">敏感度</dt>
-                <dd>{SENSITIVITY_LABEL[selected.sensitivity] ?? selected.sensitivity}</dd>
-                <dt className="text-foreground-subtle">可重建</dt>
-                <dd>{selected.regenerable ? "是（删了能重来）" : "否（删了就是事故）"}</dd>
-                <dt className="text-foreground-subtle">文件权限</dt>
-                <dd className="text-foreground-subtle">{selected.fileMode || "—"}</dd>
-                <dt className="text-foreground-subtle">校验值</dt>
-                <dd className="font-mono text-[11px] break-all text-foreground-subtle">
-                  {selected.checksum || "未计算"}
-                </dd>
-                <dt className="text-foreground-subtle">登记时间</dt>
-                <dd className="text-foreground-subtle">{formatTime(selected.createdAt)}</dd>
-              </dl>
-
-              <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-                <Button variant="outline" size="sm" onClick={() => void reveal(selected)}>
-                  以我的身份查看内容
-                </Button>
-                <span className="text-[11px] text-foreground-subtle">
-                  以 Agent 身份读取时，仅「AI 可读全文」的条目会成功。
-                </span>
-              </div>
-
-              {revealError ? <Notice tone="error">{revealError}</Notice> : null}
-              {revealed && revealed.relPath === selected.relPath ? (
-                <pre className="max-h-[40vh] overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-[11.5px] leading-relaxed break-words whitespace-pre-wrap">
-                  {revealed.content}
-                </pre>
-              ) : null}
-            </div>
+          </dd>
+          <dt className="text-foreground-subtle">路径</dt>
+          <dd className="col-span-2 break-all font-mono text-[11px]">{entry.relPath}</dd>
+          <dt className="text-foreground-subtle">类型</dt>
+          <dd className="col-span-2">{KIND_LABEL[entry.kind] ?? entry.kind}</dd>
+          <dt className="text-foreground-subtle">敏感度</dt>
+          <dd className="col-span-2">
+            {SENSITIVITY_LABEL[entry.sensitivity] ?? entry.sensitivity} ·{" "}
+            {ACCESS_LABEL[entry.aiAccess] ?? entry.aiAccess}
+          </dd>
+          <dt className="text-foreground-subtle">大小 / 权限</dt>
+          <dd className="col-span-2">
+            {formatBytes(entry.sizeBytes)} · {entry.fileMode || "—"} {entry.regenerable ? "· 可重建" : "· 不可重建"}
+          </dd>
+          <dt className="text-foreground-subtle">来源</dt>
+          <dd className="col-span-2">
+            {entry.sceneAction || "—"}
+            {entry.scenePlanId ? <span className="ml-2 font-mono text-[10px]">{entry.scenePlanId}</span> : null}
+            <span className="ml-2 text-foreground-subtle">{formatTime(entry.createdAt)}</span>
+          </dd>
+          <dt className="text-foreground-subtle">校验</dt>
+          <dd className="col-span-2 break-all font-mono text-[10px] text-foreground-subtle">
+            {entry.externalPath ? `外部引用：${entry.externalPath}` : entry.checksum || "—"}
+          </dd>
+          {entry.tags.length ? (
+            <>
+              <dt className="text-foreground-subtle">标签</dt>
+              <dd className="col-span-2">{entry.tags.join("、")}</dd>
+            </>
           ) : null}
-        </DialogContent>
-      </Dialog>
-    </div>
+        </dl>
+
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        {revealed ? (
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-background p-2 text-[11px]">
+            {revealed}
+          </pre>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void reveal()}>
+              {busy ? "读取中…" : revealed ? "重新读取" : "查看内容"}
+            </Button>
+            {entry.externalPath ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => props.onReveal(entry.externalPath as string)}
+                title="在文件管理器中定位原文件（外部引用）"
+              >
+                <FolderOpen className="size-3.5" />
+                定位
+              </Button>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {entry.originKind === "session" ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={props.busy}
+                onClick={() => props.onArchive(entry)}
+              >
+                <Archive className="size-3.5" />
+                归入未归属
+              </Button>
+            ) : null}
+            <Button type="button" variant="outline" size="sm" onClick={props.onClose}>
+              关闭
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-function baseName(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index >= 0 ? path.slice(index + 1) : path;
-}
+function ExportDialog(props: {
+  open: boolean;
+  origin: string;
+  originLabel: string;
+  backupDir: string;
+  platform: ReturnType<typeof useOptionalPlatform>;
+  onClose: () => void;
+  onBackupDirChanged: () => void;
+  onDone: (result: ExportResult) => void;
+  onError: (message: string) => void;
+}): ReactElement {
+  const [dir, setDir] = useState(props.backupDir);
+  const [result, setResult] = useState<ExportResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
-function dirName(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index >= 0 ? path.slice(0, index) : "";
+  useEffect(() => {
+    if (props.open) {
+      setDir(props.backupDir);
+      setResult(null);
+      setError("");
+    }
+  }, [props.open, props.backupDir]);
+
+  if (!props.open) return <></>;
+
+  const saveDir = async (target: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      await bridge("/local/vault/settings", "PUT", { backup_dir: target });
+      setDir(target);
+      props.onBackupDirChanged();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chooseDir = async () => {
+    const picked = await props.platform?.selectDirectory();
+    if (picked) await saveDir(picked);
+  };
+
+  const runExport = async () => {
+    if (!dir) {
+      setError("先选择备份目录");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const payload = await bridge<ExportResult>("/local/vault/export", "POST", {
+        origin: props.origin,
+        to: dir,
+        actor: "desktop",
+      });
+      setResult(payload);
+      props.onDone(payload);
+    } catch (cause) {
+      const message = errorText(cause);
+      setError(message);
+      props.onError(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>导出凭据备份</DialogTitle>
+          <DialogDescription>
+            备份到指定目录，生成带清单的文件树（0600）。备份目录不是保险箱根，随时可改。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3 text-xs">
+          <div>
+            <div className="text-foreground-subtle">范围</div>
+            <div className="mt-0.5">{props.origin === "all" ? "全部归属" : props.originLabel}</div>
+          </div>
+          <div>
+            <div className="text-foreground-subtle">备份目录</div>
+            <div className="mt-0.5 flex items-center gap-2">
+              <span className="min-w-0 flex-1 break-all font-mono text-[11px]">{dir || "（未设置）"}</span>
+              <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void chooseDir()}>
+                <FolderOpen className="size-3.5" />
+                更改
+              </Button>
+            </div>
+          </div>
+          {result ? (
+            <Notice tone="ok">
+              已导出 {result.entries} 条（{formatBytes(result.bytes)}）到 {result.path}
+            </Notice>
+          ) : null}
+          {error ? <Notice tone="error">{error}</Notice> : null}
+        </div>
+
+        <div className="flex items-center justify-end gap-1.5">
+          {result ? (
+            <Button type="button" variant="ghost" size="sm" onClick={() => void window.rexyn?.revealPath?.(result.path)}>
+              <FolderOpen className="size-3.5" />
+              打开目录
+            </Button>
+          ) : null}
+          <Button type="button" variant="outline" size="sm" onClick={props.onClose}>
+            关闭
+          </Button>
+          <Button type="button" size="sm" disabled={busy || Boolean(result)} onClick={() => void runExport()}>
+            {busy ? "导出中…" : "开始导出"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 }

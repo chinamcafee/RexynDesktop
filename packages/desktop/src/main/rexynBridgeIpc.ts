@@ -1,4 +1,5 @@
-import { BrowserWindow, ipcMain, net } from "electron";
+import { BrowserWindow, ipcMain, net, shell } from "electron";
+import path from "node:path";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { drainPendingConsoleOpens } from "./rexynConsoleExecutor.js";
 import {
@@ -23,7 +24,7 @@ const MAX_RESPONSE_BYTES = 2 << 20;
  */
 interface ConsoleRequest {
   path: string;
-  method: "GET" | "POST" | "PATCH" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
 }
 
@@ -75,7 +76,10 @@ function parseConsoleRequest(raw: unknown): ConsoleRequest | { error: string } {
   const input = raw as Record<string, unknown>;
   const path = typeof input["path"] === "string" ? input["path"] : "";
   const method =
-    input["method"] === "POST" || input["method"] === "PATCH" || input["method"] === "DELETE"
+    input["method"] === "POST" ||
+    input["method"] === "PUT" ||
+    input["method"] === "PATCH" ||
+    input["method"] === "DELETE"
       ? input["method"]
       : "GET";
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("..") || path.includes("\\")) {
@@ -155,6 +159,31 @@ export function registerPrepackagedSkillsIpc(paths: {
       return { result, removed: status.removed };
     },
   );
+}
+
+let shellIpcRegistered = false;
+
+/**
+ * 在系统文件管理器中定位一个文件或目录。
+ *
+ * 凭据保险箱的「打开目录」需要它：渲染层拿不到文件系统，也不该为了一次
+ * reveal 去开一个新窗口。只接受绝对路径，且不做任何递归或参数透传。
+ */
+export function registerRexynShellIpc(): void {
+  if (shellIpcRegistered) return;
+  shellIpcRegistered = true;
+  ipcMain.handle("rexyn:shell:reveal", async (_event, target: unknown) => {
+    const raw = typeof target === "string" ? target.trim() : "";
+    if (!raw || !path.isAbsolute(raw)) {
+      return { ok: false, error: "需要一个绝对路径" };
+    }
+    try {
+      shell.showItemInFolder(raw);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
 }
 
 let bridgeSupervisorIpcRegistered = false;

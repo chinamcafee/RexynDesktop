@@ -11,6 +11,7 @@ export type SettingsSectionId =
   | "remoteDevices"
   | "dataSync"
   | "cloudCredentials"
+  | "credentialVault"
   | "personalization"
   | "memory"
   | "plugin"

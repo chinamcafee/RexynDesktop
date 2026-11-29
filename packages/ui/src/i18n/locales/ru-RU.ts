@@ -3917,7 +3917,11 @@ const ruRU: Record<string, string> = {
     "Настройка сертификатов сохранена. Перезапустите приложение, чтобы она вступила в силу.",
   "settings.cloudCredentials.nav": "Облачные учётные данные",
   "settings.cloudCredentials.title": "Облачные учётные данные",
-  "settings.cloudCredentials.section": "Локальные учётные данные",
+
+  "settings.vault.nav": "Хранилище учётных данных",
+  "settings.vault.title": "Хранилище учётных данных",
+  "settings.vault.description": "Единое место для учётных данных устройства, проектов и отдельных сессий; экспорт резервной копии в выбранную папку.",
+  "rexyn.vault.title": "Хранилище учётных данных",  "settings.cloudCredentials.section": "Локальные учётные данные",
   "settings.cloudCredentials.description":
     "Локальный Bridge хранит API-ключи облака с правами 0600. Очистка удаляет только локальную копию; ключ в облаке не удаляется и не отзывается. Чтобы отозвать его, удалите ключ в консоли провайдера.",
   "settings.cloudCredentials.loading": "Загрузка облачных провайдеров…",

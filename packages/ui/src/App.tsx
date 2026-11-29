@@ -918,6 +918,8 @@ export function App({
   const [workspaceMainView, setWorkspaceMainView] = useState<WorkspaceMainView>("rexyn");
   const [activeRexynProjectId, setActiveRexynProjectId] = useState<string>("");
   const [activeRexynProjectWorkspace, setActiveRexynProjectWorkspace] = useState<string>("");
+  // Which RexynOps tab a sidebar entry asked for. Empty means the page's default.
+  const [rexynOpsTab, setRexynOpsTab] = useState("");
   const [openAutomationId, setOpenAutomationId] = useState<string | null>(null);
   const [openAutomationTab, setOpenAutomationTab] = useState<NonNullable<
     AutomationsNavigationTarget["automationTab"]
@@ -969,6 +971,12 @@ export function App({
   }, [preserveNextSettingsExit]);
   const handleOpenRexynOps = useCallback(() => {
     preserveNextSettingsExit();
+    setRexynOpsTab("");
+    setWorkspaceMainView("rexyn");
+  }, [preserveNextSettingsExit]);
+  const handleOpenRexynVault = useCallback(() => {
+    preserveNextSettingsExit();
+    setRexynOpsTab("vault");
     setWorkspaceMainView("rexyn");
   }, [preserveNextSettingsExit]);
   // Application menu → "RexynOps 运维". The menu lives in the main process, the
@@ -1206,12 +1214,13 @@ export function App({
     [handleCreateTaskIfWritable, preserveNextSettingsExit],
   );
   /**
-   * 选择文件夹只记录路径，不直接建项目。
+   * 选择「备份目录」：只保存偏好，不让位给会话，也不建项目。
    *
-   * 项目元数据（环境、云厂商、资源）必须由 Vibe 的选项卡片确认，表单无法表达；
-   * 这里把路径写进创建提示词并开一个绑定该目录的会话，由 $rexyn-project-create 走完流程。
+   * 语义变更（2026-11-30）：这个入口原来会开一个「以该目录作为保险箱」的
+   * 创建会话，但保险箱已改为 Bridge 统一托管（~/.RexynDesktop/vault），
+   * 目录只决定导出落在哪。保存后跳到凭据保险箱页，让用户当场看到结果。
    */
-  const handleChooseRexynVaultFolder = useCallback(async () => {
+  const handleChooseRexynBackupDir = useCallback(async () => {
     let path: string | null = null;
     try {
       path = await platform.selectDirectory();
@@ -1219,19 +1228,25 @@ export function App({
       return;
     }
     if (!path) return;
-    setActiveRexynProjectId("");
-    setActiveRexynProjectWorkspace(path);
+    try {
+      const response = await window.rexyn?.request({
+        path: "/local/vault/settings",
+        method: "PUT",
+        body: { backup_dir: path },
+      });
+      if (!response || response.status < 200 || response.status >= 300) {
+        const detail = response?.body?.trim() || `HTTP ${response?.status ?? "unknown"}`;
+        window.alert(`设置备份目录失败：${detail}`);
+        return;
+      }
+    } catch (cause) {
+      window.alert(`设置备份目录失败：${cause instanceof Error ? cause.message : String(cause)}`);
+      return;
+    }
     preserveNextSettingsExit();
-    setWorkspaceMainView("chat");
-    handleCreateTaskIfWritable({
-      targetWorkspace: { workspacePath: path },
-      initialPrompt: `${REXYN_PROJECT_CREATE_VIBE_PROMPT}\n\n文件保险箱路径（已选定）：${path}\n请以该目录作为新部署项目的保险箱根目录，不要另建目录。`,
-      initialPromptMention: REXYN_PROJECT_CREATE_VIBE_MENTION,
-      initialPromptSkillMentions: REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
-      initialPromptToolMentions: [...REXYN_BUILTIN_TOOL_MENTIONS],
-      rexynPhase: "project-create",
-    });
-  }, [handleCreateTaskIfWritable, platform, preserveNextSettingsExit]);
+    setRexynOpsTab("vault");
+    setWorkspaceMainView("rexyn");
+  }, [platform, preserveNextSettingsExit]);
   const handleCreateRexynTask = useCallback(() => {
     // 「新建任务」沿用当前选中的模板：已经切到 kkRepo 时再弹 K3s 提示词，
     // 用户会以为开关没生效。
@@ -1682,7 +1697,9 @@ export function App({
             activeRexynProjectId={activeRexynProjectId}
             onSelectRexynProject={handleSelectRexynProject}
             onStartRexynProjectSession={handleStartRexynProjectSession}
-            onChooseRexynVaultFolder={handleChooseRexynVaultFolder}
+            onChooseRexynBackupDir={handleChooseRexynBackupDir}
+            handleOpenRexynVault={handleOpenRexynVault}
+            rexynOpsTab={rexynOpsTab}
             rexynCreateMode={rexynCreateMode}
             onSelectRexynCreateMode={handleSelectRexynCreateMode}
             onOpenRexynProjectVibe={handleOpenRexynProjectVibe}

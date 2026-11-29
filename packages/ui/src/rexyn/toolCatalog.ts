@@ -34,6 +34,8 @@ export const REXYN_TOOL_CATALOG: readonly RexynToolEntry[] = [
   { name: "rexyn_deploy_approve", group: "mcp", description: "审批部署计划" },
   { name: "rexyn_deploy_apply", group: "mcp", description: "执行部署（可断点续跑）" },
   { name: "rexyn_deploy_status", group: "mcp", description: "查看部署进度与步骤证据" },
+  { name: "rexyn_vault_import", group: "mcp", description: "把本机密钥/文件收进凭据保险箱" },
+  { name: "rexyn_vault_record", group: "mcp", description: "把登录凭据记录到凭据保险箱" },
   // ---- 内置：Agent 自带 ----
   { name: "AskUserQuestion", group: "builtin", description: "用选项卡片向用户确认，避免自由文本歧义" },
 ] as const;

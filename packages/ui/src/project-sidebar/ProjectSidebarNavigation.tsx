@@ -1,4 +1,4 @@
-import { Blocks, CalendarClock, ShieldCheck } from "lucide-react";
+import { Blocks, CalendarClock, KeyRound, ShieldCheck } from "lucide-react";
 import { memo } from "react";
 import { TID_AUTOMATIONS_OPEN } from "@zcode/shared/test-ids";
 import type { ProjectSidebarProps } from "@/project-sidebar/contract.js";
@@ -22,7 +22,9 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
     | "onOpenPluginStore"
     | "pluginStoreActive"
     | "onOpenRexynOps"
+    | "onOpenRexynVault"
     | "rexynActive"
+    | "rexynVaultActive"
     | "onSelectRexynProject"
     | "onCreateRexynTask"
     | "webRemoteControlWorkspaceSwitcher"
@@ -72,7 +74,7 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
         </Button>
       ) : null}
       {/* 扩展导航条目（nav.primary）：手机远控与「插件市场」一同隐藏；逻辑都在 extension-slots。 */}
-      {!props.isWebRemoteControl ? (
+      {!props.isWebRemoteControl && props.onOpenRexynOps ? (
         <Button
           variant="ghost"
           size="lg"
@@ -83,6 +85,20 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
         >
           <ShieldCheck className="size-4" />
           RexynOps
+        </Button>
+      ) : null}
+      {/* 凭据保险箱：与 RexynOps 同级，避免每次都要先进 Ops 再切标签。 */}
+      {!props.isWebRemoteControl && props.onOpenRexynVault ? (
+        <Button
+          variant="ghost"
+          size="lg"
+          className={`w-full justify-start gap-2 ${props.rexynVaultActive ? "bg-selected text-foreground" : ""}`}
+          aria-pressed={props.rexynVaultActive ?? false}
+          data-testid="rexyn-vault-sidebar-open"
+          onClick={() => props.onOpenRexynVault?.()}
+        >
+          <KeyRound className="size-4" />
+          {intl.formatMessage({ id: "rexyn.vault.title" })}
         </Button>
       ) : null}
       {!props.isWebRemoteControl && props.navPrimarySlot ? (

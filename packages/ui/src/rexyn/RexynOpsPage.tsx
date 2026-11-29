@@ -113,6 +113,10 @@ interface AgentResult {
   evidence_id?: string;
 }
 
+function normalizeInitialTab(value?: string): Tab {
+  return TABS.some(([id]) => id === value) ? (value as Tab) : "today";
+}
+
 const TABS = [
   ["today", "今日运维"],
   ["cloud", "接管云"],
@@ -166,6 +170,7 @@ function fmtCents(cents: number, currency: string): string {
 
 export function RexynOpsPage({
   projectId,
+  initialTab,
   activeTaskId,
   onStartVibe,
   onOpenCreateProject,
@@ -175,6 +180,8 @@ export function RexynOpsPage({
   onSelectProject,
 }: {
   projectId?: string;
+  /** Sidebar deep link: "vault" opens the credential vault tab directly. */
+  initialTab?: string;
   activeTaskId?: string;
   onStartVibe?: (
     prompt: string,
@@ -191,7 +198,11 @@ export function RexynOpsPage({
   /** 未指定项目时，从已有部署项目里选一个进入它的运维面板。 */
   onSelectProject?: (project: DeploymentProject) => void;
 }): ReactElement {
-  const [tab, setTab] = useState<Tab>("today");
+  const [tab, setTab] = useState<Tab>(() => normalizeInitialTab(initialTab));
+  // 侧栏再次点击「凭据保险箱」时组件可能已挂载，必须跟随 prop 切换。
+  useEffect(() => {
+    if (initialTab) setTab(normalizeInitialTab(initialTab));
+  }, [initialTab]);
   const [today, setToday] = useState<TodayData | null>(null);
   const [topology, setTopology] = useState<TopologyData | null>(null);
   const [evidence, setEvidence] = useState<Evidence[]>([]);

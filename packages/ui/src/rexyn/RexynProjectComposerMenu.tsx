@@ -17,8 +17,9 @@ import type { DeploymentProject } from "./useDeploymentProjects.js";
  *
  * This replaces the coding-workspace chip: a session belongs to exactly one
  * deployment project (dev/test/prod of the same application are separate
- * projects, each with its own history and vault), so the only two choices are
- * "an existing project" and "a folder that will become the next project's vault".
+ * projects, each with its own history). The folder action is NOT a project
+ * vault any more — the vault is managed by the Bridge, and this entry only
+ * remembers where backups are written.
  */
 export function RexynProjectComposerMenu(props: {
   projects: DeploymentProject[];
@@ -28,7 +29,7 @@ export function RexynProjectComposerMenu(props: {
   invalid?: boolean;
   disabled?: boolean;
   onSelectProject: (project: DeploymentProject) => void;
-  onChooseVaultFolder: () => void;
+  onChooseBackupDir: () => void;
 }): ReactElement {
   const [query, setQuery] = useState("");
   const active = props.projects.find((project) => project.id === props.activeProjectId);
@@ -53,7 +54,7 @@ export function RexynProjectComposerMenu(props: {
           disabled={props.disabled}
           title={
             props.invalid
-              ? "先选择部署项目，或选择一个文件夹作为新项目的文件保险箱"
+              ? "先选择部署项目；备份目录可在「凭据保险箱」或设置里随时修改"
               : active
                 ? `${active.name} · ${active.environment.toUpperCase()}`
                 : "选择部署项目"
@@ -135,12 +136,12 @@ export function RexynProjectComposerMenu(props: {
 
         <DropdownMenuSeparator />
         <div className="p-1">
-          <DropdownMenuItem onSelect={props.onChooseVaultFolder} className="gap-2">
+          <DropdownMenuItem onSelect={props.onChooseBackupDir} className="gap-2">
             <FolderPlus className="size-4 shrink-0 text-foreground-subtle" />
-            <span className="min-w-0 flex-1">选择文件夹作为文件保险箱…</span>
+            <span className="min-w-0 flex-1">选择备份目录…</span>
           </DropdownMenuItem>
           <p className="px-2 pt-1 pb-1.5 text-[11px] leading-relaxed text-foreground-subtle">
-            选中的文件夹只记为待建项目的保险箱路径，由 Vibe 确认环境与资源后创建项目。
+            备份目录只决定「凭据保险箱」导出到哪里，不是项目保险箱，也不会新建会话。
           </p>
         </div>
       </DropdownMenuContent>

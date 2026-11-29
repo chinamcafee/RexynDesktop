@@ -167,9 +167,12 @@ export interface ProjectSidebarProps {
   onOpenAutomations?: () => void;
   onOpenPluginStore?: () => void;
   onOpenRexynOps?: () => void;
+  /** Opens RexynOps directly on the credential vault tab. */
+  onOpenRexynVault?: () => void;
   automationsActive?: boolean;
   pluginStoreActive?: boolean;
   rexynActive?: boolean;
+  rexynVaultActive?: boolean;
   activeRexynProjectId?: string;
   onSelectRexynProject?: (project: import("@/rexyn/RexynProjectSections.js").DeploymentProject) => void;
   onOpenRexynProjectVibe?: (

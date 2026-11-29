@@ -99,6 +99,7 @@ import { MemorySettingsPage } from "@/settings/MemorySettingsSection.js";
 import { PersonalizationSection } from "@/settings/PersonalizationSection.js";
 import { BrowserSettingsSection } from "@/settings/BrowserSettingsSection.js";
 import { CloudCredentialsSection } from "@/settings/CloudCredentialsSection.js";
+import { VaultBackupSection } from "@/settings/VaultBackupSection.js";
 import { ComputerUseSection } from "@/settings/ComputerUseSection.js";
 import { ShortcutSettingsSection } from "@/settings/ShortcutSettingsSection.js";
 import {
@@ -1965,6 +1966,8 @@ export function SettingsPage({
                             />
                           ) : activeSection === "cloudCredentials" ? (
                             isDesktop ? <CloudCredentialsSection /> : null
+                          ) : activeSection === "credentialVault" ? (
+                            isDesktop ? <VaultBackupSection /> : null
                           ) : activeSection === "dataSync" ? (
                             isDesktop ? (
                               <DataSyncSection

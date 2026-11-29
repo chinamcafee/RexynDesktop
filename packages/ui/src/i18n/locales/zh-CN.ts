@@ -3997,7 +3997,11 @@ const zhCN: Record<string, string> = {
     "证书校验设置已保存，重启应用后生效",
   "settings.cloudCredentials.nav": "公有云凭据",
   "settings.cloudCredentials.title": "公有云凭据",
-  "settings.cloudCredentials.section": "本地凭据",
+
+  "settings.vault.nav": "凭据保险箱",
+  "settings.vault.title": "凭据保险箱",
+  "settings.vault.description": "统一查看设备、部署项目与独立会话产生的凭据；导出备份到指定目录。",
+  "rexyn.vault.title": "凭据保险箱",  "settings.cloudCredentials.section": "本地凭据",
   "settings.cloudCredentials.description":
     "本机 Bridge 以 0600 权限保存云厂商 API 密钥。这里只清理本机副本，不会删除或吊销云侧密钥；如果密钥仍在云上，请到对应控制台删除。",
   "settings.cloudCredentials.loading": "正在读取云厂商…",

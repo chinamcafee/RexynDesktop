@@ -130,7 +130,9 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 1. 需求确认（拿到权限之后才问，且只问一次）：用 AskUserQuestion 一次性确认：地域；计算资源来源（新购按量 / 新购包年包月 / 使用已有实例）；实例规格与系统盘；预算上限；SSH 方式（已有私钥路径 / 新建密钥 / 密码）。
 2. 计算资源：先用 network/ensure 建好子网与安全组（或从 discover 选已有的），**记下 vpc_id / subnet_id / security_group_ids**；新购先 rexyn_cloud_quote 报价（可以不带网络，只算价）→ 把金额读给我确认 → rexyn_cloud_approve（审批卡片会在当前会话弹出，我点「批准并购买」即可，不要让我切页面）→ rexyn_cloud_buy。**buy 必须带 vpc_id、subnet_id、security_group_ids（及启动要装的 key_ids），且与报价时逐项一致**；缺参数会被 422 拒绝，按返回的 missing 补齐重试，不要改走裸调 RunInstances。使用已有实例走 rexyn_cloud_instances 查列表 → rexyn_cloud_adopt 接管。拿到机器后必须 rexyn_machine_probe 探活，探活失败时按返回里的 next_step 字段处理（安全组 22、公网 IP、SSH 用户）。
 3. 安装：用 rexyn_deploy_recipes 读取 kkrepo 的输入项 → rexyn_deploy_plan 生成计划（缺 SSH 私钥会停在 BLOCKED，把 next_steps 列表原样告诉我）→ 补齐后 rexyn_deploy_apply 执行，并用 rexyn_deploy_status 跟进步骤。
-4. 收尾（**必须，且固定格式**）：部署成功后，最后一条消息必须先给一个「部署完成总结」区块，四项缺一不可：
+4. 收尾（**必须，且固定格式**）：
+   4.1 **先入库**：部署成功后立刻调 rexyn_vault_record，origin 传 project:<项目id> 或 workspace:<当前工作区>，rel_path=credentials/app/kkrepo.json，kind=credential.app.login，purpose="kkRepo 登录凭据"，content={login_url, admin_user, admin_password, api_token, host}。四个值来自 summary_path；入库后保险箱是唯一长期副本，后面总结里引用路径即可。
+   4.2 **再总结**：最后一条消息必须先给一个「部署完成总结」区块，四项缺一不可：
    - 登录地址：http://<endpoint>（可点击）
    - 用户名：<admin_user>
    - 密码：<admin_password>
