@@ -199,9 +199,10 @@ export function RexynOpsPage({
   onSelectProject?: (project: DeploymentProject) => void;
 }): ReactElement {
   const [tab, setTab] = useState<Tab>(() => normalizeInitialTab(initialTab));
-  // 侧栏再次点击「凭据保险箱」时组件可能已挂载，必须跟随 prop 切换。
+  // 侧栏再次点击「凭据保险箱」时组件可能已挂载，必须跟随 prop 切换；
+  // prop 被清空（点了 RexynOps 本体）时回到默认标签。
   useEffect(() => {
-    if (initialTab) setTab(normalizeInitialTab(initialTab));
+    setTab(normalizeInitialTab(initialTab));
   }, [initialTab]);
   const [today, setToday] = useState<TodayData | null>(null);
   const [topology, setTopology] = useState<TopologyData | null>(null);
