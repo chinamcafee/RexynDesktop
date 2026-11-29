@@ -615,33 +615,46 @@ const MASK_MARK = "******";
 
 function DeploymentCompletion(props: { deployment: Deployment }): ReactElement | null {
   const outputs = props.deployment.outputs ?? {};
-  const rows = SUMMARY_FIELDS.filter((field) => (outputs[field.key] ?? "") !== "");
-  if (rows.length !== SUMMARY_FIELDS.length) return null;
+  // 至少要有一个登录信息才值得占一块区域；四项齐全才算完整。
+  const available = SUMMARY_FIELDS.filter((field) => (outputs[field.key] ?? "") !== "");
+  if (available.length === 0) return null;
+  const complete = available.length === SUMMARY_FIELDS.length;
   const summaryPath = outputs.summary_path || "/opt/kkrepo/conf/deploy-summary.txt";
 
   return (
     <Panel
       title="部署完成总结"
-      description="登录这套 kkRepo 需要的全部信息；密码与 Token 只在机器上保留明文。"
+      description={
+        complete
+          ? "登录这套 kkRepo 需要的全部信息；密码与 Token 只在机器上保留明文。"
+          : "本次部署是旧版 recipe，缺少下面标记的产出；重新部署一次即可补齐。"
+      }
       actions={badge("SUCCEEDED", "SUCCEEDED")}
     >
       <div className="grid gap-2 sm:grid-cols-2">
-        {rows.map((row) => {
+        {SUMMARY_FIELDS.map((row) => {
           const value = outputs[row.key] ?? "";
-          const masked = value.includes(MASK_MARK);
+          const missing = value === "";
+          const masked = !missing && value.includes(MASK_MARK);
           return (
-            <div key={row.key} className="rounded-lg border border-border bg-background px-3 py-2">
+            <div
+              key={row.key}
+              className={cn(
+                "rounded-lg border px-3 py-2",
+                missing ? "border-dashed border-border bg-transparent" : "border-border bg-background",
+              )}
+            >
               <div className="text-[11px] text-foreground-subtle">{row.label}</div>
               <div className="mt-0.5 flex items-center gap-2">
                 <span
                   className={cn(
                     "min-w-0 flex-1 break-all font-mono text-xs",
-                    masked ? "text-foreground-subtle" : "text-foreground",
+                    missing || masked ? "text-foreground-subtle" : "text-foreground",
                   )}
                 >
-                  {masked ? "已隐藏（见下方文件）" : value}
+                  {missing ? "未产出（旧版 recipe，请重新部署）" : masked ? "已隐藏（见下方文件）" : value}
                 </span>
-                {masked ? null : <CopyValue value={value} />}
+                {missing || masked ? null : <CopyValue value={value} />}
               </div>
             </div>
           );
