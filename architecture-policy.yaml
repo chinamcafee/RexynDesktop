@@ -2656,3 +2656,8 @@ exceptions:
     paths:
       - packages/desktop/src/main/rexynBridgeSupervisor.ts
     reason: Bridge 生命周期托管（启动、健康检查、崩溃重启、二进制更新后滚动重启），只被 main/index.ts 使用，不新增进程协议或业务模块边界；接管整个 desktop 未受管目录不在本次范围内。
+  - id: rexyn-vault-backup-settings
+    rule: unmanaged-new-file
+    paths:
+      - packages/ui/src/settings/VaultBackupSection.tsx
+    reason: 凭据保险箱的备份目录设置分区，只被 SettingsPage 按分区 id 渲染，读写的是既有的 /local/vault/settings 接口；不新增进程、协议或状态 owner，接管整个 settings 未受管目录不在本次范围内。
