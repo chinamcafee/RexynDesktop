@@ -487,6 +487,11 @@ export function RexynAppDeployPanel(): ReactElement {
 
       {current ? (
         <div className="grid gap-3 xl:grid-cols-2">
+          {current.state === "SUCCEEDED" ? (
+            <div className="xl:col-span-2">
+              <DeploymentCompletion deployment={current} />
+            </div>
+          ) : null}
           <Panel
             title="执行计划与步骤"
             description={current.ready ? "检查通过。" : "有检查项未通过，执行会被拒绝。"}
@@ -585,5 +590,88 @@ function RecipeField(props: {
         />
       )}
     </Field>
+  );
+}
+
+/**
+ * 部署完成总结。
+ *
+ * 需求来自一次真实试用：kkRepo 装完后，登录地址、用户名、密码、API Token 散落
+ * 在对话、机器文件和部署记录三处，用户只能追问「用户名密码是什么」。这里把四
+ * 项固定成一块「专属区域」，部署成功即出现。
+ *
+ * 数据驱动而不是写死 recipe：只有产出里确实有这几项时才渲染，因此别的 recipe
+ * 不会看到一块空的 kkRepo 卡片。secret 产出在接口层已打码，这里如实显示「已隐藏」
+ * 并指出机器上的 0600 汇总文件，不假装能展示明文。
+ */
+const SUMMARY_FIELDS: { key: string; label: string }[] = [
+  { key: "endpoint", label: "登录地址" },
+  { key: "admin_user", label: "用户名" },
+  { key: "admin_password", label: "密码" },
+  { key: "admin_token", label: "API Token" },
+];
+
+const MASK_MARK = "******";
+
+function DeploymentCompletion(props: { deployment: Deployment }): ReactElement | null {
+  const outputs = props.deployment.outputs ?? {};
+  const rows = SUMMARY_FIELDS.filter((field) => (outputs[field.key] ?? "") !== "");
+  if (rows.length !== SUMMARY_FIELDS.length) return null;
+  const summaryPath = outputs.summary_path || "/opt/kkrepo/conf/deploy-summary.txt";
+
+  return (
+    <Panel
+      title="部署完成总结"
+      description="登录这套 kkRepo 需要的全部信息；密码与 Token 只在机器上保留明文。"
+      actions={badge("SUCCEEDED", "SUCCEEDED")}
+    >
+      <div className="grid gap-2 sm:grid-cols-2">
+        {rows.map((row) => {
+          const value = outputs[row.key] ?? "";
+          const masked = value.includes(MASK_MARK);
+          return (
+            <div key={row.key} className="rounded-lg border border-border bg-background px-3 py-2">
+              <div className="text-[11px] text-foreground-subtle">{row.label}</div>
+              <div className="mt-0.5 flex items-center gap-2">
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 break-all font-mono text-xs",
+                    masked ? "text-foreground-subtle" : "text-foreground",
+                  )}
+                >
+                  {masked ? "已隐藏（见下方文件）" : value}
+                </span>
+                {masked ? null : <CopyValue value={value} />}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-foreground-subtle">
+        明文凭据写在机器的 <span className="font-mono">{summaryPath}</span>（0600）。在部署终端里执行{" "}
+        <span className="font-mono">sudo cat {summaryPath}</span> 即可取回，不要把它贴回对话。
+      </p>
+    </Panel>
+  );
+}
+
+function CopyValue(props: { value: string }): ReactElement {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      onClick={() => {
+        void navigator.clipboard
+          ?.writeText(props.value)
+          .then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1_500);
+          })
+          .catch(() => setCopied(false));
+      }}
+    >
+      {copied ? "已复制" : "复制"}
+    </button>
   );
 }

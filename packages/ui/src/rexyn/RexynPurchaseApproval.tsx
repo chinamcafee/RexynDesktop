@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LoaderCircle, ShieldCheck } from "lucide-react";
+import { CheckCircle2, LoaderCircle, ShieldCheck, X } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -44,6 +44,8 @@ interface PurchaseApprovalRequest {
 const OPERATOR_ACTOR = "operator@desktop";
 const POLL_INTERVAL_MS = 2_000;
 const SNOOZE_MS = 60_000;
+/** 结果提示的生命周期：足够读完，又不会永久压在某处。 */
+const NOTICE_TTL_MS = 6_000;
 const VENDOR_LABELS: Record<string, string> = { tencent: "腾讯云" };
 
 function formatCost(cents: number, currency: string): string {
@@ -114,18 +116,37 @@ export function RexynPurchaseApproval() {
     setRequest(null);
   }, []);
 
+  // 结果提示自动消失：它只是「决定已记录」的回执，不需要用户动手清理。
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), NOTICE_TTL_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   if (!request) {
-    // 决定后的结果只做一行轻提示，不弹第二次窗。
+    // 决定后的结果只做一条顶部状态条，不弹第二次窗。
+    //
+    // 位置很关键：此前它固定挂在 bottom-6，正好压在输入框与发送按钮上，
+    // 既挡住正在输入的内容，也让「已批准」看起来像输入框的一部分。
+    // 改成顶部居中的一次性状态条：不占用输入区，不拦截点击，读得到就走。
     return notice ? (
-      <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-border bg-surface px-4 py-2 text-ui-sm text-foreground shadow-lg">
-        {notice}
-        <button
-          type="button"
-          className="pointer-events-auto ml-3 text-foreground-subtle hover:text-foreground"
-          onClick={() => setNotice("")}
-        >
-          ×
-        </button>
+      <div
+        role="status"
+        aria-live="polite"
+        className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4"
+      >
+        <div className="pointer-events-auto flex max-w-[min(92vw,32rem)] items-center gap-2 rounded-full border border-emerald-500/30 bg-surface px-3 py-1.5 text-ui-sm text-foreground shadow-lg">
+          <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+          <span className="min-w-0 truncate">{notice}</span>
+          <button
+            type="button"
+            className="-mr-1 rounded-full p-1 text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            aria-label={intl.formatMessage({ id: "projectManagement.dismiss" })}
+            onClick={() => setNotice("")}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
     ) : null;
   }

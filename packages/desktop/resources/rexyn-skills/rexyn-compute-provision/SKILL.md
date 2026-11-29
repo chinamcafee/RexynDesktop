@@ -57,10 +57,11 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
    2. 打开 `https://console.cloud.tencent.com/cam/capi`，点「新建密钥」；
    3. **API 密钥铁律**：如果弹出「创建主账号 API 密钥」风险提示，必须点「可切换使用子账号密钥」，**绝不勾选**「我已知晓……仍需要创建主账号 API 密钥」，**绝不点**「仍要创建主账号密钥」；
    4. 在 CAM 用户列表创建或选择一个子账号（如 `rexyn-ops`），只授予本流程需要的最小权限（CVM/VPC/安全组等，按项目/资源组收窄），开启编程访问后为它创建 API 密钥；普通 CVM/VPC/安全组权限不足要补子账号策略，不属于“绝对权限受限”；
-   5. 读取子账号密钥的 SecretId 与 SecretKey（SecretKey 只显示一次），**立刻**用 **`rexyn_cloud_save_key`** 落盘并探活；
-   6. SecretKey 只用于保存：不在对话、思考摘要、总结、截图或文件里回显，也不要求用户再粘贴一次；
-   7. 页面要求 MFA、短信/邮箱验证码、主账号密码或扫码时，用 **`AskUserQuestion`** 只让用户完成这一步，完成后继续接管，不要把整段流程退回给用户；
-   8. **主账号例外**：只有子账号密钥遇到无法通过授权解决的账号级限制（不是普通权限不足）时，才允许考虑主账号密钥；必须先停下来，用 `AskUserQuestion` 说明具体受限项、为什么子账号无法解决，取得用户明确同意后才能创建主账号密钥。能走子账号就绝不走主账号。
+   5. **同一批操作里必须附加财务预设策略**：先调 `GET /api/providers/<vendor>/cam-policy?profile=provision`，把返回的 `finance_policies[]` 逐条附加到该子账号（腾讯云为 `QcloudCVMFinanceAccess`，CVM 维度，不是账号级 `QCloudFinanceFullAccess`）。漏了它，权限再全也会在下单时 `UnauthorizedOperation（您没有支付权限）`。**策略名一律以 `finance_policies[].name` 为准，不要写死**——其它云厂商的预设策略名不同，靠这份数据适配；
+   6. 读取子账号密钥的 SecretId 与 SecretKey（SecretKey 只显示一次），**立刻**用 **`rexyn_cloud_save_key`** 落盘并探活；
+   7. SecretKey 只用于保存：不在对话、思考摘要、总结、截图或文件里回显，也不要求用户再粘贴一次；
+   8. 页面要求 MFA、短信/邮箱验证码、主账号密码或扫码时，用 **`AskUserQuestion`** 只让用户完成这一步，完成后继续接管，不要把整段流程退回给用户；
+   9. **主账号例外**：只有子账号密钥遇到无法通过授权解决的账号级限制（不是普通权限不足）时，才允许考虑主账号密钥；必须先停下来，用 `AskUserQuestion` 说明具体受限项、为什么子账号无法解决，取得用户明确同意后才能创建主账号密钥。能走子账号就绝不走主账号。
 
 5. 确认 `RexynProviderStatus` 变成 `configured=true, source=file`，再继续。
 
@@ -134,6 +135,15 @@ curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/network/ensure \
 
 `ssh_cidr` 默认取操作者出口 IP。用户要求临时全开 `0.0.0.0/0` 时：执行、提示一次风险、并在报告里列为待回收项，不重复劝说。
 
+**`ssh_cidr` 可以省略**：Bridge 会自己探测（国内源优先），并在响应里回显 `operator_cidr` 与 `operator_cidr_note`。想先看探测结果再决定时调 `GET /api/net/egress-ip`，返回 `ip / cidr / source / domestic_confirmed / probes[]`。
+
+**出口 IP 铁律（安全组放行错地址是最常见的一次性故障）**：
+
+1. 放行的必须是**云侧真实看到的来源**。代理、加速器、公司网关会让全球探测源（如 `api.ipify.org`）返回另一个国家的出口；而 SSH 走直连链路，规则必然对不上，表现为「22 通、8080 超时」或「刚才能连现在不能」。
+2. 因此**国内探测源优先**（`myip.ipip.net`、`ip.3322.net`、淘宝 `getip`）；只有国内源全部不可达时才退回全球源，并在 `domestic_confirmed=false` 与 `note` 里标明。
+3. 两个来源给出不同 IP 时，以**国内源**为准，并在报告里写清两个值，不要静默取其一。
+4. 仍然连不上时，用事实复核而不是猜：在目标机上 `ss -tn state established '( sport = :22 )'` 看真实来源，或让用户在国内网络下 `curl ifconfig.me`。**不要用 `0.0.0.0/0` 掩盖地址判断错误。**
+
 NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.0/0` 一条了事：VPC CIDR 那条是**正确性**需要（kube-proxy DNAT 后流量可能落到另一台节点），`ssh_cidr` 那条是**可用性**需要（运维本机浏览器要能打开 NodePort 暴露的面板）。响应里的 `node_ports{exposed, range, cidrs}` 就是回显这个决定，报告时直接引用。
 
 ## SSH 访问方式（四选一，由用户决定）
@@ -186,6 +196,8 @@ NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.
 - 需要浏览器兜底下单时，用报价返回的 `purchase_url`（`https://buy.cloud.tencent.com/cvm?tab=lite`）；不要自己拼 `console.cloud.tencent.com/cvm/buy`，那个地址是 404。
 - 用户说“其它我都同意”之类的话**只覆盖它所在的那一段**，不能扩大解释为“同意采购”。
 - 执行后必须核对返回值：`result.status`、每台实例的 `labels.public_ip/private_ip`、以及回读的 `vpc_id/subnet_id/instance_charge_type`。
+- **buy 必须带网络三件套**：`vpc_id`、`subnet_id`、`security_group_ids`（以及启动时要装的 `key_ids`）。quote 可以先不带（只算价），buy 缺任何一项都会被 422 拒绝并列出 `missing`，不要试图绕过——直接补参数重试，不要改走裸调 `RunInstances`。
+- 网络参数必须与 quote 时**逐项一致**：批准的是哪个 VPC/子网/安全组，买到的就必须是同一个。要换网络就重新 quote + 重新审批。
 - 若返回 `APPLIED_UNVERIFIED` 或 502 且带 `partial_result`：**实例已存在且计费**，必须把实例 ID 记到项目里并告知用户，再决定修复或释放。
 
 ## 集群引导
