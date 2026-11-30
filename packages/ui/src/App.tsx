@@ -919,7 +919,6 @@ export function App({
   const [activeRexynProjectId, setActiveRexynProjectId] = useState<string>("");
   const [activeRexynProjectWorkspace, setActiveRexynProjectWorkspace] = useState<string>("");
   // Which RexynOps tab a sidebar entry asked for. Empty means the page's default.
-  const [rexynOpsTab, setRexynOpsTab] = useState("");
   const [openAutomationId, setOpenAutomationId] = useState<string | null>(null);
   const [openAutomationTab, setOpenAutomationTab] = useState<NonNullable<
     AutomationsNavigationTarget["automationTab"]
@@ -971,13 +970,12 @@ export function App({
   }, [preserveNextSettingsExit]);
   const handleOpenRexynOps = useCallback(() => {
     preserveNextSettingsExit();
-    setRexynOpsTab("");
     setWorkspaceMainView("rexyn");
   }, [preserveNextSettingsExit]);
+  // 凭据保险箱是一级板块：直接切主视图，不再挂在 RexynOps 的标签下。
   const handleOpenRexynVault = useCallback(() => {
     preserveNextSettingsExit();
-    setRexynOpsTab("vault");
-    setWorkspaceMainView("rexyn");
+    setWorkspaceMainView("vault");
   }, [preserveNextSettingsExit]);
   // Application menu → "RexynOps 运维". The menu lives in the main process, the
   // view lives here, so the only shared thing is this one-shot event.
@@ -1196,7 +1194,7 @@ export function App({
    * 切换部署项目 = 开新会话。
    *
    * 不把当前对话改绑到另一个项目：两个环境的事实混在一起，比多开一个会话贵得多。
-   * 目标目录就是项目自己的 workspace，文件保险箱与它是同一个根。
+   * 新会话绑定项目自己的 workspace；凭据不再跟着工作区走，由保险箱按项目分区托管。
    */
   const handleStartRexynProjectSession = useCallback(
     (project: DeploymentProject) => {
@@ -1244,8 +1242,7 @@ export function App({
       return;
     }
     preserveNextSettingsExit();
-    setRexynOpsTab("vault");
-    setWorkspaceMainView("rexyn");
+    setWorkspaceMainView("vault");
   }, [platform, preserveNextSettingsExit]);
   const handleCreateRexynTask = useCallback(() => {
     // 「新建任务」沿用当前选中的模板：已经切到 kkRepo 时再弹 K3s 提示词，
@@ -1422,8 +1419,11 @@ export function App({
     handleSelectAdjacentConversation("next");
   }, [handleSelectAdjacentConversation]);
   const handlePrimaryNavigationBack =
-    workspaceMainView === "plugin-store" ? handleNavigateToTaskMain : handleTaskNavBack;
-  const canPrimaryNavigationBack = workspaceMainView === "plugin-store" || canTaskNavBack;
+    workspaceMainView === "plugin-store" || workspaceMainView === "vault"
+      ? handleNavigateToTaskMain
+      : handleTaskNavBack;
+  const canPrimaryNavigationBack =
+    workspaceMainView === "plugin-store" || workspaceMainView === "vault" || canTaskNavBack;
   const shellPanelIds = useMemo(() => ["sidebar", "content"], []);
 
   useAppKeyboard({
@@ -1699,8 +1699,6 @@ export function App({
             onStartRexynProjectSession={handleStartRexynProjectSession}
             onChooseRexynBackupDir={handleChooseRexynBackupDir}
             handleOpenRexynVault={handleOpenRexynVault}
-            rexynOpsTab={rexynOpsTab}
-            onRexynOpsTabChange={setRexynOpsTab}
             rexynCreateMode={rexynCreateMode}
             onSelectRexynCreateMode={handleSelectRexynCreateMode}
             onOpenRexynProjectVibe={handleOpenRexynProjectVibe}

@@ -7,7 +7,6 @@ import { bridge } from "./bridge.js";
 import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
 import { RexynSessionsPanel } from "./RexynSessionsPanel.js";
 import { RexynKnowledgePanel } from "./RexynKnowledgePanel.js";
-import { RexynVaultPanel } from "./RexynVaultPanel.js";
 import { RexynCloudPanel } from "./RexynCloudPanel.js";
 import { RexynMachinesPanel } from "./RexynMachinesPanel.js";
 import { RexynAppDeployPanel } from "./RexynAppDeployPanel.js";
@@ -126,7 +125,6 @@ const TABS = [
   ["topology", "拓扑"],
   ["incidents", "事件"],
   ["plans", "计划 / 审批"],
-  ["vault", "凭据保险箱"],
   ["knowledge", "知识库"],
   ["handoff", "跨设备流转"],
   ["evidence", "证据"],
@@ -189,10 +187,10 @@ export function RexynOpsPage({
   onOpenSession,
   onCreateSession,
   onSelectProject,
-  onTabChange,
+  onOpenVault,
 }: {
   projectId?: string;
-  /** Sidebar deep link: "vault" opens the credential vault tab directly. */
+  /** 预留：从侧栏/外部深链预选某个标签。 */
   initialTab?: string;
   activeTaskId?: string;
   onStartVibe?: (
@@ -209,8 +207,8 @@ export function RexynOpsPage({
   onCreateSession?: (project: DeploymentProject) => void;
   /** 未指定项目时，从已有部署项目里选一个进入它的运维面板。 */
   onSelectProject?: (project: DeploymentProject) => void;
-  /** 页内切换标签时回写，侧栏据此更新高亮。 */
-  onTabChange?: (tab: string) => void;
+  /** 打开一级板块「凭据保险箱」。 */
+  onOpenVault?: () => void;
 }): ReactElement {
   const [tab, setTab] = useState<Tab>(() => normalizeInitialTab(initialTab));
   // 侧栏再次点击「凭据保险箱」时组件可能已挂载，必须跟随 prop 切换；
@@ -448,10 +446,7 @@ export function RexynOpsPage({
             size="sm"
             className={cn(tab === id && "bg-selected text-foreground")}
             aria-pressed={tab === id}
-            onClick={() => {
-              setTab(id);
-              onTabChange?.(id);
-            }}
+            onClick={() => setTab(id)}
           >
             {label}
           </Button>
@@ -478,16 +473,11 @@ export function RexynOpsPage({
               <Plus className="size-3.5" aria-hidden="true" />
               新建部署项目
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setTab("vault");
-                onTabChange?.("vault");
-              }}
-            >
-              打开凭据保险箱
-            </Button>
+            {onOpenVault ? (
+              <Button variant="outline" size="sm" onClick={onOpenVault}>
+                打开凭据保险箱
+              </Button>
+            ) : null}
           </div>
         </section>
       ) : null}
@@ -585,7 +575,6 @@ export function RexynOpsPage({
           onCreateSession={onCreateSession ? () => onCreateSession(selectedProject) : undefined}
         />
       ) : null}
-      {tab === "vault" ? <RexynVaultPanel project={selectedProject} projects={projectList} /> : null}
       {tab === "knowledge" ? <RexynKnowledgePanel project={selectedProject} /> : null}
       {tab === "handoff" ? <RexynHandoffPanel project={selectedProject} /> : null}
 

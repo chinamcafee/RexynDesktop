@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- 凭据保险箱把归属侧栏、条目表、归入项目/清理/异常三个弹窗放在同一屏，状态互相引用；拆文件会把这套状态机拆散，后续按弹窗独立成路由时再收敛。 */
+/* eslint-disable max-lines -- 凭据保险箱是独立一级板块：概览、本机、部署项目、独立会话、未归属五个分区共享同一份索引与弹窗状态；拆文件会把这套状态机拆散。 */
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import {
   AlertTriangle,
@@ -15,7 +15,13 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
 import { Input } from "@/components/ui/input.js";
 import { cn } from "@/components/lib/utils.js";
 import { useOptionalPlatform } from "@/hooks/usePlatform.js";
@@ -23,11 +29,18 @@ import { bridge, errorText, formatBytes, formatTime } from "./bridge.js";
 import { Empty, Field, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "./ui.js";
 
 /**
- * 凭据保险箱（统一视图）。
+ * 凭据保险箱（一级板块）。
  *
- * 一个 Bridge 一个库，库内按 origin 分区：设备 / 部署项目 / 独立会话 / 未归属。
- * 页面只做三件事：看得见（按归属筛选）、看得懂（用途+场景+敏感度）、拿得走
- * （导出到备份目录）。写入由部署与采购链路完成，这里不提供手工上传入口。
+ * 它不是 RexynOps 的子页面：部署项目与独立会话的凭据都属于设备，和“当前选中哪个
+ * 项目”无关。页面按归属分成五个平级分区，默认落在概览：
+ *
+ *   概览     全部条目的汇总 + 项目/会话两个入口
+ *   本机     设备级凭据（云 API 密钥引用、部署产出）
+ *   独立会话 按会话工作区分区，会话删除后转未归属
+ *   部署项目 按部署项目分区，同名文件互不覆盖
+ *   未归属   已归档、等待认领或清理的会话凭据
+ *
+ * 分区各自维护自己的选中项，不在同一张表里混排，避免“这条凭据到底属于谁”的歧义。
  */
 
 interface VaultOrigin {
@@ -101,7 +114,13 @@ interface AnomalyOrigin {
 
 interface Anomalies {
   origins: AnomalyOrigin[];
-  totals: { untracked: number; modified: number; missing: number; symlinks: number; tooLarge: number };
+  totals: {
+    untracked: number;
+    modified: number;
+    missing: number;
+    symlinks: number;
+    tooLarge: number;
+  };
 }
 
 interface ExportResult {
@@ -118,7 +137,42 @@ interface PromoteProject {
   environment: string;
 }
 
-const RETENTION_DAYS = 30;
+type VaultSection = "overview" | "device" | "sessions" | "projects" | "unassigned";
+
+const SECTIONS: { id: VaultSection; label: string }[] = [
+  { id: "overview", label: "概览" },
+  { id: "device", label: "本机" },
+  { id: "sessions", label: "独立会话" },
+  { id: "projects", label: "部署项目" },
+  { id: "unassigned", label: "未归属" },
+];
+
+const SECTION_COPY: Record<
+  Exclude<VaultSection, "overview">,
+  { title: string; description: string; empty: string }
+> = {
+  device: {
+    title: "本机",
+    description: "设备级凭据：云厂商 API 密钥引用、部署产出、审批材料。不属于任何项目或会话。",
+    empty: "本机还没有凭据。部署一次应用到本机，或在会话里导入密钥后会出现在这里。",
+  },
+  sessions: {
+    title: "独立会话",
+    description:
+      "按会话工作区分区。会话被删除后，这里的条目会转入「未归属」并保留 30 天，不会跟着工作区消失。",
+    empty: "独立会话还没有产生凭据。部署 kkRepo 或采购主机后，私钥与登录信息会自动收进来。",
+  },
+  projects: {
+    title: "部署项目",
+    description: "按部署项目分区，每个项目独立索引；不同项目里的同名文件互不覆盖。",
+    empty: "还没有项目凭据。项目部署成功后，或把会话/未归属条目「归入项目」后会出现在这里。",
+  },
+  unassigned: {
+    title: "未归属",
+    description: "会话删除后保留的凭据。可在保留期内归入项目，或到期后清理。",
+    empty: "没有待认领的条目。",
+  },
+};
 
 const ACCESS_LABEL: Record<string, string> = {
   full: "AI 可读全文",
@@ -152,14 +206,20 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 const ORIGIN_KIND_LABEL: Record<string, string> = {
-  device: "设备",
+  device: "本机",
   project: "项目",
   session: "会话",
   unassigned: "未归属",
 };
 
+const RETENTION_DAYS = 30;
+
 function originKey(o: { kind: string; id: string }): string {
   return `${o.kind}:${o.id}`;
+}
+
+function entryOriginKey(e: VaultEntry): string {
+  return `${e.originKind}:${e.originId}`;
 }
 
 function originLabel(o: VaultOrigin): string {
@@ -193,72 +253,141 @@ function retentionLeft(origin: VaultOrigin): number | null {
   return Math.max(0, RETENTION_DAYS - elapsedDays);
 }
 
-export function RexynVaultPanel(props: {
-  project?: { name: string; environment: string };
-  /** Deployment projects available as promote targets. */
-  projects?: PromoteProject[];
-}): ReactElement {
+function relativeTime(value?: string): string {
+  if (!value) return "—";
+  const ts = new Date(value).getTime();
+  if (Number.isNaN(ts)) return "—";
+  const days = Math.floor((Date.now() - ts) / 86_400_000);
+  if (days <= 0) return "今天";
+  if (days === 1) return "昨天";
+  if (days < 30) return `${days} 天前`;
+  return formatTime(value);
+}
+
+function sumEntries(items: VaultOrigin[]): number {
+  return items.reduce((total, item) => total + item.entries, 0);
+}
+
+export function RexynVaultPage(): ReactElement {
   const platform = useOptionalPlatform();
-  const [origin, setOrigin] = useState("all");
+  const [section, setSection] = useState<VaultSection>("overview");
   const [origins, setOrigins] = useState<VaultOrigin[]>([]);
   const [entries, setEntries] = useState<VaultEntry[]>([]);
   const [summary, setSummary] = useState<VaultSummary | null>(null);
+  const [projects, setProjects] = useState<PromoteProject[]>([]);
   const [anomalies, setAnomalies] = useState<Anomalies | null>(null);
   const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [detail, setDetail] = useState<VaultEntry | null>(null);
   const [promoteTarget, setPromoteTarget] = useState<VaultEntry | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportTarget, setExportTarget] = useState<{ origin: string; label: string } | null>(null);
   const [purgeOpen, setPurgeOpen] = useState(false);
   const [anomalyOpen, setAnomalyOpen] = useState(false);
 
-  const reload = useCallback(async (scope = origin) => {
+  const reload = useCallback(async () => {
     setError("");
     try {
-      const [summaryPayload, originsPayload, entriesPayload, anomalyPayload] = await Promise.all([
-        bridge<VaultSummary>(`/local/vault/summary?origin=${encodeURIComponent(scope)}`),
-        bridge<{ origins: VaultOrigin[] }>("/local/vault/origins"),
-        bridge<{ entries: VaultEntry[] }>(`/local/vault/entries?origin=${encodeURIComponent(scope)}`),
-        bridge<Anomalies>("/local/vault/anomalies").catch(() => null),
-      ]);
+      const [summaryPayload, originsPayload, entriesPayload, anomalyPayload, projectPayload] =
+        await Promise.all([
+          bridge<VaultSummary>("/local/vault/summary?origin=all"),
+          bridge<{ origins: VaultOrigin[] }>("/local/vault/origins"),
+          bridge<{ entries: VaultEntry[] }>("/local/vault/entries?origin=all"),
+          bridge<Anomalies>("/local/vault/anomalies").catch(() => null),
+          bridge<{ projects: PromoteProject[] }>("/api/projects").catch(() => ({ projects: [] })),
+        ]);
       setSummary(summaryPayload);
       setOrigins(originsPayload.origins ?? []);
       setEntries(entriesPayload.entries ?? []);
       setAnomalies(anomalyPayload);
+      setProjects(projectPayload.projects ?? []);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
       setLoading(false);
     }
-  }, [origin]);
+  }, []);
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
-  const filtered = useMemo(() => {
+  const groups = useMemo(() => {
+    const byName = (a: VaultOrigin, b: VaultOrigin) => originLabel(a).localeCompare(originLabel(b));
+    return {
+      device: origins.find((item) => item.kind === "device"),
+      projects: origins.filter((item) => item.kind === "project").sort(byName),
+      sessions: origins
+        .filter((item) => item.kind === "session")
+        .sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? "")),
+      unassigned: origins
+        .filter((item) => item.kind === "unassigned")
+        .sort((a, b) =>
+          (a.archivedAt ?? a.lastAt ?? "").localeCompare(b.archivedAt ?? b.lastAt ?? ""),
+        ),
+    };
+  }, [origins]);
+
+  const entriesByOrigin = useMemo(() => {
+    const map = new Map<string, VaultEntry[]>();
+    for (const entry of entries) {
+      const key = entryOriginKey(entry);
+      const list = map.get(key);
+      if (list) list.push(entry);
+      else map.set(key, [entry]);
+    }
+    return map;
+  }, [entries]);
+
+  // 分区内的选中项是派生值：选中项失效（被清理、切了分区）时立即回落到第一个，
+  // 避免切换瞬间右侧还显示上一个分区的条目。
+  const sectionOrigins = useMemo(() => {
+    if (section === "device") return groups.device ? [groups.device] : [];
+    if (section === "projects") return groups.projects;
+    if (section === "sessions") return groups.sessions;
+    if (section === "unassigned") return groups.unassigned;
+    return [];
+  }, [section, groups]);
+
+  const activeKey = useMemo(() => {
+    if (sectionOrigins.some((item) => originKey(item) === selected)) return selected;
+    return sectionOrigins[0] ? originKey(sectionOrigins[0]) : "";
+  }, [sectionOrigins, selected]);
+
+  const selectedOrigin = useMemo(
+    () => sectionOrigins.find((item) => originKey(item) === activeKey),
+    [sectionOrigins, activeKey],
+  );
+
+  const visibleEntries = useMemo(() => {
+    const list = entriesByOrigin.get(activeKey) ?? [];
     const needle = query.trim().toLowerCase();
-    if (!needle) return entries;
-    return entries.filter(
+    if (!needle) return list;
+    return list.filter(
       (entry) =>
         entry.relPath.toLowerCase().includes(needle) ||
         entry.purpose.toLowerCase().includes(needle) ||
-        (entry.originName ?? "").toLowerCase().includes(needle),
+        entry.kind.toLowerCase().includes(needle),
     );
-  }, [entries, query]);
+  }, [activeKey, entriesByOrigin, query]);
 
-  const groups = useMemo(
+  const totals = useMemo(
     () => ({
-      project: origins.filter((item) => item.kind === "project"),
-      session: origins.filter((item) => item.kind === "session"),
-      unassigned: origins.filter((item) => item.kind === "unassigned"),
-      device: origins.find((item) => item.kind === "device"),
+      device: groups.device?.entries ?? 0,
+      projects: sumEntries(groups.projects),
+      sessions: sumEntries(groups.sessions),
+      unassigned: sumEntries(groups.unassigned),
     }),
-    [origins],
+    [groups],
   );
+
+  const switchSection = useCallback((next: VaultSection) => {
+    setSection(next);
+    setQuery("");
+  }, []);
 
   const runScan = useCallback(
     async (register: boolean) => {
@@ -266,11 +395,15 @@ export function RexynVaultPanel(props: {
       setError("");
       setNotice("");
       try {
-        const scopes = origin === "all" ? origins.map(originKey) : [origin];
+        const scopes = origins.map(originKey);
         const results: ScanResult[] = [];
-        for (const scope of scopes.length ? scopes : ["device"]) {
+        for (const scope of scopes.length ? scopes : ["device:device"]) {
           results.push(
-            await bridge<ScanResult>("/local/vault/scan", "POST", { origin: scope, register, actor: "desktop" }),
+            await bridge<ScanResult>("/local/vault/scan", "POST", {
+              origin: scope,
+              register,
+              actor: "desktop",
+            }),
           );
         }
         const total = results.reduce(
@@ -295,7 +428,7 @@ export function RexynVaultPanel(props: {
         setBusy("");
       }
     },
-    [origin, origins, reload],
+    [origins, reload],
   );
 
   const archiveOrigin = useCallback(
@@ -310,22 +443,23 @@ export function RexynVaultPanel(props: {
       setBusy("archive");
       setError("");
       try {
-        const scope = originKey({ kind: target.originKind, id: target.originId });
+        const scope = entryOriginKey(target);
         const result = await bridge<{ moved: number }>("/local/vault/archive", "POST", {
           origin: scope,
           actor: "desktop",
         });
         setNotice(`已转入「未归属」：${result.moved} 条；文件未被删除`);
         setDetail(null);
-        setOrigin("all");
-        await reload("all");
+        setSelected(`unassigned:${target.originId}`);
+        switchSection("unassigned");
+        await reload();
       } catch (cause) {
         setError(errorText(cause));
       } finally {
         setBusy("");
       }
     },
-    [reload],
+    [reload, switchSection],
   );
 
   const promoteOrigin = useCallback(
@@ -333,7 +467,7 @@ export function RexynVaultPanel(props: {
       setBusy("promote");
       setError("");
       try {
-        const from = originKey({ kind: target.originKind, id: target.originId });
+        const from = entryOriginKey(target);
         const result = await bridge<{ moved: number }>("/local/vault/promote", "POST", {
           from,
           to: `project:${project.id}`,
@@ -342,8 +476,9 @@ export function RexynVaultPanel(props: {
         const label = projectLabel(project);
         setNotice(`已把 ${result.moved} 条归入「${label}」；文件与引用路径已同步移动`);
         setDetail(null);
-        setOrigin(`project:${project.id}`);
-        await reload(`project:${project.id}`);
+        setSection("projects");
+        setSelected(`project:${project.id}`);
+        await reload();
       } catch (cause) {
         setError(errorText(cause));
       } finally {
@@ -363,23 +498,23 @@ export function RexynVaultPanel(props: {
       setBusy("purge");
       setError("");
       try {
-        const result = await bridge<{ origins: string[]; entries: number; files: number; bytes: number }>(
-          "/local/vault/purge",
-          "POST",
-          {
-            origin: scope ? originKey(scope) : "all",
-            older_than_days: RETENTION_DAYS,
-            confirm: true,
-            actor: "desktop",
-          },
-        );
+        const result = await bridge<{
+          origins: string[];
+          entries: number;
+          files: number;
+          bytes: number;
+        }>("/local/vault/purge", "POST", {
+          origin: scope ? originKey(scope) : "all",
+          older_than_days: RETENTION_DAYS,
+          confirm: true,
+          actor: "desktop",
+        });
         setNotice(
           `已清理 ${result.origins.length} 个未归属范围、${result.entries} 条（${formatBytes(result.bytes)}）`,
         );
         setPurgeOpen(false);
         setDetail(null);
-        setOrigin("all");
-        await reload("all");
+        await reload();
       } catch (cause) {
         setError(errorText(cause));
       } finally {
@@ -431,198 +566,238 @@ export function RexynVaultPanel(props: {
     void window.rexyn?.revealPath?.(target);
   }, []);
 
+  const openExport = useCallback((origin: string, label: string) => {
+    setExportTarget({ origin, label });
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-foreground-subtle">
+        正在读取凭据保险箱…
+      </div>
+    );
+  }
+
+  const sectionCounts: Record<VaultSection, number> = {
+    overview: summary?.counts.total ?? 0,
+    device: totals.device,
+    sessions: totals.sessions,
+    projects: totals.projects,
+    unassigned: totals.unassigned,
+  };
+
   return (
-    <div className="space-y-3">
-      <Panel
-        title="凭据保险箱"
-        description="Rexyn 产生的凭据、密钥与产物都收在这里：按归属查看，按需导出。内容默认不下发给模型。"
-        actions={
-          <div className="flex flex-wrap items-center gap-1.5">
-            {anomalyCount(anomalies) > 0 ? (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setAnomalyOpen(true)}>
-                <AlertTriangle className="size-3.5 text-warning" />
-                异常 {anomalyCount(anomalies)}
-              </Button>
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold text-foreground">凭据保险箱</h1>
+          <p className="mt-1 text-xs leading-relaxed text-foreground-subtle">
+            Rexyn
+            产生的凭据、密钥与产物统一收在这里。部署项目与独立会话各自分区，内容默认不下发给模型。
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-foreground-subtle">
+            <span className="break-all">
+              库位置 <span className="font-mono">{summary?.root ?? "—"}</span>
+            </span>
+            <span>明文仅存本机（0600）· 不进 git · 不上传</span>
+            <span>上次扫描 {summary?.lastScanAt ? formatTime(summary.lastScanAt) : "—"}</span>
+            {summary?.root ? (
+              <button
+                type="button"
+                className="text-primary hover:underline"
+                onClick={() => reveal(summary.root)}
+              >
+                在 Finder 打开
+              </button>
             ) : null}
-            <Button type="button" variant="ghost" size="sm" disabled={Boolean(busy)} onClick={() => void runScan(false)}>
-              <ScanLine className="size-3.5" />
-              {busy === "scan" ? "扫描中…" : "扫描"}
-            </Button>
-            <Button type="button" variant="ghost" size="sm" disabled={Boolean(busy)} onClick={() => void runScan(true)}>
-              登记新文件
-            </Button>
-            <Button type="button" variant="ghost" size="sm" disabled={Boolean(busy)} onClick={() => setExportOpen(true)}>
-              <Download className="size-3.5" />
-              导出
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setPurgeOpen(true)}>
-              <Trash2 className="size-3.5" />
-              清理
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => void reload()}>
-              <RefreshCw className="size-3.5" />
-              刷新
-            </Button>
           </div>
-        }
-      >
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Stat label="条目" value={String(summary?.counts.total ?? 0)} hint="当前筛选范围" />
-          <Stat label="凭据" value={String(summary?.counts.secrets ?? 0)} hint="secret 与禁止导出" />
-          <Stat label="仅元数据" value={String(summary?.counts.metadataOnly ?? 0)} hint="Agent 只能看用途" />
-          <Stat label="AI 可读" value={String(summary?.counts.full ?? 0)} hint="日志、笔记、产物" />
         </div>
-
-        {error ? <Notice tone="error">{error}</Notice> : null}
-        {notice ? <Notice tone="ok">{notice}</Notice> : null}
-
-        <div className="mt-3 grid gap-3 lg:grid-cols-[210px_minmax(0,1fr)]">
-          <aside className="space-y-2">
-            <OriginRow
-              active={origin === "all"}
-              label="全部"
-              count={origins.reduce((sum, item) => sum + item.entries, 0)}
-              onSelect={() => setOrigin("all")}
-            />
-            {groups.device ? (
-              <OriginRow
-                active={origin === originKey(groups.device)}
-                label="本机"
-                count={groups.device.entries}
-                hint="设备级：云 API 密钥、审批密钥"
-                onSelect={() => setOrigin(originKey(groups.device as VaultOrigin))}
-              />
-            ) : null}
-            <OriginGroup
-              title="部署项目"
-              empty="还没有项目凭据"
-              items={groups.project}
-              origin={origin}
-              onSelect={setOrigin}
-            />
-            <OriginGroup
-              title="独立会话"
-              empty="独立会话部署后会出现在这里"
-              items={groups.session}
-              origin={origin}
-              onSelect={setOrigin}
-            />
-            <OriginGroup
-              title="未归属"
-              empty="没有待认领的条目"
-              items={groups.unassigned}
-              origin={origin}
-              onSelect={setOrigin}
-              hint={(item) => {
-                const left = retentionLeft(item);
-                if (left == null) return "归档后保留 " + RETENTION_DAYS + " 天";
-                return left > 0 ? `还剩 ${left} 天可认领` : "已到期，可清理";
-              }}
-            />
-            {groups.unassigned.length ? (
-              <button
-                type="button"
-                onClick={() => setPurgeOpen(true)}
-                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-foreground-subtle transition-colors hover:bg-muted/60 hover:text-destructive"
-              >
-                <Trash2 className="size-3" />
-                清理已到期条目…
-              </button>
-            ) : null}
-            <div className="rounded-lg border border-border bg-background px-2.5 py-2 text-[11px] leading-relaxed text-foreground-subtle">
-              <div className="font-medium text-foreground">库位置</div>
-              <div className="mt-0.5 break-all font-mono">{summary?.root ?? "…"}</div>
-              {summary?.lastScanAt ? <div className="mt-1">上次扫描 {formatTime(summary.lastScanAt)}</div> : null}
-            </div>
-          </aside>
-
-          <section className="min-w-0">
-            <div className="mb-2 flex items-center gap-2">
-              <div className="relative min-w-0 flex-1">
-                <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-foreground-subtle" />
-                <Input
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="按路径、用途或归属搜索"
-                  className="h-8 pl-7 text-xs"
-                />
-              </div>
-              <span className="shrink-0 text-[11px] text-foreground-subtle">{filtered.length} 条</span>
-            </div>
-
-            {loading ? (
-              <Empty>正在读取保险箱…</Empty>
-            ) : filtered.length === 0 ? (
-              <Empty>
-                {entries.length === 0
-                  ? "这个范围还没有条目。部署 kkRepo 或采购主机后，凭据会自动收进来；也可以先「登记新文件」把已有文件收编。"
-                  : "没有匹配的条目。"}
-              </Empty>
-            ) : (
-              <div className="max-h-[460px] overflow-auto rounded-lg border border-border">
-                <table className="w-full border-collapse">
-                  <thead className="sticky top-0 bg-surface">
-                    <tr>
-                      {origin === "all" ? <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>归属</th> : null}
-                      <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>路径 / 用途</th>
-                      <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>类型</th>
-                      <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>敏感度</th>
-                      <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>时间</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filtered.map((entry) => (
-                      <tr
-                        key={entry.id}
-                        className="cursor-pointer border-t border-border/60 hover:bg-muted/40"
-                        onClick={() => setDetail(entry)}
-                      >
-                        {origin === "all" ? (
-                          <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
-                            <OriginBadge entry={entry} />
-                          </td>
-                        ) : null}
-                        <td className={cn(TABLE_CELL, "px-2 py-1.5")}>
-                          <div className="break-all font-mono text-[11px] text-foreground">{entry.relPath}</div>
-                          <div className="mt-0.5 line-clamp-1 text-[11px] text-foreground-subtle">{entry.purpose}</div>
-                        </td>
-                        <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
-                          {KIND_LABEL[entry.kind] ?? entry.kind}
-                        </td>
-                        <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
-                          <SensitivityBadge entry={entry} />
-                        </td>
-                        <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5 text-[11px]")}>
-                          {formatTime(entry.createdAt)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {anomalyCount(anomalies) > 0 ? (
-              <button
-                type="button"
-                onClick={() => setAnomalyOpen(true)}
-                className="mt-2 flex w-full items-start gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-left text-[11px] text-amber-700 transition-colors hover:bg-amber-500/15"
-              >
-                <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
-                <span className="min-w-0 flex-1">
-                  <span className="font-medium">最近一次扫描有 {anomalyCount(anomalies)} 项待处理</span>
-                  <span className="mt-0.5 block">
-                    未登记 {anomalies?.totals.untracked ?? 0} · 已修改 {anomalies?.totals.modified ?? 0} · 失联{" "}
-                    {anomalies?.totals.missing ?? 0} · 软链 {anomalies?.totals.symlinks ?? 0}
-                    {anomalies?.totals.tooLarge ? ` · 超大 ${anomalies.totals.tooLarge}` : ""}
-                  </span>
-                </span>
-                <span className="shrink-0 text-amber-700">处理…</span>
-              </button>
-            ) : null}
-          </section>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {anomalyCount(anomalies) > 0 ? (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setAnomalyOpen(true)}>
+              <AlertTriangle className="size-3.5 text-warning" />
+              异常 {anomalyCount(anomalies)}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={Boolean(busy)}
+            onClick={() => void runScan(false)}
+          >
+            <ScanLine className="size-3.5" />
+            {busy === "scan" ? "扫描中…" : "扫描"}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={Boolean(busy)}
+            onClick={() => void runScan(true)}
+          >
+            登记新文件
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={Boolean(busy)}
+            onClick={() => openExport("all", "全部归属")}
+          >
+            <Download className="size-3.5" />
+            导出
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setPurgeOpen(true)}>
+            <Trash2 className="size-3.5" />
+            清理
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void reload()}>
+            <RefreshCw className="size-3.5" />
+            刷新
+          </Button>
         </div>
-      </Panel>
+      </header>
+
+      <div className="flex flex-wrap gap-1" role="tablist" aria-label="凭据归属分区">
+        {SECTIONS.map((item) => (
+          <Button
+            key={item.id}
+            variant="ghost"
+            size="sm"
+            role="tab"
+            aria-selected={section === item.id}
+            className={cn(section === item.id && "bg-selected text-foreground")}
+            onClick={() => switchSection(item.id)}
+          >
+            {item.label}
+            <span className="ml-1 text-[10px] tabular-nums text-foreground-subtle">
+              {sectionCounts[item.id]}
+            </span>
+          </Button>
+        ))}
+      </div>
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      {notice ? <Notice tone="ok">{notice}</Notice> : null}
+
+      {section === "overview" ? (
+        <OverviewSection
+          summary={summary}
+          device={groups.device}
+          projects={groups.projects}
+          sessions={groups.sessions}
+          unassigned={groups.unassigned}
+          onOpen={(next, origin) => {
+            switchSection(next);
+            if (origin) setSelected(origin);
+          }}
+        />
+      ) : null}
+
+      {section === "device" ? (
+        <ScopedSection
+          sectionCopy={SECTION_COPY.device}
+          items={groups.device ? [groups.device] : []}
+          selected={activeKey}
+          onSelect={setSelected}
+          origin={selectedOrigin}
+          entries={visibleEntries}
+          query={query}
+          onQuery={setQuery}
+          busy={Boolean(busy)}
+          onEntry={setDetail}
+          onExport={() => openExport(activeKey, "本机")}
+          emptyItems="本机还没有凭据。"
+        />
+      ) : null}
+
+      {section === "sessions" ? (
+        <ScopedSection
+          sectionCopy={SECTION_COPY.sessions}
+          items={groups.sessions}
+          selected={activeKey}
+          onSelect={setSelected}
+          origin={selectedOrigin}
+          entries={visibleEntries}
+          query={query}
+          onQuery={setQuery}
+          busy={Boolean(busy)}
+          onEntry={setDetail}
+          onExport={() =>
+            openExport(
+              activeKey,
+              selectedOrigin ? `会话 · ${originLabel(selectedOrigin)}` : "独立会话",
+            )
+          }
+          hint={(item) => `${item.entries} 条 · ${relativeTime(item.lastAt)}`}
+          emptyItems={SECTION_COPY.sessions.empty}
+        />
+      ) : null}
+
+      {section === "projects" ? (
+        <ScopedSection
+          sectionCopy={SECTION_COPY.projects}
+          items={groups.projects}
+          selected={activeKey}
+          onSelect={setSelected}
+          origin={selectedOrigin}
+          entries={visibleEntries}
+          query={query}
+          onQuery={setQuery}
+          busy={Boolean(busy)}
+          onEntry={setDetail}
+          onExport={() =>
+            openExport(
+              activeKey,
+              selectedOrigin ? `项目 · ${originLabel(selectedOrigin)}` : "部署项目",
+            )
+          }
+          hint={(item) => `${item.entries} 条 · ${item.secrets} 凭据`}
+          emptyItems={SECTION_COPY.projects.empty}
+        />
+      ) : null}
+
+      {section === "unassigned" ? (
+        <ScopedSection
+          sectionCopy={SECTION_COPY.unassigned}
+          items={groups.unassigned}
+          selected={activeKey}
+          onSelect={setSelected}
+          origin={selectedOrigin}
+          entries={visibleEntries}
+          query={query}
+          onQuery={setQuery}
+          busy={Boolean(busy)}
+          onEntry={setDetail}
+          onExport={() =>
+            openExport(
+              activeKey,
+              selectedOrigin ? `未归属 · ${originLabel(selectedOrigin)}` : "未归属",
+            )
+          }
+          hint={(item) => {
+            const left = retentionLeft(item);
+            return left == null
+              ? `${item.entries} 条`
+              : left > 0
+                ? `${item.entries} 条 · 还剩 ${left} 天`
+                : `${item.entries} 条 · 已到期`;
+          }}
+          emptyItems={SECTION_COPY.unassigned.empty}
+          extra={
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-destructive hover:text-destructive"
+              onClick={() => setPurgeOpen(true)}
+            >
+              清理已到期…
+            </Button>
+          }
+        />
+      ) : null}
 
       <EntryDialog
         entry={detail}
@@ -633,7 +808,13 @@ export function RexynVaultPanel(props: {
           setPromoteTarget(entry);
         }}
         onPurge={(entry) =>
-          void purge({ kind: entry.originKind, id: entry.originId, entries: 0, secrets: 0, name: entry.originName })
+          void purge({
+            kind: entry.originKind,
+            id: entry.originId,
+            entries: 0,
+            secrets: 0,
+            name: entry.originName,
+          })
         }
         onReveal={reveal}
         busy={Boolean(busy)}
@@ -641,7 +822,7 @@ export function RexynVaultPanel(props: {
 
       <PromoteDialog
         entry={promoteTarget}
-        projects={props.projects ?? []}
+        projects={projects}
         busy={busy === "promote"}
         onClose={() => setPromoteTarget(null)}
         onConfirm={(project) => {
@@ -671,23 +852,16 @@ export function RexynVaultPanel(props: {
       />
 
       <ExportDialog
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        origin={origin}
-        originLabel={
-          origin === "all"
-            ? "全部"
-            : (() => {
-                const found = origins.find((item) => originKey(item) === origin);
-                return found ? originLabel(found) : origin;
-              })()
-        }
+        open={Boolean(exportTarget)}
+        origin={exportTarget?.origin ?? "all"}
+        originLabel={exportTarget?.label ?? "全部归属"}
         backupDir={summary?.settings.backupDir ?? ""}
         platform={platform}
+        onClose={() => setExportTarget(null)}
         onBackupDirChanged={() => void reload()}
         onDone={(result) => {
           setNotice(`已导出 ${result.entries} 条到 ${result.path}`);
-          setExportOpen(false);
+          setExportTarget(null);
           void reload();
         }}
         onError={setError}
@@ -696,75 +870,335 @@ export function RexynVaultPanel(props: {
   );
 }
 
+/**
+ * 概览：只给全局计数和两个入口列表，不把项目/会话条目混在同一张表里。
+ * 想真正处理凭据时点进对应分区，那里才有筛选、导出与逐条操作。
+ */
+function OverviewSection(props: {
+  summary: VaultSummary | null;
+  device?: VaultOrigin;
+  projects: VaultOrigin[];
+  sessions: VaultOrigin[];
+  unassigned: VaultOrigin[];
+  onOpen: (section: VaultSection, origin?: string) => void;
+}): ReactElement {
+  const counts = props.summary?.counts;
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label="条目" value={String(counts?.total ?? 0)} hint="全部归属" />
+        <Stat label="凭据" value={String(counts?.secrets ?? 0)} hint="secret 与禁止导出" />
+        <Stat label="仅元数据" value={String(counts?.metadataOnly ?? 0)} hint="Agent 只能看用途" />
+        <Stat label="AI 可读" value={String(counts?.full ?? 0)} hint="日志、笔记、产物" />
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <Panel
+          title="部署项目"
+          description="每个项目独立分区；同名文件互不覆盖。"
+          actions={
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => props.onOpen("projects")}
+            >
+              管理…
+            </Button>
+          }
+        >
+          {props.projects.length === 0 ? (
+            <Empty>还没有项目凭据。</Empty>
+          ) : (
+            <div className="space-y-0.5">
+              {props.projects.slice(0, 6).map((item) => (
+                <OriginRow
+                  key={originKey(item)}
+                  origin={item}
+                  meta={`${item.entries} 条 · ${item.secrets} 凭据`}
+                  onClick={() => props.onOpen("projects", originKey(item))}
+                />
+              ))}
+              {props.projects.length > 6 ? (
+                <div className="px-2 pt-1 text-[11px] text-foreground-subtle">
+                  …另有 {props.projects.length - 6} 个项目
+                </div>
+              ) : null}
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="独立会话"
+          description="按会话工作区分区；删除会话后条目转未归属，保留 30 天。"
+          actions={
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => props.onOpen("sessions")}
+            >
+              管理…
+            </Button>
+          }
+        >
+          {props.sessions.length === 0 ? (
+            <Empty>独立会话还没有产生凭据。</Empty>
+          ) : (
+            <div className="space-y-0.5">
+              {props.sessions.slice(0, 6).map((item) => (
+                <OriginRow
+                  key={originKey(item)}
+                  origin={item}
+                  meta={`${item.entries} 条 · ${relativeTime(item.lastAt)}`}
+                  onClick={() => props.onOpen("sessions", originKey(item))}
+                />
+              ))}
+              {props.sessions.length > 6 ? (
+                <div className="px-2 pt-1 text-[11px] text-foreground-subtle">
+                  …另有 {props.sessions.length - 6} 个会话
+                </div>
+              ) : null}
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <Panel
+          title="本机"
+          description="设备级：云 API 密钥引用、部署产出。"
+          actions={
+            <Button type="button" variant="ghost" size="sm" onClick={() => props.onOpen("device")}>
+              查看…
+            </Button>
+          }
+        >
+          {props.device ? (
+            <OriginRow
+              origin={props.device}
+              meta={`${props.device.entries} 条 · ${props.device.secrets} 凭据`}
+              onClick={() => props.onOpen("device", originKey(props.device as VaultOrigin))}
+            />
+          ) : (
+            <Empty>本机还没有凭据。</Empty>
+          )}
+        </Panel>
+
+        <Panel
+          title="未归属"
+          description="会话删除后保留的凭据，可归入项目或到期清理。"
+          actions={
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => props.onOpen("unassigned")}
+            >
+              查看…
+            </Button>
+          }
+        >
+          {props.unassigned.length === 0 ? (
+            <Empty>没有待认领的条目。</Empty>
+          ) : (
+            <div className="space-y-0.5">
+              {props.unassigned.slice(0, 4).map((item) => {
+                const left = retentionLeft(item);
+                return (
+                  <OriginRow
+                    key={originKey(item)}
+                    origin={item}
+                    meta={`${item.entries} 条 · ${left == null ? "归档时间未知" : left > 0 ? `还剩 ${left} 天` : "已到期"}`}
+                    onClick={() => props.onOpen("unassigned", originKey(item))}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </Panel>
+      </div>
+    </>
+  );
+}
+
+function ScopedSection(props: {
+  sectionCopy: { title: string; description: string; empty: string };
+  items: VaultOrigin[];
+  selected: string;
+  onSelect: (key: string) => void;
+  origin?: VaultOrigin;
+  entries: VaultEntry[];
+  query: string;
+  onQuery: (value: string) => void;
+  busy: boolean;
+  onEntry: (entry: VaultEntry) => void;
+  onExport: () => void;
+  hint?: (origin: VaultOrigin) => string;
+  emptyItems: string;
+  extra?: ReactElement;
+}): ReactElement {
+  return (
+    <Panel
+      title={props.sectionCopy.title}
+      description={props.sectionCopy.description}
+      actions={
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="relative w-52">
+            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-foreground-subtle" />
+            <Input
+              value={props.query}
+              onChange={(event) => props.onQuery(event.target.value)}
+              placeholder="按路径、用途或类型搜索"
+              className="h-8 pl-7 text-xs"
+            />
+          </div>
+          {props.extra}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={props.busy || !props.origin}
+            onClick={props.onExport}
+          >
+            <Download className="size-3.5" />
+            导出此范围
+          </Button>
+        </div>
+      }
+    >
+      {props.items.length === 0 ? (
+        <Empty>{props.emptyItems}</Empty>
+      ) : (
+        <div className="grid gap-3 lg:grid-cols-[240px_minmax(0,1fr)]">
+          <aside className="max-h-[440px] space-y-0.5 overflow-auto rounded-lg border border-border bg-background p-1">
+            {props.items.map((item) => (
+              <OriginRow
+                key={originKey(item)}
+                origin={item}
+                active={props.selected === originKey(item)}
+                meta={props.hint ? props.hint(item) : `${item.entries} 条`}
+                onClick={() => props.onSelect(originKey(item))}
+              />
+            ))}
+          </aside>
+
+          <section className="min-w-0">
+            {props.origin ? (
+              <>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium text-foreground">
+                      {originLabel(props.origin)}
+                    </div>
+                    <div className="mt-0.5 break-all font-mono text-[10px] text-foreground-subtle">
+                      {props.origin.path || originKey(props.origin)}
+                    </div>
+                  </div>
+                  <Badge variant="outline" className="text-[10px]">
+                    {props.origin.entries} 条 · {props.origin.secrets} 凭据
+                  </Badge>
+                  {props.origin.kind === "unassigned" ? (
+                    <Badge variant="outline" className="border-warning/40 text-[10px] text-warning">
+                      {(() => {
+                        const left = retentionLeft(props.origin);
+                        return left == null
+                          ? "保留期未知"
+                          : left > 0
+                            ? `还剩 ${left} 天`
+                            : "已到期";
+                      })()}
+                    </Badge>
+                  ) : null}
+                </div>
+                {props.entries.length === 0 ? (
+                  <Empty>{props.query ? "没有匹配的条目。" : "这个范围还没有条目。"}</Empty>
+                ) : (
+                  <EntryTable entries={props.entries} onSelect={props.onEntry} />
+                )}
+              </>
+            ) : (
+              <Empty>{props.emptyItems}</Empty>
+            )}
+          </section>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 function OriginRow(props: {
-  active: boolean;
-  label: string;
-  count: number;
-  hint?: string;
-  onSelect: () => void;
+  origin: VaultOrigin;
+  meta: string;
+  active?: boolean;
+  onClick: () => void;
 }): ReactElement {
   return (
     <button
       type="button"
-      onClick={props.onSelect}
+      onClick={props.onClick}
       className={cn(
-        "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
-        props.active ? "bg-selected text-foreground" : "text-foreground-subtle hover:bg-muted/60 hover:text-foreground",
+        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+        props.active
+          ? "bg-selected text-foreground"
+          : "text-foreground-subtle hover:bg-muted/60 hover:text-foreground",
       )}
       aria-pressed={props.active}
     >
-      <span className="min-w-0 flex-1 truncate">
-        {props.label}
-        {props.hint ? <span className="mt-0.5 block text-[10px] text-foreground-subtle">{props.hint}</span> : null}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{originLabel(props.origin)}</span>
+        <span className="mt-0.5 block truncate text-[10px] text-foreground-subtle">
+          {props.meta}
+        </span>
       </span>
-      <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums">{props.count}</span>
     </button>
   );
 }
 
-function OriginGroup(props: {
-  title: string;
-  empty: string;
-  items: VaultOrigin[];
-  origin: string;
-  onSelect: (key: string) => void;
-  hint?: (item: VaultOrigin) => string | undefined;
+function EntryTable(props: {
+  entries: VaultEntry[];
+  onSelect: (entry: VaultEntry) => void;
 }): ReactElement {
   return (
-    <div className="space-y-0.5">
-      <div className="px-2 pt-1 text-[10px] font-medium uppercase tracking-wide text-foreground-subtle">
-        {props.title}
-      </div>
-      {props.items.length === 0 ? (
-        <div className="px-2 pb-1 text-[11px] text-foreground-subtle">{props.empty}</div>
-      ) : (
-        props.items.map((item) => (
-          <OriginRow
-            key={originKey(item)}
-            active={props.origin === originKey(item)}
-            label={originLabel(item)}
-            count={item.entries}
-            hint={props.hint?.(item)}
-            onSelect={() => props.onSelect(originKey(item))}
-          />
-        ))
-      )}
+    <div className="max-h-[440px] overflow-auto rounded-lg border border-border">
+      <table className="w-full border-collapse">
+        <thead className="sticky top-0 bg-surface">
+          <tr>
+            <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>路径 / 用途</th>
+            <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>类型</th>
+            <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>敏感度</th>
+            <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>时间</th>
+          </tr>
+        </thead>
+        <tbody>
+          {props.entries.map((entry) => (
+            <tr
+              key={entry.id}
+              className="cursor-pointer border-t border-border/60 hover:bg-muted/40"
+              onClick={() => props.onSelect(entry)}
+            >
+              <td className={cn(TABLE_CELL, "px-2 py-1.5")}>
+                <div className="break-all font-mono text-[11px] text-foreground">
+                  {entry.relPath}
+                </div>
+                <div className="mt-0.5 line-clamp-1 text-[11px] text-foreground-subtle">
+                  {entry.purpose}
+                </div>
+              </td>
+              <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
+                {KIND_LABEL[entry.kind] ?? entry.kind}
+              </td>
+              <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
+                <SensitivityBadge entry={entry} />
+              </td>
+              <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5 text-[11px]")}>
+                {formatTime(entry.createdAt)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
-  );
-}
-
-function OriginBadge(props: { entry: VaultEntry }): ReactElement {
-  const kind = ORIGIN_KIND_LABEL[props.entry.originKind] ?? props.entry.originKind;
-  const name = props.entry.originName || props.entry.originId;
-  return (
-    <span className="inline-flex items-center gap-1">
-      <Badge variant="outline" className="text-[10px]">
-        {kind}
-      </Badge>
-      <span className="max-w-[9rem] truncate text-[11px] text-foreground-subtle" title={props.entry.originPath}>
-        {name}
-      </span>
-    </span>
   );
 }
 
@@ -846,9 +1280,12 @@ function EntryDialog(props: {
         <dl className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-xs">
           <dt className="text-foreground-subtle">归属</dt>
           <dd className="col-span-2">
-            {ORIGIN_KIND_LABEL[entry.originKind] ?? entry.originKind} · {entry.originName || entry.originId}
+            {ORIGIN_KIND_LABEL[entry.originKind] ?? entry.originKind} ·{" "}
+            {entry.originName || entry.originId}
             {entry.originPath ? (
-              <span className="ml-2 font-mono text-[10px] text-foreground-subtle">{entry.originPath}</span>
+              <span className="ml-2 font-mono text-[10px] text-foreground-subtle">
+                {entry.originPath}
+              </span>
             ) : null}
           </dd>
           <dt className="text-foreground-subtle">路径</dt>
@@ -862,12 +1299,15 @@ function EntryDialog(props: {
           </dd>
           <dt className="text-foreground-subtle">大小 / 权限</dt>
           <dd className="col-span-2">
-            {formatBytes(entry.sizeBytes)} · {entry.fileMode || "—"} {entry.regenerable ? "· 可重建" : "· 不可重建"}
+            {formatBytes(entry.sizeBytes)} · {entry.fileMode || "—"}{" "}
+            {entry.regenerable ? "· 可重建" : "· 不可重建"}
           </dd>
           <dt className="text-foreground-subtle">来源</dt>
           <dd className="col-span-2">
             {entry.sceneAction || "—"}
-            {entry.scenePlanId ? <span className="ml-2 font-mono text-[10px]">{entry.scenePlanId}</span> : null}
+            {entry.scenePlanId ? (
+              <span className="ml-2 font-mono text-[10px]">{entry.scenePlanId}</span>
+            ) : null}
             <span className="ml-2 text-foreground-subtle">{formatTime(entry.createdAt)}</span>
           </dd>
           {entry.archivedAt ? (
@@ -875,7 +1315,9 @@ function EntryDialog(props: {
               <dt className="text-foreground-subtle">归档</dt>
               <dd className="col-span-2">
                 {formatTime(entry.archivedAt)}
-                <span className="ml-2 text-foreground-subtle">保留 {RETENTION_DAYS} 天，可归入项目或清理</span>
+                <span className="ml-2 text-foreground-subtle">
+                  保留 {RETENTION_DAYS} 天，可归入项目或清理
+                </span>
               </dd>
             </>
           ) : null}
@@ -900,7 +1342,13 @@ function EntryDialog(props: {
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void reveal()}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => void reveal()}
+            >
               {busy ? "读取中…" : revealed ? "重新读取" : "查看内容"}
             </Button>
             {entry.externalPath ? (
@@ -1051,8 +1499,16 @@ function ExportDialog(props: {
           <div>
             <div className="text-foreground-subtle">备份目录</div>
             <div className="mt-0.5 flex items-center gap-2">
-              <span className="min-w-0 flex-1 break-all font-mono text-[11px]">{dir || "（未设置）"}</span>
-              <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void chooseDir()}>
+              <span className="min-w-0 flex-1 break-all font-mono text-[11px]">
+                {dir || "（未设置）"}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void chooseDir()}
+              >
                 <FolderOpen className="size-3.5" />
                 更改
               </Button>
@@ -1068,7 +1524,12 @@ function ExportDialog(props: {
 
         <div className="flex items-center justify-end gap-1.5">
           {result ? (
-            <Button type="button" variant="ghost" size="sm" onClick={() => void window.rexyn?.revealPath?.(result.path)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => void window.rexyn?.revealPath?.(result.path)}
+            >
               <FolderOpen className="size-3.5" />
               打开目录
             </Button>
@@ -1076,7 +1537,12 @@ function ExportDialog(props: {
           <Button type="button" variant="outline" size="sm" onClick={props.onClose}>
             关闭
           </Button>
-          <Button type="button" size="sm" disabled={busy || Boolean(result)} onClick={() => void runExport()}>
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || Boolean(result)}
+            onClick={() => void runExport()}
+          >
             {busy ? "导出中…" : "开始导出"}
           </Button>
         </div>
@@ -1117,7 +1583,8 @@ function PromoteDialog(props: {
             归入部署项目
           </DialogTitle>
           <DialogDescription>
-            「{entry.originName || entry.originId}」下的全部条目会一起迁移到所选项目，文件随之移动，引用路径同步更新。
+            「{entry.originName || entry.originId}
+            」下的全部条目会一起迁移到所选项目，文件随之移动，引用路径同步更新。
           </DialogDescription>
         </DialogHeader>
 
@@ -1125,15 +1592,20 @@ function PromoteDialog(props: {
           <div className="rounded-lg border border-border bg-background px-3 py-2">
             <div className="text-[11px] text-foreground-subtle">来源</div>
             <div className="mt-0.5">
-              {ORIGIN_KIND_LABEL[entry.originKind] ?? entry.originKind} · {entry.originName || entry.originId}
+              {ORIGIN_KIND_LABEL[entry.originKind] ?? entry.originKind} ·{" "}
+              {entry.originName || entry.originId}
             </div>
             {entry.originPath ? (
-              <div className="mt-0.5 break-all font-mono text-[10px] text-foreground-subtle">{entry.originPath}</div>
+              <div className="mt-0.5 break-all font-mono text-[10px] text-foreground-subtle">
+                {entry.originPath}
+              </div>
             ) : null}
           </div>
 
           {props.projects.length === 0 ? (
-            <Notice tone="error">还没有部署项目。先在「RexynOps → 项目」创建项目，再回来认领这些凭据。</Notice>
+            <Notice tone="error">
+              还没有部署项目。先在「RexynOps → 项目」创建项目，再回来认领这些凭据。
+            </Notice>
           ) : (
             <Field label="目标项目" hint="迁移后可以在该项目的「凭据保险箱」视图里看到这些条目。">
               <select
@@ -1198,7 +1670,8 @@ function PurgeDialog(props: {
             清理未归属凭据
           </DialogTitle>
           <DialogDescription>
-            会话删除后凭据会转入「未归属」并保留 {RETENTION_DAYS} 天。清理会永久删除文件，不可恢复；建议先导出备份。
+            会话删除后凭据会转入「未归属」并保留 {RETENTION_DAYS}{" "}
+            天。清理会永久删除文件，不可恢复；建议先导出备份。
           </DialogDescription>
         </DialogHeader>
 
@@ -1214,7 +1687,8 @@ function PurgeDialog(props: {
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-foreground">{originLabel(item)}</div>
                       <div className="text-[11px] text-foreground-subtle">
-                        {item.entries} 条 · {left == null ? "归档时间未知" : left > 0 ? `还剩 ${left} 天` : "已到期"}
+                        {item.entries} 条 ·{" "}
+                        {left == null ? "归档时间未知" : left > 0 ? `还剩 ${left} 天` : "已到期"}
                       </div>
                     </div>
                     <Button
@@ -1233,7 +1707,8 @@ function PurgeDialog(props: {
             </div>
           )}
           <Notice>
-            到期规则：归档时间超过 {RETENTION_DAYS} 天。批量清理只删除到期范围，未到期的条目会继续保留。
+            到期规则：归档时间超过 {RETENTION_DAYS}{" "}
+            天。批量清理只删除到期范围，未到期的条目会继续保留。
           </Notice>
         </div>
 
@@ -1256,7 +1731,11 @@ function PurgeDialog(props: {
   );
 }
 
-const BUCKETS: { key: keyof Pick<AnomalyOrigin, "untracked" | "modified" | "missing" | "symlinks" | "tooLarge">; label: string; hint: string }[] = [
+const BUCKETS: {
+  key: keyof Pick<AnomalyOrigin, "untracked" | "modified" | "missing" | "symlinks" | "tooLarge">;
+  label: string;
+  hint: string;
+}[] = [
   { key: "untracked", label: "未登记", hint: "文件在库里但索引没有记录，可登记后纳入管理" },
   { key: "modified", label: "已修改", hint: "校验和与登记时不一致；确认是你改的再接受" },
   { key: "missing", label: "失联", hint: "索引有记录但文件不在；确认后可清理索引" },
@@ -1286,7 +1765,8 @@ function AnomalyDialog(props: {
   const absolute = (scope: string, relPath: string): string => {
     if (!props.root) return "";
     const [kind, id] = scope.split(":");
-    const base = kind === "device" ? `${props.root}/origins/device` : `${props.root}/origins/${kind}/${id}`;
+    const base =
+      kind === "device" ? `${props.root}/origins/device` : `${props.root}/origins/${kind}/${id}`;
     return `${base}/${relPath}`;
   };
 
@@ -1310,8 +1790,12 @@ function AnomalyDialog(props: {
             {groups.map((group) => (
               <div key={group.origin} className="rounded-lg border border-border">
                 <div className="flex items-center gap-2 border-b border-border bg-surface px-3 py-1.5">
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground">{group.origin}</span>
-                  <span className="shrink-0 text-[10px] text-foreground-subtle">{formatTime(group.scannedAt)}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground">
+                    {group.origin}
+                  </span>
+                  <span className="shrink-0 text-[10px] text-foreground-subtle">
+                    {formatTime(group.scannedAt)}
+                  </span>
                   {group.untracked.length ? (
                     <Button
                       type="button"
@@ -1330,7 +1814,10 @@ function AnomalyDialog(props: {
                     if (!items.length) return null;
                     return (
                       <div key={bucket.key}>
-                        <div className="text-[11px] font-medium text-foreground-subtle" title={bucket.hint}>
+                        <div
+                          className="text-[11px] font-medium text-foreground-subtle"
+                          title={bucket.hint}
+                        >
                           {bucket.label}（{items.length}）
                         </div>
                         <ul className="mt-0.5 space-y-0.5">
@@ -1361,7 +1848,9 @@ function AnomalyDialog(props: {
                             </li>
                           ))}
                           {items.length > 8 ? (
-                            <li className="text-[11px] text-foreground-subtle">…另有 {items.length - 8} 项</li>
+                            <li className="text-[11px] text-foreground-subtle">
+                              …另有 {items.length - 8} 项
+                            </li>
                           ) : null}
                         </ul>
                       </div>

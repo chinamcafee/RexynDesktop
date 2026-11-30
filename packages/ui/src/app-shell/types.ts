@@ -218,7 +218,7 @@ export interface GitChangeSummary {
   removed: number;
 }
 
-export type WorkspaceMainView = "chat" | "automations" | "plugin-store" | "rexyn";
+export type WorkspaceMainView = "chat" | "automations" | "plugin-store" | "rexyn" | "vault";
 
 export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackService"> {
   workspaceReadOnlyReason?: string;
@@ -241,10 +241,6 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   handleOpenRexynOps: () => void;
   /** 打开 RexynOps 并直接落在凭据保险箱标签。 */
   handleOpenRexynVault: () => void;
-  /** 侧栏要求 Ops 页初始落在哪个标签；空串表示默认标签。 */
-  rexynOpsTab?: string;
-  /** 页内切换标签时回写，让侧栏高亮与当前标签保持一致。 */
-  onRexynOpsTabChange?: (tab: string) => void;
   rexynActive: boolean;
   activeRexynProjectId: string;
   onSelectRexynProject: (project: import("@/rexyn/RexynProjectSections.js").DeploymentProject) => void;

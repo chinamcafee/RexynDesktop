@@ -101,7 +101,7 @@ export function RexynSessionsPanel(props: {
         </ul>
       )}
       <p className="mt-3 text-[11px] leading-relaxed text-foreground-subtle">
-        会话按工作区（也就是该项目的文件保险箱目录）归档；换项目不会再出现「无归属」的对话。
+        会话按项目工作区归档；凭据另有独立分区，在「凭据保险箱 → 部署项目」里查看。
       </p>
     </Panel>
   );

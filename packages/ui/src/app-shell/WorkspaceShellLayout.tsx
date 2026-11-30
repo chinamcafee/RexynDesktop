@@ -71,6 +71,7 @@ import type {
 import { AutomationsMainBreadcrumbFrame } from "@/settings/AutomationsMainBreadcrumbFrame.js";
 import { PluginStorePage } from "@/settings/PluginStorePage.js";
 import { RexynOpsPage } from "@/rexyn/RexynOpsPage.js";
+import { RexynVaultPage } from "@/rexyn/RexynVaultPanel.js";
 import { RexynProjectComposerMenu } from "@/rexyn/RexynProjectComposerMenu.js";
 import { useDeploymentProjects } from "@/rexyn/useDeploymentProjects.js";
 import { TaskFindDialog } from "@/quickpick/TaskFindDialog.js";
@@ -325,8 +326,6 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleOpenPluginStore,
   handleOpenRexynOps,
   handleOpenRexynVault,
-  rexynOpsTab,
-  onRexynOpsTabChange,
   rexynActive,
   activeRexynProjectId,
   onSelectRexynProject,
@@ -1499,17 +1498,23 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     [activeTaskId, handleOpenDraftPluginUi, showChatMainView],
   );
   const primaryNavigationBack =
-    workspaceMainView === "plugin-store" || workspaceMainView === "rexyn"
+    workspaceMainView === "plugin-store" ||
+    workspaceMainView === "rexyn" ||
+    workspaceMainView === "vault"
       ? showChatMainView
       : handleTaskNavBack;
   const canPrimaryNavigationBack =
-    workspaceMainView === "plugin-store" || workspaceMainView === "rexyn" || canTaskNavBack;
+    workspaceMainView === "plugin-store" ||
+    workspaceMainView === "rexyn" ||
+    workspaceMainView === "vault" ||
+    canTaskNavBack;
   useEffect(() => {
     if (
       isWebRemoteControlShell &&
       (workspaceMainView === "automations" ||
         workspaceMainView === "plugin-store" ||
-        workspaceMainView === "rexyn")
+        workspaceMainView === "rexyn" ||
+        workspaceMainView === "vault")
     ) {
       // 修复原因：手机远控复用桌面 shell 时可能保留上一次主视图状态；
       // 远控不承载 Automations，必须立即回落到 continuous/replayable 边界之外的聊天页。
@@ -2317,7 +2322,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   const shouldRenderMainViewHeader =
     workspaceMainView !== "automations" &&
     workspaceMainView !== "plugin-store" &&
-    workspaceMainView !== "rexyn";
+    workspaceMainView !== "rexyn" &&
+    workspaceMainView !== "vault";
   const shouldRenderWorkspaceHeader =
     shouldRenderMainViewHeader && (activeTaskId !== null || isDesktop);
   // 修复原因：ErrorBoundary resetKeys 的数组如果每次 render 都重新创建，
@@ -2393,7 +2399,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       onOpenRexynOps={handleOpenRexynOps}
       onOpenRexynVault={handleOpenRexynVault}
       rexynActive={rexynActive}
-      rexynVaultActive={Boolean(rexynActive && rexynOpsTab === "vault")}
+      rexynVaultActive={workspaceMainView === "vault"}
       activeRexynProjectId={activeRexynProjectId}
       onSelectRexynProject={onSelectRexynProject}
       onOpenRexynProjectVibe={onOpenRexynProjectVibe}
@@ -3033,13 +3039,16 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                               </div>
                             </AutomationsMainBreadcrumbFrame>
                           </main>
+                        ) : workspaceMainView === "vault" && !isWebRemoteControlShell ? (
+                          <main className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-gutter:stable]">
+                            <RexynVaultPage />
+                          </main>
                         ) : workspaceMainView === "rexyn" && !isWebRemoteControlShell ? (
                           <main className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-gutter:stable]">
                             <RexynOpsPage
                               projectId={activeRexynProjectId}
-                              initialTab={rexynOpsTab}
-                              onTabChange={onRexynOpsTabChange}
                               activeTaskId={activeTaskId ?? undefined}
+                              onOpenVault={handleOpenRexynVault}
                               onStartVibe={onStartRexynVibe}
                               onOpenCreateProject={onOpenCreateRexynProject}
                               onOpenBrowser={onOpenRexynConsole}
