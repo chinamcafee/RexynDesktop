@@ -261,6 +261,22 @@ function retentionLeft(origin: VaultOrigin): number | null {
   return Math.max(0, RETENTION_DAYS - elapsedDays);
 }
 
+/** 归属目录相对库根的位置；device 是 origins/device，其余是 origins/<kind>/<id>。 */
+function originRelativeRoot(origin: { kind: string; id: string }): string {
+  return origin.kind === "device" ? "origins/device" : `origins/${origin.kind}/${origin.id}`;
+}
+
+/** 条目在磁盘上的绝对路径；外部引用直接用自己的路径。 */
+function entryAbsolutePath(vaultRoot: string, entry: VaultEntry): string {
+  if (entry.externalPath) return entry.externalPath;
+  if (!vaultRoot) return "";
+  return `${vaultRoot}/${originRelativeRoot({ kind: entry.originKind, id: entry.originId })}/${entry.relPath}`;
+}
+
+function originAbsolutePath(vaultRoot: string, origin: { kind: string; id: string }): string {
+  return vaultRoot ? `${vaultRoot}/${originRelativeRoot(origin)}` : "";
+}
+
 function relativeTime(value?: string): string {
   if (!value) return "—";
   const ts = new Date(value).getTime();
@@ -570,8 +586,10 @@ export function RexynVaultPage(): ReactElement {
     [reload],
   );
 
-  const reveal = useCallback((target: string) => {
-    void window.rexyn?.revealPath?.(target);
+  const reveal = useCallback(async (target: string) => {
+    if (!target) return;
+    const result = await window.rexyn?.revealPath?.(target);
+    if (result && !result.ok) setError(result.error || "无法在文件管理器中显示这个文件");
   }, []);
 
   const openExport = useCallback((origin: string, label: string) => {
@@ -715,6 +733,8 @@ export function RexynVaultPage(): ReactElement {
           onQuery={setQuery}
           busy={Boolean(busy)}
           onEntry={setDetail}
+          onReveal={reveal}
+          vaultRoot={summary?.root ?? ""}
           onExport={() => openExport(activeKey, "本机")}
           emptyItems="本机还没有凭据。"
         />
@@ -732,6 +752,8 @@ export function RexynVaultPage(): ReactElement {
           onQuery={setQuery}
           busy={Boolean(busy)}
           onEntry={setDetail}
+          onReveal={reveal}
+          vaultRoot={summary?.root ?? ""}
           onExport={() =>
             openExport(
               activeKey,
@@ -775,6 +797,8 @@ export function RexynVaultPage(): ReactElement {
           onQuery={setQuery}
           busy={Boolean(busy)}
           onEntry={setDetail}
+          onReveal={reveal}
+          vaultRoot={summary?.root ?? ""}
           onExport={() =>
             openExport(
               activeKey,
@@ -798,6 +822,8 @@ export function RexynVaultPage(): ReactElement {
           onQuery={setQuery}
           busy={Boolean(busy)}
           onEntry={setDetail}
+          onReveal={reveal}
+          vaultRoot={summary?.root ?? ""}
           onExport={() =>
             openExport(
               activeKey,
@@ -849,6 +875,7 @@ export function RexynVaultPage(): ReactElement {
 
       <EntryDialog
         entry={detail}
+        vaultRoot={summary?.root ?? ""}
         onClose={() => setDetail(null)}
         onArchive={archiveOrigin}
         onAskPromote={(entry) => {
@@ -1081,6 +1108,8 @@ function ScopedSection(props: {
   onQuery: (value: string) => void;
   busy: boolean;
   onEntry: (entry: VaultEntry) => void;
+  onReveal: (target: string) => void;
+  vaultRoot: string;
   onExport: () => void;
   hint?: (origin: VaultOrigin) => string;
   emptyItems: string;
@@ -1145,6 +1174,19 @@ function ScopedSection(props: {
                       {props.origin.path || originKey(props.origin)}
                     </div>
                   </div>
+                  {props.originActions}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    title="在文件管理器中显示这个归属的目录"
+                    onClick={() =>
+                      props.onReveal(originAbsolutePath(props.vaultRoot, props.origin as VaultOrigin))
+                    }
+                  >
+                    <FolderOpen className="size-3.5" />
+                    在 Finder 中显示
+                  </Button>
                   <Badge variant="outline" className="text-[10px]">
                     {props.origin.entries} 条 · {props.origin.secrets} 凭据
                   </Badge>
@@ -1164,7 +1206,12 @@ function ScopedSection(props: {
                 {props.entries.length === 0 ? (
                   <Empty>{props.query ? "没有匹配的条目。" : "这个范围还没有条目。"}</Empty>
                 ) : (
-                  <EntryTable entries={props.entries} onSelect={props.onEntry} />
+                  <EntryTable
+                    entries={props.entries}
+                    vaultRoot={props.vaultRoot}
+                    onReveal={props.onReveal}
+                    onSelect={props.onEntry}
+                  />
                 )}
               </>
             ) : (
@@ -1207,6 +1254,8 @@ function OriginRow(props: {
 
 function EntryTable(props: {
   entries: VaultEntry[];
+  vaultRoot: string;
+  onReveal: (target: string) => void;
   onSelect: (entry: VaultEntry) => void;
 }): ReactElement {
   return (
@@ -1218,6 +1267,7 @@ function EntryTable(props: {
             <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>类型</th>
             <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>敏感度</th>
             <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>时间</th>
+            <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-right")}>位置</th>
           </tr>
         </thead>
         <tbody>
@@ -1243,6 +1293,23 @@ function EntryTable(props: {
               </td>
               <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5 text-[11px]")}>
                 {formatTime(entry.createdAt)}
+              </td>
+              <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5 text-right")}>
+                <button
+                  type="button"
+                  title={
+                    entry.status === "missing" ? "文件不在原位（失联）" : "在文件管理器中显示原文件"
+                  }
+                  aria-label="在文件管理器中显示原文件"
+                  disabled={entry.status === "missing"}
+                  className="rounded p-1 text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onReveal(entryAbsolutePath(props.vaultRoot, entry));
+                  }}
+                >
+                  <FolderOpen className="size-3.5" />
+                </button>
               </td>
             </tr>
           ))}
@@ -1274,6 +1341,7 @@ function SensitivityBadge(props: { entry: VaultEntry }): ReactElement {
 
 function EntryDialog(props: {
   entry: VaultEntry | null;
+  vaultRoot: string;
   busy: boolean;
   onClose: () => void;
   onArchive: (entry: VaultEntry) => void;
@@ -1401,18 +1469,20 @@ function EntryDialog(props: {
             >
               {busy ? "读取中…" : revealed ? "重新读取" : "查看内容"}
             </Button>
-            {entry.externalPath ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => props.onReveal(entry.externalPath as string)}
-                title="在文件管理器中定位原文件（外部引用）"
-              >
-                <FolderOpen className="size-3.5" />
-                定位
-              </Button>
-            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={entry.status === "missing"}
+              onClick={() => props.onReveal(entryAbsolutePath(props.vaultRoot, entry))}
+              title={
+                entry.externalPath
+                  ? "在文件管理器中定位原文件（外部引用）"
+                  : "在文件管理器中显示原文件"
+              }
+            >
+              <FolderOpen className="size-3.5" />在 Finder 中显示
+            </Button>
           </div>
           <div className="flex items-center gap-1.5">
             {entry.originKind === "session" || entry.originKind === "unassigned" ? (
