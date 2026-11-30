@@ -126,7 +126,7 @@ const TABS = [
   ["topology", "拓扑"],
   ["incidents", "事件"],
   ["plans", "计划 / 审批"],
-  ["vault", "文件保险箱"],
+  ["vault", "凭据保险箱"],
   ["knowledge", "知识库"],
   ["handoff", "跨设备流转"],
   ["evidence", "证据"],
@@ -136,6 +136,17 @@ const TABS = [
 ] as const;
 
 type Tab = (typeof TABS)[number][0];
+
+/** 没有部署项目时不展示运行数据的页签；凭据保险箱等设备级页面不在此列。 */
+const PROJECT_SCOPED_TABS: readonly Tab[] = [
+  "topology",
+  "incidents",
+  "plans",
+  "sessions",
+  "evidence",
+  "cost",
+  "agent",
+];
 
 function badgeTone(value: string): string {
   switch (value) {
@@ -178,6 +189,7 @@ export function RexynOpsPage({
   onOpenSession,
   onCreateSession,
   onSelectProject,
+  onTabChange,
 }: {
   projectId?: string;
   /** Sidebar deep link: "vault" opens the credential vault tab directly. */
@@ -197,6 +209,8 @@ export function RexynOpsPage({
   onCreateSession?: (project: DeploymentProject) => void;
   /** 未指定项目时，从已有部署项目里选一个进入它的运维面板。 */
   onSelectProject?: (project: DeploymentProject) => void;
+  /** 页内切换标签时回写，侧栏据此更新高亮。 */
+  onTabChange?: (tab: string) => void;
 }): ReactElement {
   const [tab, setTab] = useState<Tab>(() => normalizeInitialTab(initialTab));
   // 侧栏再次点击「凭据保险箱」时组件可能已挂载，必须跟随 prop 切换；
@@ -357,93 +371,7 @@ export function RexynOpsPage({
   if (loading) {
     return <div className="flex h-full items-center justify-center text-sm text-foreground-subtle">正在连接本机 RexynBridge…</div>;
   }
-  if (!selectedProject) {
-    return (
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold text-foreground">RexynOps 运维</h1>
-            <p className="mt-1 text-xs text-foreground-subtle">
-              从创建一个部署项目开始。项目创建前不展示任何集群指标、拓扑或运行数据。
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-foreground-subtle">
-              <span className={cn("size-2 rounded-full", error ? "bg-destructive" : "bg-success")} />
-              {error ? "Bridge 异常" : "Bridge 在线"}
-            </span>
-            <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>
-              {refreshing ? "刷新中…" : "刷新"}
-            </Button>
-          </div>
-        </header>
-        {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
-        {projectList.length > 0 ? (
-          <section className="rounded-2xl border border-border bg-surface p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-foreground">选择一个部署项目</h2>
-                <p className="mt-1 text-xs leading-relaxed text-foreground-subtle">
-                  侧栏「部署项目」与此处读同一份列表；选中后展示该项目的运维面板与会话。
-                </p>
-              </div>
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={onOpenCreateProject}>
-                <Plus className="size-3.5" aria-hidden="true" />
-                新建部署项目
-              </Button>
-            </div>
-            <div className="mt-4 grid gap-2 sm:grid-cols-2">
-              {projectList.map((project) => (
-                <button
-                  key={project.id}
-                  type="button"
-                  className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/40 px-3 py-2.5 text-left transition-colors hover:border-border hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                  onClick={() => onSelectProject?.(project)}
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium text-foreground">
-                      {project.name}
-                    </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-foreground-subtle">
-                      {project.cluster_id || "待绑定集群"} · {project.profile || "未配置 profile"}
-                    </span>
-                  </span>
-                  <span
-                    className={cn(
-                      "shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase",
-                      project.environment === "prod"
-                        ? "border-destructive/40 text-destructive"
-                        : project.environment === "dev"
-                          ? "border-border text-foreground-subtle"
-                          : "border-warning/40 text-warning",
-                    )}
-                  >
-                    {project.environment}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-        ) : (
-          <section className="rounded-2xl border border-border bg-surface px-6 py-10 text-center">
-            <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-border bg-background text-lg text-foreground-subtle">
-              +
-            </div>
-            <h2 className="mt-4 text-sm font-semibold text-foreground">还没有部署项目</h2>
-            <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-foreground-subtle">
-              部署项目对应一个环境，可组合多种 Linux 计算资源（HA K3s、单机 K3s、Docker、裸机）。创建统一通过 Vibe 选项卡片完成，dev / test / prod 分别创建。
-            </p>
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              <Button size="sm" className="gap-1.5" onClick={onOpenCreateProject}>
-                <Plus className="size-3.5" aria-hidden="true" />
-                新建部署项目
-              </Button>
-            </div>
-          </section>
-        )}
-      </div>
-    );
-  }
+
 
 
   const openIncidents = projectScoped((today?.incidents ?? []).filter((incident) => incident.state !== "RESOLVED"));
@@ -520,7 +448,10 @@ export function RexynOpsPage({
             size="sm"
             className={cn(tab === id && "bg-selected text-foreground")}
             aria-pressed={tab === id}
-            onClick={() => setTab(id)}
+            onClick={() => {
+              setTab(id);
+              onTabChange?.(id);
+            }}
           >
             {label}
           </Button>
@@ -529,7 +460,39 @@ export function RexynOpsPage({
       {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
       {notice ? <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground-subtle">{notice}</div> : null}
 
-      {tab === "today" ? (
+      {!selectedProject && tab === "today" ? (
+        <NoProjectLanding
+          projectList={projectList}
+          onOpenCreateProject={onOpenCreateProject}
+          {...(onSelectProject ? { onSelectProject } : {})}
+        />
+      ) : null}
+      {!selectedProject && PROJECT_SCOPED_TABS.includes(tab) ? (
+        <section className="rounded-2xl border border-border bg-surface px-6 py-10 text-center">
+          <h2 className="text-sm font-semibold text-foreground">这个页面需要部署项目</h2>
+          <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-foreground-subtle">
+            先创建或选择一个部署项目，再查看集群指标、拓扑、事件、计划与证据。凭据保险箱、接管云、机器与部署应用不需要项目。
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Button size="sm" className="gap-1.5" onClick={onOpenCreateProject}>
+              <Plus className="size-3.5" aria-hidden="true" />
+              新建部署项目
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setTab("vault");
+                onTabChange?.("vault");
+              }}
+            >
+              打开凭据保险箱
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
+      {selectedProject && tab === "today" ? (
         <>
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <Stat label="集群" value={String(today?.clusters.length ?? 0)} hint={today?.clusters[0]?.name ?? "未配置 profile"} />
@@ -557,7 +520,7 @@ export function RexynOpsPage({
         </>
       ) : null}
 
-      {tab === "topology" ? (
+      {selectedProject && tab === "topology" ? (
         <div className="grid gap-3 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <Panel title="拓扑">
             <div className="mb-3 rounded-lg border border-border px-3 py-2 text-xs text-foreground-subtle">
@@ -595,7 +558,7 @@ export function RexynOpsPage({
         </div>
       ) : null}
 
-      {tab === "incidents" ? (
+      {selectedProject && tab === "incidents" ? (
         <Panel title="事件">
           {today?.incidents.length ? (
             <IncidentTable incidents={today.incidents} clusterName={clusterName} onAck={acknowledge} onResolve={resolve} />
@@ -605,7 +568,7 @@ export function RexynOpsPage({
         </Panel>
       ) : null}
 
-      {tab === "plans" ? (
+      {selectedProject && tab === "plans" ? (
         <Panel title="全部计划">
           <PlanTable plans={today?.plans ?? []} approvals={approvals} clusterName={clusterName} onApprove={approve} onApply={apply} />
         </Panel>
@@ -626,7 +589,7 @@ export function RexynOpsPage({
       {tab === "knowledge" ? <RexynKnowledgePanel project={selectedProject} /> : null}
       {tab === "handoff" ? <RexynHandoffPanel project={selectedProject} /> : null}
 
-      {tab === "evidence" ? (
+      {selectedProject && tab === "evidence" ? (
         <Panel title="证据">
           {evidence.length === 0 ? (
             <div className="py-8 text-center text-xs text-foreground-subtle">没有证据记录</div>
@@ -661,7 +624,7 @@ export function RexynOpsPage({
         </Panel>
       ) : null}
 
-      {tab === "cost" ? (
+      {selectedProject && tab === "cost" ? (
         <div className="grid gap-3 xl:grid-cols-2">
           <Panel title="计划成本">
             <div className="grid grid-cols-2 gap-3">
@@ -689,7 +652,7 @@ export function RexynOpsPage({
         </div>
       ) : null}
 
-      {tab === "agent" ? (
+      {selectedProject && tab === "agent" ? (
         <div className="grid gap-3 xl:grid-cols-2">
           <Panel title="AI 运维">
             <label className="mb-1 block text-[11px] text-foreground-subtle">集群</label>
@@ -784,6 +747,89 @@ export function RexynOpsPage({
           </Panel>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * 没有选中部署项目时的落地页。
+ *
+ * 只在「今日运维」标签下渲染。凭据保险箱、接管云、机器、部署应用是设备级页面，
+ * 没有项目也必须可达——保险箱里的凭据本来就属于设备/会话，不属于项目。此前这里
+ * 直接整页早返回，导致侧栏「凭据保险箱」点开后看到的是这张落地页，页签整行消失，
+ * 也无法切换到任何页面。
+ */
+function NoProjectLanding(props: {
+  projectList: DeploymentProject[];
+  onOpenCreateProject: () => void;
+  onSelectProject?: (project: DeploymentProject) => void;
+}): ReactElement {
+  const { projectList, onOpenCreateProject, onSelectProject } = props;
+  return (
+    <div className="space-y-3">
+      {projectList.length > 0 ? (
+        <section className="rounded-2xl border border-border bg-surface p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">选择一个部署项目</h2>
+              <p className="mt-1 text-xs leading-relaxed text-foreground-subtle">
+                侧栏「部署项目」与此处读同一份列表；选中后展示该项目的运维面板与会话。
+              </p>
+            </div>
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={onOpenCreateProject}>
+              <Plus className="size-3.5" aria-hidden="true" />
+              新建部署项目
+            </Button>
+          </div>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            {projectList.map((project) => (
+              <button
+                key={project.id}
+                type="button"
+                className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/40 px-3 py-2.5 text-left transition-colors hover:border-border hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                onClick={() => onSelectProject?.(project)}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium text-foreground">
+                    {project.name}
+                  </span>
+                  <span className="mt-0.5 block truncate text-[11px] text-foreground-subtle">
+                    {project.cluster_id || "待绑定集群"} · {project.profile || "未配置 profile"}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    "shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase",
+                    project.environment === "prod"
+                      ? "border-destructive/40 text-destructive"
+                      : project.environment === "dev"
+                        ? "border-border text-foreground-subtle"
+                        : "border-warning/40 text-warning",
+                  )}
+                >
+                  {project.environment}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-2xl border border-border bg-surface px-6 py-10 text-center">
+          <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-border bg-background text-lg text-foreground-subtle">
+            +
+          </div>
+          <h2 className="mt-4 text-sm font-semibold text-foreground">还没有部署项目</h2>
+          <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-foreground-subtle">
+            部署项目对应一个环境，可组合多种 Linux 计算资源（HA K3s、单机 K3s、Docker、裸机）。创建统一通过 Vibe 选项卡片完成，dev / test / prod 分别创建。
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Button size="sm" className="gap-1.5" onClick={onOpenCreateProject}>
+              <Plus className="size-3.5" aria-hidden="true" />
+              新建部署项目
+            </Button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

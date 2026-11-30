@@ -326,6 +326,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleOpenRexynOps,
   handleOpenRexynVault,
   rexynOpsTab,
+  onRexynOpsTabChange,
   rexynActive,
   activeRexynProjectId,
   onSelectRexynProject,
@@ -3037,6 +3038,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                             <RexynOpsPage
                               projectId={activeRexynProjectId}
                               initialTab={rexynOpsTab}
+                              onTabChange={onRexynOpsTabChange}
                               activeTaskId={activeTaskId ?? undefined}
                               onStartVibe={onStartRexynVibe}
                               onOpenCreateProject={onOpenCreateRexynProject}

@@ -243,6 +243,8 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   handleOpenRexynVault: () => void;
   /** 侧栏要求 Ops 页初始落在哪个标签；空串表示默认标签。 */
   rexynOpsTab?: string;
+  /** 页内切换标签时回写，让侧栏高亮与当前标签保持一致。 */
+  onRexynOpsTabChange?: (tab: string) => void;
   rexynActive: boolean;
   activeRexynProjectId: string;
   onSelectRexynProject: (project: import("@/rexyn/RexynProjectSections.js").DeploymentProject) => void;

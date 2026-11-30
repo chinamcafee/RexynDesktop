@@ -1700,6 +1700,7 @@ export function App({
             onChooseRexynBackupDir={handleChooseRexynBackupDir}
             handleOpenRexynVault={handleOpenRexynVault}
             rexynOpsTab={rexynOpsTab}
+            onRexynOpsTabChange={setRexynOpsTab}
             rexynCreateMode={rexynCreateMode}
             onSelectRexynCreateMode={handleSelectRexynCreateMode}
             onOpenRexynProjectVibe={handleOpenRexynProjectVibe}
