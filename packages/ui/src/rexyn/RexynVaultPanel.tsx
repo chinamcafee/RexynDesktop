@@ -131,6 +131,18 @@ interface ExportResult {
   exportedAt: string;
 }
 
+interface ExportRef {
+  origin: string;
+  relPath: string;
+}
+
+/** 一次导出的选择：单项、多选、某个分区全部，或全库。 */
+interface ExportSelection {
+  origin?: string;
+  entries?: ExportRef[];
+  label: string;
+}
+
 interface PromoteProject {
   id: string;
   name: string;
@@ -230,6 +242,18 @@ function entryOriginKey(e: { originKind: string; originId: string }): string {
   return `${e.originKind}:${e.originId}`;
 }
 
+const REF_SEPARATOR = "\u0000";
+
+function entryRefKey(e: VaultEntry): string {
+  return `${entryOriginKey(e)}${REF_SEPARATOR}${e.relPath}`;
+}
+
+function parseRefKey(key: string): ExportRef | null {
+  const index = key.indexOf(REF_SEPARATOR);
+  if (index < 0) return null;
+  return { origin: key.slice(0, index), relPath: key.slice(index + REF_SEPARATOR.length) };
+}
+
 function originLabel(o: VaultOrigin): string {
   if (o.kind === "device") return o.name || "本机";
   return o.name || o.id;
@@ -308,7 +332,9 @@ export function RexynVaultPage(): ReactElement {
   const [notice, setNotice] = useState("");
   const [detail, setDetail] = useState<VaultEntry | null>(null);
   const [promoteTarget, setPromoteTarget] = useState<PromoteTarget | null>(null);
-  const [exportTarget, setExportTarget] = useState<{ origin: string; label: string } | null>(null);
+  const [exportTarget, setExportTarget] = useState<ExportSelection | null>(null);
+  // 多选跨归属保留；切换分区时清空，避免把上一个分区的条目带进导出。
+  const [selection, setSelection] = useState<Set<string>>(new Set());
   const [purgeOpen, setPurgeOpen] = useState(false);
   const [anomalyOpen, setAnomalyOpen] = useState(false);
 
@@ -338,6 +364,16 @@ export function RexynVaultPage(): ReactElement {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // 条目被清理/升格后，选中集合里不能留下已不存在的引用。
+  useEffect(() => {
+    setSelection((current) => {
+      if (current.size === 0) return current;
+      const valid = new Set(entries.map(entryRefKey));
+      const next = new Set([...current].filter((key) => valid.has(key)));
+      return next.size === current.size ? current : next;
+    });
+  }, [entries]);
 
   const groups = useMemo(() => {
     const byName = (a: VaultOrigin, b: VaultOrigin) => originLabel(a).localeCompare(originLabel(b));
@@ -411,6 +447,7 @@ export function RexynVaultPage(): ReactElement {
   const switchSection = useCallback((next: VaultSection) => {
     setSection(next);
     setQuery("");
+    setSelection(new Set());
   }, []);
 
   const runScan = useCallback(
@@ -592,8 +629,43 @@ export function RexynVaultPage(): ReactElement {
     if (result && !result.ok) setError(result.error || "无法在文件管理器中显示这个文件");
   }, []);
 
-  const openExport = useCallback((origin: string, label: string) => {
-    setExportTarget({ origin, label });
+  const openExport = useCallback((target: ExportSelection) => {
+    setExportTarget(target);
+  }, []);
+
+  const selectedRefs = useMemo(() => {
+    const refs: ExportRef[] = [];
+    for (const key of selection) {
+      const ref = parseRefKey(key);
+      if (ref) refs.push(ref);
+    }
+    return refs.sort(
+      (a, b) => a.origin.localeCompare(b.origin) || a.relPath.localeCompare(b.relPath),
+    );
+  }, [selection]);
+
+  const toggleEntry = useCallback((entry: VaultEntry) => {
+    setSelection((current) => {
+      const next = new Set(current);
+      const key = entryRefKey(entry);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const toggleEntries = useCallback((entries: VaultEntry[]) => {
+    setSelection((current) => {
+      const next = new Set(current);
+      const allSelected =
+        entries.length > 0 && entries.every((entry) => next.has(entryRefKey(entry)));
+      for (const entry of entries) {
+        const key = entryRefKey(entry);
+        if (allSelected) next.delete(key);
+        else next.add(key);
+      }
+      return next;
+    });
   }, []);
 
   if (loading) {
@@ -669,7 +741,7 @@ export function RexynVaultPage(): ReactElement {
             variant="ghost"
             size="sm"
             disabled={Boolean(busy)}
-            onClick={() => openExport("all", "全部归属")}
+            onClick={() => openExport({ origin: "all", label: "全部归属" })}
           >
             <Download className="size-3.5" />
             导出
@@ -735,7 +807,19 @@ export function RexynVaultPage(): ReactElement {
           onEntry={setDetail}
           onReveal={reveal}
           vaultRoot={summary?.root ?? ""}
-          onExport={() => openExport(activeKey, "本机")}
+          selectedKeys={selection}
+          onToggle={toggleEntry}
+          onToggleAll={() => toggleEntries(visibleEntries)}
+          onExportAll={() => openExport({ origin: "device", label: "本机全部" })}
+          onExportSelected={() =>
+            openExport({ entries: selectedRefs, label: `已选 ${selectedRefs.length} 条` })
+          }
+          onExportOne={(entry) =>
+            openExport({
+              entries: [{ origin: entryOriginKey(entry), relPath: entry.relPath }],
+              label: entry.relPath,
+            })
+          }
           emptyItems="本机还没有凭据。"
         />
       ) : null}
@@ -754,11 +838,18 @@ export function RexynVaultPage(): ReactElement {
           onEntry={setDetail}
           onReveal={reveal}
           vaultRoot={summary?.root ?? ""}
-          onExport={() =>
-            openExport(
-              activeKey,
-              selectedOrigin ? `会话 · ${originLabel(selectedOrigin)}` : "独立会话",
-            )
+          selectedKeys={selection}
+          onToggle={toggleEntry}
+          onToggleAll={() => toggleEntries(visibleEntries)}
+          onExportAll={() => openExport({ origin: "session", label: "全部独立会话" })}
+          onExportSelected={() =>
+            openExport({ entries: selectedRefs, label: `已选 ${selectedRefs.length} 条` })
+          }
+          onExportOne={(entry) =>
+            openExport({
+              entries: [{ origin: entryOriginKey(entry), relPath: entry.relPath }],
+              label: entry.relPath,
+            })
           }
           hint={(item) => `${item.entries} 条 · ${relativeTime(item.lastAt)}`}
           emptyItems={SECTION_COPY.sessions.empty}
@@ -799,11 +890,18 @@ export function RexynVaultPage(): ReactElement {
           onEntry={setDetail}
           onReveal={reveal}
           vaultRoot={summary?.root ?? ""}
-          onExport={() =>
-            openExport(
-              activeKey,
-              selectedOrigin ? `项目 · ${originLabel(selectedOrigin)}` : "部署项目",
-            )
+          selectedKeys={selection}
+          onToggle={toggleEntry}
+          onToggleAll={() => toggleEntries(visibleEntries)}
+          onExportAll={() => openExport({ origin: "project", label: "全部部署项目" })}
+          onExportSelected={() =>
+            openExport({ entries: selectedRefs, label: `已选 ${selectedRefs.length} 条` })
+          }
+          onExportOne={(entry) =>
+            openExport({
+              entries: [{ origin: entryOriginKey(entry), relPath: entry.relPath }],
+              label: entry.relPath,
+            })
           }
           hint={(item) => `${item.entries} 条 · ${item.secrets} 凭据`}
           emptyItems={SECTION_COPY.projects.empty}
@@ -824,11 +922,18 @@ export function RexynVaultPage(): ReactElement {
           onEntry={setDetail}
           onReveal={reveal}
           vaultRoot={summary?.root ?? ""}
-          onExport={() =>
-            openExport(
-              activeKey,
-              selectedOrigin ? `未归属 · ${originLabel(selectedOrigin)}` : "未归属",
-            )
+          selectedKeys={selection}
+          onToggle={toggleEntry}
+          onToggleAll={() => toggleEntries(visibleEntries)}
+          onExportAll={() => openExport({ origin: "unassigned", label: "全部未归属" })}
+          onExportSelected={() =>
+            openExport({ entries: selectedRefs, label: `已选 ${selectedRefs.length} 条` })
+          }
+          onExportOne={(entry) =>
+            openExport({
+              entries: [{ origin: entryOriginKey(entry), relPath: entry.relPath }],
+              label: entry.relPath,
+            })
           }
           hint={(item) => {
             const left = retentionLeft(item);
@@ -891,6 +996,13 @@ export function RexynVaultPage(): ReactElement {
             name: entry.originName,
           })
         }
+        onExport={(entry) => {
+          setDetail(null);
+          openExport({
+            entries: [{ origin: entryOriginKey(entry), relPath: entry.relPath }],
+            label: entry.relPath,
+          });
+        }}
         onReveal={reveal}
         busy={Boolean(busy)}
       />
@@ -928,8 +1040,7 @@ export function RexynVaultPage(): ReactElement {
 
       <ExportDialog
         open={Boolean(exportTarget)}
-        origin={exportTarget?.origin ?? "all"}
-        originLabel={exportTarget?.label ?? "全部归属"}
+        request={exportTarget}
         backupDir={summary?.settings.backupDir ?? ""}
         platform={platform}
         onClose={() => setExportTarget(null)}
@@ -1110,7 +1221,12 @@ function ScopedSection(props: {
   onEntry: (entry: VaultEntry) => void;
   onReveal: (target: string) => void;
   vaultRoot: string;
-  onExport: () => void;
+  selectedKeys: Set<string>;
+  onToggle: (entry: VaultEntry) => void;
+  onToggleAll: () => void;
+  onExportAll: () => void;
+  onExportSelected: () => void;
+  onExportOne: (entry: VaultEntry) => void;
   hint?: (origin: VaultOrigin) => string;
   emptyItems: string;
   extra?: ReactElement;
@@ -1133,15 +1249,26 @@ function ScopedSection(props: {
             />
           </div>
           {props.extra}
+          <span className="text-[11px] text-foreground-subtle">已选 {props.selectedKeys.size}</span>
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            disabled={props.busy || !props.origin}
-            onClick={props.onExport}
+            disabled={props.busy}
+            onClick={props.onExportAll}
           >
             <Download className="size-3.5" />
-            导出此范围
+            导出全部
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={props.busy || props.selectedKeys.size === 0}
+            onClick={props.onExportSelected}
+          >
+            <Download className="size-3.5" />
+            导出选中（{props.selectedKeys.size}）
           </Button>
         </div>
       }
@@ -1181,11 +1308,12 @@ function ScopedSection(props: {
                     size="sm"
                     title="在文件管理器中显示这个归属的目录"
                     onClick={() =>
-                      props.onReveal(originAbsolutePath(props.vaultRoot, props.origin as VaultOrigin))
+                      props.onReveal(
+                        originAbsolutePath(props.vaultRoot, props.origin as VaultOrigin),
+                      )
                     }
                   >
-                    <FolderOpen className="size-3.5" />
-                    在 Finder 中显示
+                    <FolderOpen className="size-3.5" />在 Finder 中显示
                   </Button>
                   <Badge variant="outline" className="text-[10px]">
                     {props.origin.entries} 条 · {props.origin.secrets} 凭据
@@ -1209,6 +1337,10 @@ function ScopedSection(props: {
                   <EntryTable
                     entries={props.entries}
                     vaultRoot={props.vaultRoot}
+                    selectedKeys={props.selectedKeys}
+                    onToggle={props.onToggle}
+                    onToggleAll={props.onToggleAll}
+                    onExportOne={props.onExportOne}
                     onReveal={props.onReveal}
                     onSelect={props.onEntry}
                   />
@@ -1255,14 +1387,30 @@ function OriginRow(props: {
 function EntryTable(props: {
   entries: VaultEntry[];
   vaultRoot: string;
+  selectedKeys: Set<string>;
+  onToggle: (entry: VaultEntry) => void;
+  onToggleAll: () => void;
+  onExportOne: (entry: VaultEntry) => void;
   onReveal: (target: string) => void;
   onSelect: (entry: VaultEntry) => void;
 }): ReactElement {
+  const allSelected =
+    props.entries.length > 0 &&
+    props.entries.every((entry) => props.selectedKeys.has(entryRefKey(entry)));
   return (
     <div className="max-h-[440px] overflow-auto rounded-lg border border-border">
       <table className="w-full border-collapse">
         <thead className="sticky top-0 bg-surface">
           <tr>
+            <th className={cn(TABLE_HEAD, "w-8 px-2 py-1.5 text-left")}>
+              <input
+                type="checkbox"
+                className="size-3.5 accent-primary"
+                aria-label="全选当前列表"
+                checked={allSelected}
+                onChange={props.onToggleAll}
+              />
+            </th>
             <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>路径 / 用途</th>
             <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>类型</th>
             <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>敏感度</th>
@@ -1295,6 +1443,18 @@ function EntryTable(props: {
                 {formatTime(entry.createdAt)}
               </td>
               <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5 text-right")}>
+                <button
+                  type="button"
+                  title="导出这一条"
+                  aria-label="导出这一条"
+                  className="rounded p-1 text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onExportOne(entry);
+                  }}
+                >
+                  <Download className="size-3.5" />
+                </button>
                 <button
                   type="button"
                   title={
@@ -1347,6 +1507,7 @@ function EntryDialog(props: {
   onArchive: (entry: VaultEntry) => void;
   onAskPromote: (entry: VaultEntry) => void;
   onPurge: (entry: VaultEntry) => void;
+  onExport: (entry: VaultEntry) => void;
   onReveal: (target: string) => void;
 }): ReactElement {
   const [revealed, setRevealed] = useState("");
@@ -1534,8 +1695,7 @@ function EntryDialog(props: {
 
 function ExportDialog(props: {
   open: boolean;
-  origin: string;
-  originLabel: string;
+  request: ExportSelection | null;
   backupDir: string;
   platform: ReturnType<typeof useOptionalPlatform>;
   onClose: () => void;
@@ -1582,11 +1742,15 @@ function ExportDialog(props: {
       setError("先选择备份目录");
       return;
     }
+    const request = props.request;
+    if (!request) return;
     setBusy(true);
     setError("");
     try {
       const payload = await bridge<ExportResult>("/local/vault/export", "POST", {
-        origin: props.origin,
+        ...(request.entries?.length
+          ? { entries: request.entries }
+          : { origin: request.origin ?? "all" }),
         to: dir,
         actor: "desktop",
       });
@@ -1614,7 +1778,7 @@ function ExportDialog(props: {
         <div className="space-y-3 text-xs">
           <div>
             <div className="text-foreground-subtle">范围</div>
-            <div className="mt-0.5">{props.origin === "all" ? "全部归属" : props.originLabel}</div>
+            <div className="mt-0.5">{props.request?.label ?? "全部归属"}</div>
           </div>
           <div>
             <div className="text-foreground-subtle">备份目录</div>
