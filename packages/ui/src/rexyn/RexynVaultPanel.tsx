@@ -137,6 +137,14 @@ interface PromoteProject {
   environment: string;
 }
 
+/** 归入项目的来源：可以是一条条目，也可以是整个会话/未归属范围。 */
+interface PromoteTarget {
+  originKind: string;
+  originId: string;
+  originName?: string;
+  originPath?: string;
+}
+
 type VaultSection = "overview" | "device" | "sessions" | "projects" | "unassigned";
 
 const SECTIONS: { id: VaultSection; label: string }[] = [
@@ -218,7 +226,7 @@ function originKey(o: { kind: string; id: string }): string {
   return `${o.kind}:${o.id}`;
 }
 
-function entryOriginKey(e: VaultEntry): string {
+function entryOriginKey(e: { originKind: string; originId: string }): string {
   return `${e.originKind}:${e.originId}`;
 }
 
@@ -283,7 +291,7 @@ export function RexynVaultPage(): ReactElement {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [detail, setDetail] = useState<VaultEntry | null>(null);
-  const [promoteTarget, setPromoteTarget] = useState<VaultEntry | null>(null);
+  const [promoteTarget, setPromoteTarget] = useState<PromoteTarget | null>(null);
   const [exportTarget, setExportTarget] = useState<{ origin: string; label: string } | null>(null);
   const [purgeOpen, setPurgeOpen] = useState(false);
   const [anomalyOpen, setAnomalyOpen] = useState(false);
@@ -463,7 +471,7 @@ export function RexynVaultPage(): ReactElement {
   );
 
   const promoteOrigin = useCallback(
-    async (target: VaultEntry, project: PromoteProject) => {
+    async (target: PromoteTarget, project: PromoteProject) => {
       setBusy("promote");
       setError("");
       try {
@@ -732,6 +740,26 @@ export function RexynVaultPage(): ReactElement {
           }
           hint={(item) => `${item.entries} 条 · ${relativeTime(item.lastAt)}`}
           emptyItems={SECTION_COPY.sessions.empty}
+          originActions={
+            selectedOrigin ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setPromoteTarget({
+                    originKind: selectedOrigin.kind,
+                    originId: selectedOrigin.id,
+                    originName: selectedOrigin.name,
+                    originPath: selectedOrigin.path,
+                  })
+                }
+              >
+                <ArrowRightLeft className="size-3.5" />
+                归入项目…
+              </Button>
+            ) : null
+          }
         />
       ) : null}
 
@@ -785,6 +813,26 @@ export function RexynVaultPage(): ReactElement {
                 : `${item.entries} 条 · 已到期`;
           }}
           emptyItems={SECTION_COPY.unassigned.empty}
+          originActions={
+            selectedOrigin ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setPromoteTarget({
+                    originKind: selectedOrigin.kind,
+                    originId: selectedOrigin.id,
+                    originName: selectedOrigin.name,
+                    originPath: selectedOrigin.path,
+                  })
+                }
+              >
+                <ArrowRightLeft className="size-3.5" />
+                归入项目…
+              </Button>
+            ) : null
+          }
           extra={
             <Button
               type="button"
@@ -1037,6 +1085,8 @@ function ScopedSection(props: {
   hint?: (origin: VaultOrigin) => string;
   emptyItems: string;
   extra?: ReactElement;
+  /** 针对整个归属的动作（如「归入项目…」），渲染在归属标题行。 */
+  originActions?: ReactElement | null;
 }): ReactElement {
   return (
     <Panel
@@ -1558,7 +1608,7 @@ function ExportDialog(props: {
  * 同一个事实，拆开只会让引用路径失效。冲突时后端会整批拒绝，不做部分迁移。
  */
 function PromoteDialog(props: {
-  entry: VaultEntry | null;
+  entry: PromoteTarget | null;
   projects: PromoteProject[];
   busy: boolean;
   onClose: () => void;
@@ -1568,7 +1618,7 @@ function PromoteDialog(props: {
 
   useEffect(() => {
     setSelected(props.projects[0]?.id ?? "");
-  }, [props.entry?.id, props.projects]);
+  }, [props.entry?.originId, props.entry?.originKind, props.projects]);
 
   if (!props.entry) return <></>;
   const entry = props.entry;
