@@ -461,17 +461,34 @@ export function RexynDeployWizard(props: {
                 actions={<Badge variant="outline" className="text-[10px]">{plan.steps.length} 步</Badge>}
               >
                 <div className="space-y-1.5">
-                  {plan.steps.map((item) => (
-                    <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
-                      <Badge variant="outline" className="text-[10px]">{PHASE_LABEL[item.phase] ?? item.phase}</Badge>
-                      <span className="font-mono text-[11px] text-foreground">{item.id}</span>
-                      <span className="text-[11px] text-foreground-subtle">{item.capability || item.kind}</span>
-                      <span className="ml-auto flex items-center gap-2 text-[10px] text-foreground-subtle">
-                        <span>{item.channel}</span>
-                        <span className={item.risk === "L2" || item.risk === "L3" ? "text-amber-600" : ""}>{item.risk}</span>
-                        <span>{item.approval === "none" ? "无需审批" : "随运行审批"}</span>
-                      </span>
-                    </div>
+                  {groupByPhase(plan.steps).map((group) => (
+                    <details key={group.phase} open className="rounded-lg border border-border bg-background">
+                      <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-2.5 py-1.5">
+                        <Badge variant="outline" className="text-[10px]">{PHASE_LABEL[group.phase] ?? group.phase}</Badge>
+                        <span className="text-[11px] text-foreground">{group.steps.length} 步</span>
+                        {group.risks.length ? (
+                          <span className="text-[10px] text-amber-600">风险 {group.risks.join("/")}</span>
+                        ) : null}
+                        <span className="ml-auto text-[10px] text-foreground-subtle">
+                          {group.steps.some((item) => item.approval !== "none") ? "随运行审批" : "无需审批"}
+                        </span>
+                      </summary>
+                      <div className="space-y-1 border-t border-border/60 px-2.5 py-1.5">
+                        {group.steps.map((item) => (
+                          <div key={item.id} className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="font-mono text-foreground">{item.id}</span>
+                            <span className="text-foreground-subtle">{item.capability || item.kind}</span>
+                            {item.dependsOn?.length ? (
+                              <span className="text-[10px] text-foreground-subtle">依赖 {item.dependsOn.join("、")}</span>
+                            ) : null}
+                            <span className="ml-auto flex items-center gap-2 text-[10px] text-foreground-subtle">
+                              <span>{item.channel}</span>
+                              <span className={item.risk === "L2" || item.risk === "L3" ? "text-amber-600" : ""}>{item.risk}</span>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
                   ))}
                 </div>
               </Panel>
@@ -604,6 +621,24 @@ export function RexynDeployWizard(props: {
       </DialogContent>
     </Dialog>
   );
+}
+
+/** 按阶段分组，保持计划生成顺序；阶段内顺序即执行顺序。 */
+function groupByPhase(steps: PlanStep[]): { phase: string; steps: PlanStep[]; risks: string[] }[] {
+  const order: string[] = [];
+  const groups = new Map<string, PlanStep[]>();
+  for (const step of steps) {
+    if (!groups.has(step.phase)) {
+      groups.set(step.phase, []);
+      order.push(step.phase);
+    }
+    groups.get(step.phase)?.push(step);
+  }
+  return order.map((phase) => {
+    const items = groups.get(phase) ?? [];
+    const risks = Array.from(new Set(items.filter((item) => item.risk === "L2" || item.risk === "L3").map((item) => item.risk)));
+    return { phase, steps: items, risks };
+  });
 }
 
 function AcceptancePanel(props: { run: Run | null; onOpenVault: () => void }): ReactElement {
