@@ -20,6 +20,10 @@ import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "../ui.js";
 import { CreateEnvironmentDialog, CreateProjectDialog, PROFILE_LABEL } from "./WorkbenchDialogs.js";
 import { RexynDeployWizard } from "./RexynDeployWizard.js";
+import { CapabilityConsole } from "./CapabilityConsole.js";
+import { ProjectOpsPanel } from "./ProjectOpsPanel.js";
+import { ProjectRelayPanel } from "./ProjectRelayPanel.js";
+import { ProjectTeamPanel } from "./ProjectTeamPanel.js";
 
 /**
  * 工作台：项目 / 部署 / 运维 / 能力台四个分区。
@@ -335,10 +339,17 @@ export function RexynWorkbenchPage(props: {
 
       {!loading && section === "ops" ? <OpsSection onOpenCapabilities={props.onOpenCapabilities} /> : null}
       {!loading && section === "capabilities" ? (
-        <CapabilitiesSection
-          onOpenCapabilities={props.onOpenCapabilities}
-          onOpenVault={props.onOpenVault}
-        />
+        <div className="space-y-3">
+          <CapabilityConsole
+            projects={projects.map((project) => ({ id: project.id, name: project.name }))}
+            onOpenExisting={props.onOpenCapabilities}
+            onOpenVault={props.onOpenVault}
+          />
+          <CapabilitiesSection
+            onOpenCapabilities={props.onOpenCapabilities}
+            onOpenVault={props.onOpenVault}
+          />
+        </div>
       ) : null}
 
       <RexynDeployWizard
@@ -441,6 +452,7 @@ function ProjectWorkbench(props: {
   onCreateEnvironment: () => void;
   onOpenWizard: () => void;
 }): ReactElement {
+  const [tab, setTab] = useState<"env" | "ops" | "team" | "relay">("env");
   const latest = props.runs[0];
   const nextStep = (() => {
     if (props.environments.length === 0) return "先创建一个环境（建议从 dev 开始）。";
@@ -501,6 +513,42 @@ function ProjectWorkbench(props: {
         <p className="text-xs leading-relaxed text-foreground">{nextStep}</p>
       </Panel>
 
+      <nav className="flex flex-wrap gap-1 rounded-lg border border-border bg-surface p-1">
+        {(
+          [
+            ["env", "环境"],
+            ["ops", "运维"],
+            ["team", "团队"],
+            ["relay", "中继"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            aria-pressed={tab === id}
+            className={cn(
+              "rounded-md px-3 py-1.5 text-xs transition-colors",
+              tab === id
+                ? "bg-background font-medium text-foreground shadow-sm"
+                : "text-foreground-subtle hover:bg-background/60 hover:text-foreground",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "team" ? <ProjectTeamPanel projectId={props.project.id} projectName={props.project.name} /> : null}
+      {tab === "relay" ? <ProjectRelayPanel projectId={props.project.id} /> : null}
+      {tab === "ops" ? (
+        <ProjectOpsPanel
+          projectId={props.project.id}
+          environments={props.environments.map((env) => ({ id: env.id, name: env.name }))}
+        />
+      ) : null}
+
+      {tab === "env" ? (
       <Panel
         title="环境"
         description="每个环境有独立的形态、资源与运行历史；dev 与 prod 不再是两个项目。"
@@ -534,7 +582,9 @@ function ProjectWorkbench(props: {
           </div>
         )}
       </Panel>
+      ) : null}
 
+      {tab === "env" ? (
       <Panel title="最近运行" description="一次运行对应一张计划与一次审批。">
         {props.runs.length === 0 ? (
           <Empty>还没有运行。P1 起可以从这里发起第一次部署。</Empty>
@@ -565,6 +615,7 @@ function ProjectWorkbench(props: {
           </table>
         )}
       </Panel>
+      ) : null}
     </div>
   );
 }

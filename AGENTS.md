@@ -84,3 +84,14 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 - `info` 用于进程和会话生命周期、权限结果、一次性初始化等生产可用事件。
 - `warn` 用于可恢复异常；`error` 用于崩溃、握手失败、鉴权丢失等不可恢复错误。
 - 不在日志、示例或提交中写入凭据、真实用户数据和内部服务地址。
+
+## RexynOps 工作台（2026-12 起）
+
+- 入口：`packages/ui/src/rexyn/workbench/`。四个分区（项目/部署/运维/能力台）是任务阶段，不是功能目录。
+- 项目详情内四页：环境、运维、团队、中继；分别对应 `RexynWorkbenchPage`（环境/最近运行）、`ProjectOpsPanel`、`ProjectTeamPanel`、`ProjectRelayPanel`。
+- 能力台：`CapabilityConsole` 负责独立调用与未归属资源收编；旧的 14 标签壳已收敛为设备级能力台（`RexynOpsPage` 只保留 cloud/machines/deploy/knowledge/handoff/sessions/settings）。
+- 所有写操作走 `/api/v2`，错误 envelope 为 `{code,message,nextStep}`；不要在前端吞掉 `nextStep`。
+- 计划步骤若带 `input`，专家模式才展开；默认只看阶段/能力/风险/审批。
+- 中继默认关：UI 不主动轮询中继数据；关闭态下不要隐藏入口，要显示"未开启 + 一个开启动作"。
+- 改 UI 后验证：`npx tsc --noEmit -p packages/ui` + `npx oxlint packages/ui/src/rexyn`。
+- 详细设计见 `docs/RexynOps-DevDocs/30-vibeops-architecture/README.md`。

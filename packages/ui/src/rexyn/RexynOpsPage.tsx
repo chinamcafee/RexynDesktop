@@ -113,7 +113,9 @@ interface AgentResult {
 }
 
 function normalizeInitialTab(value?: string): Tab {
-  return TABS.some(([id]) => id === value) ? (value as Tab) : "today";
+  // X01：旧的项目级页签已搬到工作台（项目 → 运维/团队/中继），这里只保留
+  // 设备级能力。入口只留一套，避免同一份运行数据出现两个真相。
+  return VISIBLE_TABS.some(([id]) => id === value) ? (value as Tab) : "cloud";
 }
 
 const TABS = [
@@ -134,6 +136,18 @@ const TABS = [
 ] as const;
 
 type Tab = (typeof TABS)[number][0];
+
+/** 能力台可见页签：只保留设备级能力，项目级视图归工作台。 */
+const VISIBLE_TABS = TABS.filter(
+  ([id]) =>
+    id === "cloud" ||
+    id === "machines" ||
+    id === "deploy" ||
+    id === "knowledge" ||
+    id === "handoff" ||
+    id === "sessions" ||
+    id === "settings",
+);
 
 /** 没有部署项目时不展示运行数据的页签；凭据保险箱等设备级页面不在此列。 */
 const PROJECT_SCOPED_TABS: readonly Tab[] = [
@@ -381,11 +395,11 @@ export function RexynOpsPage({
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-foreground">RexynOps 运维</h1>
+          <h1 className="text-xl font-semibold text-foreground">能力台</h1>
           <p className="mt-1 text-xs text-foreground-subtle">
             {selectedProject
               ? `${selectedProject.name} · ${selectedProject.environment.toUpperCase()} · ${selectedProject.status}`
-              : "今日运维、拓扑、事件、计划审批、证据、成本与 AI 诊断；所有变更受策略与审批约束。"}
+              : "接管云、机器、部署应用、制品源与跨设备流转；项目级的计划、运行与运维在工作台里。"}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -439,7 +453,7 @@ export function RexynOpsPage({
         </div>
       </header>
       <div className="flex flex-wrap gap-1">
-        {TABS.map(([id, label]) => (
+        {VISIBLE_TABS.map(([id, label]) => (
           <Button
             key={id}
             variant="ghost"
