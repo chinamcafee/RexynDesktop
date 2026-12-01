@@ -19,6 +19,7 @@ import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "../ui.js";
 import { CreateEnvironmentDialog, CreateProjectDialog, PROFILE_LABEL } from "./WorkbenchDialogs.js";
+import { RexynDeployWizard } from "./RexynDeployWizard.js";
 
 /**
  * 工作台：项目 / 部署 / 运维 / 能力台四个分区。
@@ -104,6 +105,8 @@ const RUN_STATE: Record<string, { label: string; className: string }> = {
 export function RexynWorkbenchPage(props: {
   onOpenCapabilities: () => void;
   onOpenVault: () => void;
+  /** 当前工作区路径，作为向导里的默认项目目录。 */
+  workspacePath?: string;
 }): ReactElement {
   const [section, setSection] = useState<WorkbenchSection>("projects");
   const [projects, setProjects] = useState<DomainProject[]>([]);
@@ -117,6 +120,7 @@ export function RexynWorkbenchPage(props: {
   const [notice, setNotice] = useState("");
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [createEnvOpen, setCreateEnvOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
 
   const reload = useCallback(async () => {
     setError("");
@@ -305,6 +309,7 @@ export function RexynWorkbenchPage(props: {
             onBack={() => setSelectedId("")}
             onOpenVault={props.onOpenVault}
             onCreateEnvironment={() => setCreateEnvOpen(true)}
+            onOpenWizard={() => setWizardOpen(true)}
           />
         ) : (
           <ProjectsSection
@@ -336,6 +341,15 @@ export function RexynWorkbenchPage(props: {
         />
       ) : null}
 
+      <RexynDeployWizard
+        open={wizardOpen}
+        projectId={selected?.id ?? ""}
+        projectName={selected?.name ?? ""}
+        environments={environments.map((env) => ({ id: env.id, name: env.name, profile: env.profile }))}
+        defaultRepoPath={props.workspacePath ?? ""}
+        onClose={() => setWizardOpen(false)}
+        onOpenVault={props.onOpenVault}
+      />
       <CreateProjectDialog
         open={createProjectOpen}
         busy={busy === "project"}
@@ -425,6 +439,7 @@ function ProjectWorkbench(props: {
   onBack: () => void;
   onOpenVault: () => void;
   onCreateEnvironment: () => void;
+  onOpenWizard: () => void;
 }): ReactElement {
   const latest = props.runs[0];
   const nextStep = (() => {
@@ -465,9 +480,19 @@ function ProjectWorkbench(props: {
             <KeyRound className="size-3.5" />
             本项目凭据
           </Button>
-          <Button type="button" size="sm" className="gap-1.5" disabled={props.busy} onClick={props.onCreateEnvironment}>
+          <Button type="button" variant="outline" size="sm" className="gap-1.5" disabled={props.busy} onClick={props.onCreateEnvironment}>
             <Plus className="size-3.5" />
             新建环境
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="gap-1.5"
+            disabled={props.busy || props.environments.length === 0}
+            onClick={props.onOpenWizard}
+          >
+            <Rocket className="size-3.5" />
+            评估并部署
           </Button>
         </div>
       </div>
@@ -501,11 +526,8 @@ function ProjectWorkbench(props: {
                   {env.provider || "未选云厂商"}
                   {env.region ? ` · ${env.region}` : ""} · {env.status || "未部署"}
                 </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <Button type="button" variant="ghost" size="sm" disabled title="P1 接入评估器">
-                    <Wrench className="size-3.5" />
-                    评估与计划（P1）
-                  </Button>
+                <div className="mt-1 text-[11px] text-foreground-subtle">
+                  部署入口：右上角「评估并部署」；评估器会给出形态与成本。
                 </div>
               </div>
             ))}

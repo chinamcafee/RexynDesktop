@@ -3052,6 +3052,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                             <RexynWorkbenchPage
                               onOpenCapabilities={handleOpenRexynOps}
                               onOpenVault={handleOpenRexynVault}
+                              workspacePath={workspaceAbsPath}
                             />
                           </main>
                         ) : workspaceMainView === "vault" && !isWebRemoteControlShell ? (
