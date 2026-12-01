@@ -31,9 +31,17 @@ async function resolvePushBase(root, head, remote) {
 }
 
 async function firstPushBase(root, head) {
-  // 首次推送没有 remote SHA；只使用已确认的集成分支，缺失时严格报错，不猜测其他分支。
-  const staging = await commit(root, "origin/staging");
-  return (await git(root, ["merge-base", staging, head])).toString().trim();
+  // 首次推送没有 remote SHA。上游 ZCode 用 origin/staging 作集成分支；
+  // 本 fork 没有 staging，回落到 origin/main / origin/master，仍不猜测任意分支。
+  for (const ref of ["origin/staging", "origin/main", "origin/master"]) {
+    try {
+      const base = await commit(root, ref);
+      return (await git(root, ["merge-base", base, head])).toString().trim();
+    } catch {
+      // 继续尝试下一个已知集成分支
+    }
+  }
+  throw new Error("首次推送无法解析基线：origin/staging、origin/main、origin/master 均不可用");
 }
 
 /** 只解析比较基线；改动文件与关联测试全部由 Vitest 官方选择。 */
