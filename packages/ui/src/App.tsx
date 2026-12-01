@@ -977,6 +977,11 @@ export function App({
     preserveNextSettingsExit();
     setWorkspaceMainView("vault");
   }, [preserveNextSettingsExit]);
+  // 工作台是一级主线：项目/部署/运维/能力台；能力台暂由旧的 RexynOps 面板承接。
+  const handleOpenRexynWorkbench = useCallback(() => {
+    preserveNextSettingsExit();
+    setWorkspaceMainView("workbench");
+  }, [preserveNextSettingsExit]);
   // Application menu → "RexynOps 运维". The menu lives in the main process, the
   // view lives here, so the only shared thing is this one-shot event.
   useEffect(() => {
@@ -1419,11 +1424,16 @@ export function App({
     handleSelectAdjacentConversation("next");
   }, [handleSelectAdjacentConversation]);
   const handlePrimaryNavigationBack =
-    workspaceMainView === "plugin-store" || workspaceMainView === "vault"
+    workspaceMainView === "plugin-store" ||
+    workspaceMainView === "vault" ||
+    workspaceMainView === "workbench"
       ? handleNavigateToTaskMain
       : handleTaskNavBack;
   const canPrimaryNavigationBack =
-    workspaceMainView === "plugin-store" || workspaceMainView === "vault" || canTaskNavBack;
+    workspaceMainView === "plugin-store" ||
+    workspaceMainView === "vault" ||
+    workspaceMainView === "workbench" ||
+    canTaskNavBack;
   const shellPanelIds = useMemo(() => ["sidebar", "content"], []);
 
   useAppKeyboard({
@@ -1699,6 +1709,7 @@ export function App({
             onStartRexynProjectSession={handleStartRexynProjectSession}
             onChooseRexynBackupDir={handleChooseRexynBackupDir}
             handleOpenRexynVault={handleOpenRexynVault}
+            handleOpenRexynWorkbench={handleOpenRexynWorkbench}
             rexynCreateMode={rexynCreateMode}
             onSelectRexynCreateMode={handleSelectRexynCreateMode}
             onOpenRexynProjectVibe={handleOpenRexynProjectVibe}

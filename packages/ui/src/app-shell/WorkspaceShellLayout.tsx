@@ -72,6 +72,7 @@ import { AutomationsMainBreadcrumbFrame } from "@/settings/AutomationsMainBreadc
 import { PluginStorePage } from "@/settings/PluginStorePage.js";
 import { RexynOpsPage } from "@/rexyn/RexynOpsPage.js";
 import { RexynVaultPage } from "@/rexyn/RexynVaultPanel.js";
+import { RexynWorkbenchPage } from "@/rexyn/workbench/RexynWorkbenchPage.js";
 import { RexynProjectComposerMenu } from "@/rexyn/RexynProjectComposerMenu.js";
 import { useDeploymentProjects } from "@/rexyn/useDeploymentProjects.js";
 import { TaskFindDialog } from "@/quickpick/TaskFindDialog.js";
@@ -326,6 +327,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleOpenPluginStore,
   handleOpenRexynOps,
   handleOpenRexynVault,
+  handleOpenRexynWorkbench,
   rexynActive,
   activeRexynProjectId,
   onSelectRexynProject,
@@ -1500,13 +1502,15 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   const primaryNavigationBack =
     workspaceMainView === "plugin-store" ||
     workspaceMainView === "rexyn" ||
-    workspaceMainView === "vault"
+    workspaceMainView === "vault" ||
+    workspaceMainView === "workbench"
       ? showChatMainView
       : handleTaskNavBack;
   const canPrimaryNavigationBack =
     workspaceMainView === "plugin-store" ||
     workspaceMainView === "rexyn" ||
     workspaceMainView === "vault" ||
+    workspaceMainView === "workbench" ||
     canTaskNavBack;
   useEffect(() => {
     if (
@@ -1514,7 +1518,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       (workspaceMainView === "automations" ||
         workspaceMainView === "plugin-store" ||
         workspaceMainView === "rexyn" ||
-        workspaceMainView === "vault")
+        workspaceMainView === "vault" ||
+        workspaceMainView === "workbench")
     ) {
       // 修复原因：手机远控复用桌面 shell 时可能保留上一次主视图状态；
       // 远控不承载 Automations，必须立即回落到 continuous/replayable 边界之外的聊天页。
@@ -2323,7 +2328,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     workspaceMainView !== "automations" &&
     workspaceMainView !== "plugin-store" &&
     workspaceMainView !== "rexyn" &&
-    workspaceMainView !== "vault";
+    workspaceMainView !== "vault" &&
+    workspaceMainView !== "workbench";
   const shouldRenderWorkspaceHeader =
     shouldRenderMainViewHeader && (activeTaskId !== null || isDesktop);
   // 修复原因：ErrorBoundary resetKeys 的数组如果每次 render 都重新创建，
@@ -2398,8 +2404,10 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       pluginStoreActive={workspaceMainView === "plugin-store"}
       onOpenRexynOps={handleOpenRexynOps}
       onOpenRexynVault={handleOpenRexynVault}
+      onOpenRexynWorkbench={handleOpenRexynWorkbench}
       rexynActive={rexynActive}
       rexynVaultActive={workspaceMainView === "vault"}
+      rexynWorkbenchActive={workspaceMainView === "workbench"}
       activeRexynProjectId={activeRexynProjectId}
       onSelectRexynProject={onSelectRexynProject}
       onOpenRexynProjectVibe={onOpenRexynProjectVibe}
@@ -3038,6 +3046,13 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                                 </div>
                               </div>
                             </AutomationsMainBreadcrumbFrame>
+                          </main>
+                        ) : workspaceMainView === "workbench" && !isWebRemoteControlShell ? (
+                          <main className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-gutter:stable]">
+                            <RexynWorkbenchPage
+                              onOpenCapabilities={handleOpenRexynOps}
+                              onOpenVault={handleOpenRexynVault}
+                            />
                           </main>
                         ) : workspaceMainView === "vault" && !isWebRemoteControlShell ? (
                           <main className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-gutter:stable]">

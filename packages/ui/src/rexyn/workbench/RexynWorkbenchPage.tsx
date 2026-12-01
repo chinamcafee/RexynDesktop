@@ -1,0 +1,708 @@
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import {
+  Activity,
+  ArrowLeft,
+  Blocks,
+  Boxes,
+  FolderKanban,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Rocket,
+  Server,
+  ShieldCheck,
+  Wrench,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge.js";
+import { Button } from "@/components/ui/button.js";
+import { cn } from "@/components/lib/utils.js";
+import { bridge, errorText, formatTime } from "../bridge.js";
+import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "../ui.js";
+import { CreateEnvironmentDialog, CreateProjectDialog, PROFILE_LABEL } from "./WorkbenchDialogs.js";
+
+/**
+ * 工作台：项目 / 部署 / 运维 / 能力台四个分区。
+ *
+ * 这一层存在的理由是「任务阶段」而不是「功能目录」：用户先看项目，再看这次
+ * 部署有没有跑完，然后才是零散的能力。P0 只交付骨架与空态，真实的计划、审批
+ * 与运行时间线在 P1 填充，所以这里不做任何假数据。
+ */
+
+type WorkbenchSection = "projects" | "deploys" | "ops" | "capabilities";
+
+interface DomainProject {
+  id: string;
+  name: string;
+  ownerId: string;
+  applicationId?: string;
+  visibility: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DomainEnvironment {
+  id: string;
+  projectId: string;
+  name: string;
+  provider?: string;
+  region?: string;
+  profile: string;
+  status?: string;
+  createdAt: string;
+}
+
+interface DomainRunStep {
+  stepId: string;
+  state: string;
+  error?: string;
+}
+
+interface DomainRun {
+  id: string;
+  projectId: string;
+  environmentId: string;
+  planId: string;
+  state: string;
+  steps?: DomainRunStep[];
+  createdAt: string;
+  startedAt?: string;
+  endedAt?: string;
+}
+
+interface DomainApproval {
+  id: string;
+  projectId: string;
+  planId: string;
+  kind: string;
+  state: string;
+  requestedBy: string;
+  createdAt: string;
+  expiresAt: string;
+  summary?: { costCents?: number; currency?: string; resources?: string[] };
+}
+
+/** 桌面端的本地操作员身份；服务端用它记 owner 与审批人。 */
+const LOCAL_OPERATOR = "operator@desktop";
+
+const SECTIONS: { id: WorkbenchSection; label: string; icon: typeof FolderKanban; hint: string }[] = [
+  { id: "projects", label: "项目", icon: FolderKanban, hint: "按应用组织环境、资源与凭据" },
+  { id: "deploys", label: "部署", icon: Rocket, hint: "待审批、进行中与历史运行" },
+  { id: "ops", label: "运维", icon: Activity, hint: "健康、事件、成本与漂移" },
+  { id: "capabilities", label: "能力台", icon: Blocks, hint: "独立使用每一项能力" },
+];
+
+const RUN_STATE: Record<string, { label: string; className: string }> = {
+  pending: { label: "排队中", className: "border-border text-foreground-subtle" },
+  running: { label: "执行中", className: "border-sky-500/40 text-sky-600" },
+  succeeded: { label: "成功", className: "border-emerald-500/40 text-emerald-600" },
+  failed: { label: "失败", className: "border-red-500/40 text-red-600" },
+  blocked: { label: "阻塞", className: "border-amber-500/40 text-amber-600" },
+  paused: { label: "已暂停", className: "border-amber-500/40 text-amber-600" },
+  canceled: { label: "已取消", className: "border-border text-foreground-subtle" },
+};
+
+export function RexynWorkbenchPage(props: {
+  onOpenCapabilities: () => void;
+  onOpenVault: () => void;
+}): ReactElement {
+  const [section, setSection] = useState<WorkbenchSection>("projects");
+  const [projects, setProjects] = useState<DomainProject[]>([]);
+  const [runs, setRuns] = useState<DomainRun[]>([]);
+  const [approvals, setApprovals] = useState<DomainApproval[]>([]);
+  const [environments, setEnvironments] = useState<DomainEnvironment[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [createEnvOpen, setCreateEnvOpen] = useState(false);
+
+  const reload = useCallback(async () => {
+    setError("");
+    try {
+      const [projectPayload, runPayload, approvalPayload] = await Promise.all([
+        bridge<{ projects: DomainProject[] }>("/api/v2/projects"),
+        bridge<{ runs: DomainRun[] }>("/api/v2/runs").catch(() => ({ runs: [] })),
+        bridge<{ approvals: DomainApproval[] }>("/api/v2/approvals?state=pending").catch(() => ({
+          approvals: [],
+        })),
+      ]);
+      setProjects(projectPayload.projects ?? []);
+      setRuns(runPayload.runs ?? []);
+      setApprovals(approvalPayload.approvals ?? []);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const selected = useMemo(
+    () => projects.find((project) => project.id === selectedId) ?? null,
+    [projects, selectedId],
+  );
+
+  useEffect(() => {
+    if (!selected) {
+      setEnvironments([]);
+      return;
+    }
+    let alive = true;
+    void (async () => {
+      try {
+        const payload = await bridge<{ environments: DomainEnvironment[] }>(
+          `/api/v2/projects/${encodeURIComponent(selected.id)}`,
+        );
+        if (alive) setEnvironments(payload.environments ?? []);
+      } catch (cause) {
+        if (alive) setError(errorText(cause));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [selected]);
+
+  const createProject = useCallback(
+    async (name: string) => {
+      setBusy("project");
+      setError("");
+      try {
+        const created = await bridge<DomainProject>("/api/v2/projects", "POST", {
+          name,
+          ownerId: LOCAL_OPERATOR,
+        });
+        setCreateProjectOpen(false);
+        setNotice(`项目「${created.name}」已创建；下一步为它建一个环境。`);
+        await reload();
+        setSelectedId(created.id);
+        setSection("projects");
+      } catch (cause) {
+        setError(errorText(cause));
+      } finally {
+        setBusy("");
+      }
+    },
+    [reload],
+  );
+
+  const createEnvironment = useCallback(
+    async (input: { name: string; provider: string; region: string; profile: string }) => {
+      if (!selected) return;
+      setBusy("env");
+      setError("");
+      try {
+        await bridge<DomainEnvironment>(
+          `/api/v2/projects/${encodeURIComponent(selected.id)}/environments`,
+          "POST",
+          input,
+        );
+        setCreateEnvOpen(false);
+        setNotice(`环境「${input.name}」已创建；P1 起可在这里评估形态并生成计划。`);
+        const payload = await bridge<{ environments: DomainEnvironment[] }>(
+          `/api/v2/projects/${encodeURIComponent(selected.id)}`,
+        );
+        setEnvironments(payload.environments ?? []);
+      } catch (cause) {
+        setError(errorText(cause));
+      } finally {
+        setBusy("");
+      }
+    },
+    [selected],
+  );
+
+  const projectRuns = useMemo(
+    () => (selected ? runs.filter((run) => run.projectId === selected.id) : runs),
+    [runs, selected],
+  );
+
+  return (
+    <div className="mx-auto w-full max-w-6xl space-y-4 px-6 py-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg font-semibold text-foreground">工作台</h1>
+          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-foreground-subtle">
+            以「项目 → 环境 → 计划 → 运行」为主线：先决定部署成什么形态，再审批、执行、验收；能力台只是旁路。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button type="button" variant="ghost" size="sm" onClick={() => void reload()}>
+            <RefreshCw className="size-3.5" />
+            刷新
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={props.onOpenVault}>
+            <KeyRound className="size-3.5" />
+            凭据保险箱
+          </Button>
+          <Button type="button" size="sm" className="gap-1.5" onClick={() => setCreateProjectOpen(true)}>
+            <Plus className="size-3.5" />
+            新建项目
+          </Button>
+        </div>
+      </header>
+
+      <nav className="flex flex-wrap gap-1 rounded-lg border border-border bg-surface p-1">
+        {SECTIONS.map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setSection(item.id);
+                if (item.id !== "projects") setSelectedId("");
+              }}
+              className={cn(
+                "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition-colors",
+                active
+                  ? "bg-background font-medium text-foreground shadow-sm"
+                  : "text-foreground-subtle hover:bg-background/60 hover:text-foreground",
+              )}
+              aria-pressed={active}
+            >
+              <Icon className="size-3.5" />
+              {item.label}
+              {item.id === "deploys" && approvals.length > 0 ? (
+                <span className="rounded-full bg-amber-500/20 px-1.5 text-[10px] text-amber-700">
+                  {approvals.length}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </nav>
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      {notice ? <Notice tone="ok">{notice}</Notice> : null}
+
+      <div className="grid gap-2 sm:grid-cols-4">
+        <Stat label="项目" value={String(projects.length)} hint="已创建的项目数" />
+        <Stat label="环境" value={String(selected ? environments.length : "—")} hint={selected ? "当前项目" : "选择项目后显示"} />
+        <Stat label="待审批" value={String(approvals.length)} hint="需要你决定" tone={approvals.length ? "warning" : "default"} />
+        <Stat label="进行中运行" value={String(runs.filter((run) => run.state === "running").length)} hint="执行中的计划" />
+      </div>
+
+      {loading ? (
+        <Panel title="正在读取" description="从本机 Bridge 拉取项目与运行。">
+          <Empty>加载中…</Empty>
+        </Panel>
+      ) : null}
+
+      {!loading && section === "projects" ? (
+        selected ? (
+          <ProjectWorkbench
+            project={selected}
+            environments={environments}
+            runs={projectRuns}
+            busy={Boolean(busy)}
+            onBack={() => setSelectedId("")}
+            onOpenVault={props.onOpenVault}
+            onCreateEnvironment={() => setCreateEnvOpen(true)}
+          />
+        ) : (
+          <ProjectsSection
+            projects={projects}
+            runs={runs}
+            onOpen={setSelectedId}
+            onCreate={() => setCreateProjectOpen(true)}
+          />
+        )
+      ) : null}
+
+      {!loading && section === "deploys" ? (
+        <DeploysSection
+          runs={runs}
+          approvals={approvals}
+          projects={projects}
+          onOpenProject={(id) => {
+            setSelectedId(id);
+            setSection("projects");
+          }}
+        />
+      ) : null}
+
+      {!loading && section === "ops" ? <OpsSection onOpenCapabilities={props.onOpenCapabilities} /> : null}
+      {!loading && section === "capabilities" ? (
+        <CapabilitiesSection
+          onOpenCapabilities={props.onOpenCapabilities}
+          onOpenVault={props.onOpenVault}
+        />
+      ) : null}
+
+      <CreateProjectDialog
+        open={createProjectOpen}
+        busy={busy === "project"}
+        onClose={() => setCreateProjectOpen(false)}
+        onConfirm={(name) => void createProject(name)}
+      />
+      <CreateEnvironmentDialog
+        open={createEnvOpen}
+        projectName={selected?.name ?? ""}
+        busy={busy === "env"}
+        onClose={() => setCreateEnvOpen(false)}
+        onConfirm={(input) => void createEnvironment(input)}
+      />
+    </div>
+  );
+}
+
+function ProjectsSection(props: {
+  projects: DomainProject[];
+  runs: DomainRun[];
+  onOpen: (id: string) => void;
+  onCreate: () => void;
+}): ReactElement {
+  const runsByProject = useMemo(() => {
+    const map = new Map<string, DomainRun>();
+    for (const run of props.runs) {
+      const current = map.get(run.projectId);
+      if (!current || current.createdAt < run.createdAt) map.set(run.projectId, run);
+    }
+    return map;
+  }, [props.runs]);
+
+  return (
+    <Panel
+      title="项目"
+      description="一个项目代表一个应用；环境（dev/test/staging/prod）在项目内部管理。"
+      actions={
+        <Button type="button" size="sm" className="gap-1.5" onClick={props.onCreate}>
+          <Plus className="size-3.5" />
+          新建项目
+        </Button>
+      }
+    >
+      {props.projects.length === 0 ? (
+        <Empty>
+          还没有项目。新建一个项目后，为它创建 dev 环境，再用「评估」决定单机还是 K3s。
+        </Empty>
+      ) : (
+        <div className="grid gap-2 md:grid-cols-2">
+          {props.projects.map((project) => {
+            const latest = runsByProject.get(project.id);
+            return (
+              <button
+                key={project.id}
+                type="button"
+                onClick={() => props.onOpen(project.id)}
+                className="rounded-lg border border-border bg-background px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-medium text-foreground">{project.name}</span>
+                  <Badge variant="outline" className="text-[10px]">
+                    {project.visibility === "private" ? "私有" : project.visibility}
+                  </Badge>
+                </div>
+                <div className="mt-1 text-[11px] text-foreground-subtle">
+                  创建于 {formatTime(project.createdAt)} · {project.ownerId || "未知负责人"}
+                </div>
+                <div className="mt-1 text-[11px] text-foreground-subtle">
+                  {latest
+                    ? `最近运行：${RUN_STATE[latest.state]?.label ?? latest.state} · ${formatTime(latest.createdAt)}`
+                    : "还没有运行记录"}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function ProjectWorkbench(props: {
+  project: DomainProject;
+  environments: DomainEnvironment[];
+  runs: DomainRun[];
+  busy: boolean;
+  onBack: () => void;
+  onOpenVault: () => void;
+  onCreateEnvironment: () => void;
+}): ReactElement {
+  const latest = props.runs[0];
+  const nextStep = (() => {
+    if (props.environments.length === 0) return "先创建一个环境（建议从 dev 开始）。";
+    if (!latest) return "环境已就绪；P1 起可在这里评估形态并生成部署计划。";
+    switch (latest.state) {
+      case "failed":
+        return `最近一次运行失败（${latest.steps?.find((step) => step.state === "failed")?.stepId ?? "未知步骤"}）；P1 起可单步重试。`;
+      case "running":
+        return "当前有运行在执行；完成后这里会显示验收结果与访问地址。";
+      case "succeeded":
+        return "最近一次运行成功；下一步可验收、配置监控或发起变更。";
+      default:
+        return `最近一次运行状态：${RUN_STATE[latest.state]?.label ?? latest.state}。`;
+    }
+  })();
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={props.onBack}>
+              <ArrowLeft className="size-3.5" />
+              返回
+            </Button>
+            <h2 className="truncate text-base font-semibold text-foreground">{props.project.name}</h2>
+            <Badge variant="outline" className="text-[10px]">
+              {props.project.ownerId || "未知负责人"}
+            </Badge>
+          </div>
+          <p className="mt-1 text-[11px] text-foreground-subtle">
+            项目 ID {props.project.id} · 创建于 {formatTime(props.project.createdAt)}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button type="button" variant="outline" size="sm" onClick={props.onOpenVault}>
+            <KeyRound className="size-3.5" />
+            本项目凭据
+          </Button>
+          <Button type="button" size="sm" className="gap-1.5" disabled={props.busy} onClick={props.onCreateEnvironment}>
+            <Plus className="size-3.5" />
+            新建环境
+          </Button>
+        </div>
+      </div>
+
+      <Panel title="下一步" description="这里永远只给一个动作，避免新手在多个入口之间犹豫。">
+        <p className="text-xs leading-relaxed text-foreground">{nextStep}</p>
+      </Panel>
+
+      <Panel
+        title="环境"
+        description="每个环境有独立的形态、资源与运行历史；dev 与 prod 不再是两个项目。"
+        actions={
+          <Badge variant="outline" className="text-[10px]">
+            {props.environments.length} 个
+          </Badge>
+        }
+      >
+        {props.environments.length === 0 ? (
+          <Empty>还没有环境。建议先建 dev，验证通过后再建 prod。</Empty>
+        ) : (
+          <div className="grid gap-2 md:grid-cols-2">
+            {props.environments.map((env) => (
+              <div key={env.id} className="rounded-lg border border-border bg-background px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-foreground">{env.name}</span>
+                  <Badge variant="outline" className="text-[10px]">
+                    {PROFILE_LABEL[env.profile] ?? env.profile}
+                  </Badge>
+                </div>
+                <div className="mt-1 text-[11px] text-foreground-subtle">
+                  {env.provider || "未选云厂商"}
+                  {env.region ? ` · ${env.region}` : ""} · {env.status || "未部署"}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <Button type="button" variant="ghost" size="sm" disabled title="P1 接入评估器">
+                    <Wrench className="size-3.5" />
+                    评估与计划（P1）
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="最近运行" description="一次运行对应一张计划与一次审批。">
+        {props.runs.length === 0 ? (
+          <Empty>还没有运行。P1 起可以从这里发起第一次部署。</Empty>
+        ) : (
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>运行</th>
+                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>环境</th>
+                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>状态</th>
+                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>开始</th>
+              </tr>
+            </thead>
+            <tbody>
+              {props.runs.slice(0, 8).map((run) => (
+                <tr key={run.id}>
+                  <td className={cn(TABLE_CELL, "px-2 py-1 font-mono text-[11px]")}>{run.id}</td>
+                  <td className={cn(TABLE_CELL, "px-2 py-1")}>{run.environmentId}</td>
+                  <td className={cn(TABLE_CELL, "px-2 py-1")}>
+                    <Badge variant="outline" className={cn("text-[10px]", RUN_STATE[run.state]?.className)}>
+                      {RUN_STATE[run.state]?.label ?? run.state}
+                    </Badge>
+                  </td>
+                  <td className={cn(TABLE_CELL, "px-2 py-1 text-[11px]")}>{formatTime(run.startedAt ?? run.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+function DeploysSection(props: {
+  runs: DomainRun[];
+  approvals: DomainApproval[];
+  projects: DomainProject[];
+  onOpenProject: (id: string) => void;
+}): ReactElement {
+  const projectName = (id: string) => props.projects.find((project) => project.id === id)?.name ?? id;
+  return (
+    <div className="space-y-3">
+      <Panel
+        title="待审批"
+        description="一次运行只产生一张审批卡；批准后才允许执行。"
+        actions={
+          <Badge variant="outline" className="text-[10px]">
+            {props.approvals.length} 项
+          </Badge>
+        }
+      >
+        {props.approvals.length === 0 ? (
+          <Empty>没有待审批事项。Agent 提交计划后会出现在这里。</Empty>
+        ) : (
+          <div className="divide-y divide-border rounded-lg border border-border">
+            {props.approvals.map((approval) => (
+              <button
+                key={approval.id}
+                type="button"
+                onClick={() => props.onOpenProject(approval.projectId)}
+                className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-surface"
+              >
+                <ShieldCheck className="size-4 shrink-0 text-amber-600" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs text-foreground">
+                    {projectName(approval.projectId)} · {approval.kind}
+                  </div>
+                  <div className="text-[11px] text-foreground-subtle">
+                    提交于 {formatTime(approval.createdAt)} · 有效期至 {formatTime(approval.expiresAt)}
+                  </div>
+                </div>
+                <span className="shrink-0 text-[11px] text-foreground-subtle">
+                  {(approval.summary?.resources ?? []).slice(0, 3).join(" · ") || "查看详情"}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="运行历史" description="按时间倒序；失败可单步重试（P1 接 UI）。">
+        {props.runs.length === 0 ? (
+          <Empty>还没有运行记录。</Empty>
+        ) : (
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>运行</th>
+                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>项目</th>
+                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>状态</th>
+                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>步骤</th>
+                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>开始</th>
+              </tr>
+            </thead>
+            <tbody>
+              {props.runs.slice(0, 20).map((run) => {
+                const total = run.steps?.length ?? 0;
+                const done = (run.steps ?? []).filter((step) => step.state === "succeeded" || step.state === "skipped").length;
+                return (
+                  <tr key={run.id}>
+                    <td className={cn(TABLE_CELL, "px-2 py-1 font-mono text-[11px]")}>{run.id}</td>
+                    <td className={cn(TABLE_CELL, "px-2 py-1")}>{projectName(run.projectId)}</td>
+                    <td className={cn(TABLE_CELL, "px-2 py-1")}>
+                      <Badge variant="outline" className={cn("text-[10px]", RUN_STATE[run.state]?.className)}>
+                        {RUN_STATE[run.state]?.label ?? run.state}
+                      </Badge>
+                    </td>
+                    <td className={cn(TABLE_CELL, "px-2 py-1 text-[11px]")}>
+                      {total ? `${done}/${total}` : "—"}
+                    </td>
+                    <td className={cn(TABLE_CELL, "px-2 py-1 text-[11px]")}>{formatTime(run.startedAt ?? run.createdAt)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+function OpsSection(props: { onOpenCapabilities: () => void }): ReactElement {
+  return (
+    <Panel title="运维" description="健康、事件、成本与漂移在 P3 接入；现在先在能力台查看已有的集群与机器面板。">
+      <div className="grid gap-2 md:grid-cols-3">
+        {[
+          { title: "健康", hint: "逐环境汇总探活与证书到期" },
+          { title: "事件", hint: "告警 → 会话 → 计划 → 运行的时间线" },
+          { title: "成本", hint: "按项目/环境聚合月度支出" },
+          { title: "漂移", hint: "期望状态与实际状态的差异" },
+          { title: "证据", hint: "计划哈希、审批、日志与验证输出" },
+          { title: "待办", hint: "审批、失败重试、到期凭据" },
+        ].map((item) => (
+          <div key={item.title} className="rounded-lg border border-dashed border-border px-3 py-3">
+            <div className="text-xs font-medium text-foreground">{item.title}</div>
+            <div className="mt-1 text-[11px] leading-relaxed text-foreground-subtle">{item.hint}</div>
+            <div className="mt-2 text-[10px] text-foreground-subtle">P3 接入</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3">
+        <Button type="button" variant="outline" size="sm" onClick={props.onOpenCapabilities}>
+          <Server className="size-3.5" />
+          打开现有集群与机器面板
+        </Button>
+      </div>
+    </Panel>
+  );
+}
+
+function CapabilitiesSection(props: {
+  onOpenCapabilities: () => void;
+  onOpenVault: () => void;
+}): ReactElement {
+  const cards = [
+    { title: "接管云", hint: "云厂商、凭据、控制台任务与已接管实例", icon: ShieldCheck, action: props.onOpenCapabilities },
+    { title: "机器", hint: "SSH 清单、探活与登记", icon: Server, action: props.onOpenCapabilities },
+    { title: "制品源", hint: "kkRepo 实例与仓库登记", icon: Boxes, action: props.onOpenCapabilities },
+    { title: "Recipe 运行器", hint: "选择配方 + 机器直接生成运行", icon: Wrench, action: props.onOpenCapabilities },
+    { title: "凭据保险箱", hint: "本机 / 独立会话 / 部署项目 / 未归属", icon: KeyRound, action: props.onOpenVault },
+  ];
+  return (
+    <Panel
+      title="能力台"
+      description="同一个能力既能被计划编排，也能在这里单独使用；单独使用的产物进入「未归属」，可随后收编到项目。"
+    >
+      <div className="grid gap-2 md:grid-cols-2">
+        {cards.map((card) => {
+          const Icon = card.icon;
+          return (
+            <button
+              key={card.title}
+              type="button"
+              onClick={card.action}
+              className="flex items-start gap-2 rounded-lg border border-border bg-background px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
+            >
+              <Icon className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium text-foreground">{card.title}</span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-foreground-subtle">{card.hint}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-[11px] leading-relaxed text-foreground-subtle">
+        现有面板仍在旧的 RexynOps 页面里；P0 结束后由 X01 把面板逐个搬进能力台，入口只保留一套。
+      </p>
+    </Panel>
+  );
+}

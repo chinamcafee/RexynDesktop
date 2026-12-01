@@ -1,4 +1,4 @@
-import { Blocks, CalendarClock, KeyRound, ShieldCheck } from "lucide-react";
+import { Blocks, CalendarClock, KeyRound, LayoutDashboard, ShieldCheck } from "lucide-react";
 import { memo } from "react";
 import { TID_AUTOMATIONS_OPEN } from "@zcode/shared/test-ids";
 import type { ProjectSidebarProps } from "@/project-sidebar/contract.js";
@@ -23,8 +23,10 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
     | "pluginStoreActive"
     | "onOpenRexynOps"
     | "onOpenRexynVault"
+    | "onOpenRexynWorkbench"
     | "rexynActive"
     | "rexynVaultActive"
+    | "rexynWorkbenchActive"
     | "onSelectRexynProject"
     | "onCreateRexynTask"
     | "webRemoteControlWorkspaceSwitcher"
@@ -71,6 +73,20 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
         >
           <Blocks className="size-4" />
           {intl.formatMessage({ id: "workspace.openPluginsSettings" })}
+        </Button>
+      ) : null}
+      {/* 工作台：任务主线（项目/部署/运维/能力台），排在能力入口之前。 */}
+      {!props.isWebRemoteControl && props.onOpenRexynWorkbench ? (
+        <Button
+          variant="ghost"
+          size="lg"
+          className={`w-full justify-start gap-2 ${props.rexynWorkbenchActive ? "bg-selected text-foreground" : ""}`}
+          aria-pressed={props.rexynWorkbenchActive ?? false}
+          data-testid="rexyn-workbench-sidebar-open"
+          onClick={() => props.onOpenRexynWorkbench?.()}
+        >
+          <LayoutDashboard className="size-4" />
+          工作台
         </Button>
       ) : null}
       {/* 扩展导航条目（nav.primary）：手机远控与「插件市场」一同隐藏；逻辑都在 extension-slots。 */}
