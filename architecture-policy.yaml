@@ -2061,12 +2061,37 @@ exceptions:
     rule: unmanaged-new-file
     paths: [packages/ui/src/ToolCallBlocks/renderers/ExecuteOutput.tsx]
     reason: 完整 Shell 输出需要可折叠滚动与运行期预览回退；该既有渲染器位于未受管 ui 模块，本次不接管整个 ToolCallBlocks 目录。
+  - id: rexyn-cloud-credentials-section
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/settings/CloudCredentialsSection.tsx]
+    reason: 接管云凭据设置分区所需的单文件 UI；不接管整个 ui/settings 未受管模块。
+  - id: rexyn-ui-surface
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/rexyn/**]
+    reason: Rexyn 产品面（工作台/向导/保险箱/团队）在 ui 包内持续演进；重构期整目录按一个未受管产品面处理，待 workbench 稳定后再按模块 adopt。
+  - id: rexyn-desktop-surface
+    rule: unmanaged-new-file
+    paths:
+      - packages/desktop/src/main/desktopRexynAuth.ts
+      - packages/desktop/src/main/prepackagedSkills.ts
+      - packages/desktop/src/main/rexynBridgeIpc.ts
+      - packages/desktop/src/main/rexynBridgeSupervisor.ts
+      - packages/desktop/src/main/rexynConsoleExecutor.ts
+    reason: Rexyn 桌面主进程的桥接/鉴权/技能预装单文件；不接管整个 desktop main 未受管模块。
+  - id: rexyn-cua-package
+    rule: unmanaged-new-file
+    paths: [packages/rexyn-cua/**]
+    reason: Rexyn CUA 驱动包整体为本仓库新增能力，暂按一个未受管包处理，后续按模块 adopt。
   - id: rexyn-phase-ui
     rule: unmanaged-new-file
     paths:
       - packages/ui/src/rexyn/phases.ts
       - packages/ui/src/rexyn/useDeploymentProjects.ts
       - packages/ui/src/rexyn/creationPrompt.ts
+      - packages/ui/src/rexyn/bridge.ts
+      - packages/ui/src/rexyn/providers.ts
+      - packages/ui/src/rexyn/toolCatalog.ts
+      - packages/ui/src/rexyn/ui.tsx
     reason: Rexyn 三阶段权限模式收口所需的纯 UI 类型/映射，以及 Sidebar/Ops 共用的部署项目只读事实源 hook；不接管整个 ui/rexyn 未受管目录。
   - id: region-copy-suggested-prompts-edit
     rule: unmanaged-new-file
