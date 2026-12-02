@@ -475,17 +475,42 @@ export function RexynOpsPage({
         ) : null}
       </div>
 
-      {/* 整个账号与设备页只有一个 Vibe 入口；各能力页不再各放一个输入框。 */}
-      <AskDock
-        title="用一句话处理接入"
-        hint={selectedProject ? `当前项目 · ${selectedProject.name}` : "设备级操作；产物默认未归属"}
-        suggestions={[
-          { id: "cloud", label: "接管云账号", prompt: "接管我的腾讯云账号：打开控制台让我登录，然后创建最小权限子账号并把密钥写入保险箱。" },
-          { id: "machine", label: "接入机器", prompt: "接入一台已有机器：探测可达性、系统与登录方式，登记到机器池并标注可分配给哪个项目。" },
-          { id: "pool", label: "盘点资源池", prompt: "盘点当前云账号与机器池：列出未归属资源、重复资源与可回收项，给出收编或回收建议。" },
-        ]}
-        onSubmit={(prompt) => onStartVibe?.(prompt)}
-      />
+      {/* 页面里不放第二个输入框：会话入口只有一个（底部 composer）。
+          这里只保留"动作"，点一下把一句话投递到那个入口，并切回会话。 */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground-subtle">
+          常用动作
+        </span>
+        {[
+          {
+            id: "cloud",
+            label: "接管云账号",
+            prompt: "接管我的腾讯云账号：打开控制台让我登录，然后创建最小权限子账号并把密钥写入保险箱。",
+          },
+          {
+            id: "machine",
+            label: "接入机器",
+            prompt: "接入一台已有机器：探测可达性、系统与登录方式，登记到机器池并标注可分配给哪个项目。",
+          },
+          {
+            id: "pool",
+            label: "盘点资源池",
+            prompt: "盘点当前云账号与机器池：列出未归属资源、重复资源与可回收项，给出收编或回收建议。",
+          },
+        ].map((action) => (
+          <Button
+            key={action.id}
+            variant="outline"
+            size="sm"
+            onClick={() => onStartVibe?.(action.prompt)}
+          >
+            {action.label}
+          </Button>
+        ))}
+        <span className="text-[10px] text-foreground-subtle">
+          点一下切到左侧会话把这句话交给 Agent；这里不再放第二个输入框。
+        </span>
+      </div>
       {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
       {notice ? <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground-subtle">{notice}</div> : null}
 

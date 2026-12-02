@@ -55,6 +55,9 @@ interface Requirement {
   candidates: Candidate[];
   bindings?: Record<string, string>;
   reason?: string;
+  /** 上次绑定过，但提供方已失效；与"从未绑定"是两件事。 */
+  stale?: boolean;
+  lastProviderName?: string;
 }
 
 interface DependencyEdge {
@@ -247,6 +250,10 @@ export function ProjectDependenciesPanel(props: {
                         <StatusPill tone={requirement.bound?.healthy ? "success" : "warning"} dot>
                           {requirement.bound?.healthy ? "已绑定" : "提供方异常"}
                           {requirement.auto ? " · 自动" : ""}
+                        </StatusPill>
+                      ) : requirement.stale ? (
+                        <StatusPill tone="danger" dot>
+                          上游失效
                         </StatusPill>
                       ) : (
                         <StatusPill tone={requirement.optional ? "neutral" : "warning"} dot>
