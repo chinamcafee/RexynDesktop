@@ -569,7 +569,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
                   <p className="mt-1 text-[11px] leading-relaxed text-foreground-subtle">
                     {current.status === "READY"
                       ? "API 通道已可用。购买、探活、部署都不需要你再提供密钥。"
-                      : "还差一步授权：登录控制台后，Agent 会在同一个标签页里创建子账号、授予最小策略并签发密钥。"}
+                      : "还差一步授权：登录控制台后，Agent 会在同一个标签页里创建子账号、授予最小策略并签发密钥。已有密钥也可以直接在对话里交给它。"}
                   </p>
                   {current.last_error ? (
                     <p className="mt-1 text-[10px] text-destructive">{current.last_error}</p>
@@ -646,7 +646,8 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
                 ))}
               </div>
               <Callout tone="info" className="mt-3">
-                密钥不经过对话、也不落配置文件：Agent 创建后直接写入保险箱（0600），这里只显示"是否可用"。
+                密钥不落在页面状态或配置文件：Agent 创建（或你已有密钥时在对话里交给它）后直接写入保险箱（0600），
+                这里只显示"是否可用"。
               </Callout>
             </Panel>
           </div>
