@@ -16,7 +16,6 @@ import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel } from "../ui.js";
 import {
-  AskDock,
   Callout,
   ChoiceDeck,
   EmptyAsk,
@@ -374,23 +373,7 @@ export function ProjectTeamPanel(props: {
         ) : null}
       </Panel>
 
-      <AskDock
-        title="用一句话管理团队"
-        hint="邀请、移除、转移都由 Agent 执行"
-        suggestions={[
-          {
-            id: "invite",
-            label: "邀请成员",
-            prompt: `邀请一个人加入项目「${props.projectName}」：先问清对方身份，生成一次性邀请链接。`,
-          },
-          {
-            id: "audit",
-            label: "权限复核",
-            prompt: `复核项目「${props.projectName}」的成员与设备：列出谁能解密项目凭据、最近一次密钥轮换时间，给出需要处理的风险。`,
-          },
-        ]}
-        onSubmit={(prompt) => props.onAsk?.(prompt)}
-      />
+      
     </div>
   );
 }

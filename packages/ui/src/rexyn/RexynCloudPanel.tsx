@@ -6,7 +6,6 @@ import { bridge, errorText } from "./bridge.js";
 import { Empty, Notice } from "./ui.js";
 import {
   ApprovalCard,
-  AskDock,
   Callout,
   ChoiceChips,
   ChoiceDeck,
@@ -843,16 +842,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
           {/* 控制台任务排在功能之后：它是过程信息，不该抢占"买机器/收编"的首屏。 */}
           <CloudTaskList tasks={tasks} busy={busy} onAdvance={advance} />
 
-          <AskDock
-            title="让 Agent 处理云上的事"
-            hint="报价、采购、收编、回收都能用一句话说清"
-            suggestions={[
-              { id: "audit", label: "巡检账号", prompt: `巡检 ${current.display_name} 账号：列出所有运行中的实例、未归属资源与近 7 天异常，并给出回收建议。` },
-              { id: "network", label: "补齐网络", prompt: `为 ${current.display_name} 的当前项目准备一套最小网络（VPC/子网/安全组），先给方案再执行。` },
-              { id: "reclaim", label: "生成回收计划", prompt: "扫描当前账号里未归属的资源，生成回收计划供我审批；网络资源默认保留。" },
-            ]}
-            onSubmit={(prompt) => props.onAsk?.(prompt)}
-          />
+          
         </>
       ) : null}
     </div>

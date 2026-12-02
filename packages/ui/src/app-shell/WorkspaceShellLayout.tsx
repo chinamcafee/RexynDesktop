@@ -10,7 +10,7 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
-import { GripHorizontal, LoaderCircle, Package, Server } from "lucide-react";
+import { FlaskConical, GripHorizontal, LoaderCircle, Package, Server } from "lucide-react";
 import { TID_APP_HEADER } from "@zcode/shared/test-ids";
 // 保活：workspace tab 真正关闭时，按 workspaceKey 回收 side pane terminal 的常驻 PTY/xterm。
 // 对称下侧 Terminal.tsx 的 openWorkspaceKeys 回收。
@@ -1960,8 +1960,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
         >
           {(
             [
-              { mode: "k3s" as const, label: "K3s 集群", icon: Server, hint: "新建部署项目：选云厂商与计算资源，引导 K3s" },
-              { mode: "kkrepo" as const, label: "kkRepo 制品源", icon: Package, hint: "从零部署 kkRepo：买机/接管 → 安装 → 登记制品源（独立会话）" },
+              { mode: "k3s" as const, label: "K3s 集群项目", icon: Server, hint: "standard 部署项目：采购/接入 → K3s → 应用" },
+              { mode: "kkrepo" as const, label: "kkRepo 项目", icon: Package, hint: "standard 部署项目：kkRepo 安装与仓库登记" },
+              { mode: "demo" as const, label: "本地 Demo", icon: FlaskConical, hint: "scratch 独立会话：本机/临时验证，不进入部署项目" },
             ]
           ).map((item) => {
             const active = rexynCreateMode === item.mode;
@@ -1987,11 +1988,11 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             );
           })}
         </div>
-        {rexynCreateMode === "kkrepo" ? (
-          // 独立会话不归属任何部署项目：这里不再显示项目选择器，避免“选了也没用”。
+        {rexynCreateMode === "demo" ? (
+          // 只有本地 Demo 是 scratch：不归属任何部署项目，因此不显示项目选择器。
           <span className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[11px] text-foreground-subtle">
             <span className="size-1.5 rounded-full bg-cyan-500/70" aria-hidden="true" />
-            独立会话
+            独立会话（scratch）
           </span>
         ) : (
           <RexynProjectComposerMenu

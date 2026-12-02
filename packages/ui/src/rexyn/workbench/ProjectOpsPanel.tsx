@@ -5,7 +5,6 @@ import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel } from "../ui.js";
 import {
-  AskDock,
   Callout,
   ChoiceChips,
   Eyebrow,
@@ -347,23 +346,7 @@ export function ProjectOpsPanel(props: {
         </Panel>
       </div>
 
-      <AskDock
-        title="用一句话做变更"
-        hint="Agent 会自己读集群、自己写计划"
-        suggestions={[
-          {
-            id: "health",
-            label: "健康巡检",
-            prompt: `巡检 ${envName} 环境：检查工作负载、探针、资源配额与最近失败事件，按影响排序给出结论。`,
-          },
-          {
-            id: "drift",
-            label: "对齐期望",
-            prompt: `检查 ${envName} 环境的配置漂移，把每个差异判断成“改配置”或“更新期望”，给出最小变更计划。`,
-          },
-        ]}
-        onSubmit={ask}
-      />
+      
     </div>
   );
 }

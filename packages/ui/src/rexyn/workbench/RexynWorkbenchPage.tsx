@@ -3,7 +3,6 @@ import {
   Activity,
   ArrowLeft,
   Blocks,
-  Boxes,
   FolderKanban,
   KeyRound,
   Plus,
@@ -11,7 +10,6 @@ import {
   Rocket,
   Server,
   ShieldCheck,
-  Wrench,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
@@ -20,7 +18,9 @@ import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "../ui.js";
 import { CreateEnvironmentDialog, PROFILE_LABEL } from "./WorkbenchDialogs.js";
 import { RexynDeployWizard } from "./RexynDeployWizard.js";
+import { AskDock } from "./cards.js";
 import { CapabilityConsole } from "./CapabilityConsole.js";
+import { ProjectCapabilitiesPanel } from "./ProjectCapabilitiesPanel.js";
 import { ProjectOpsPanel } from "./ProjectOpsPanel.js";
 import { ProjectRelayPanel } from "./ProjectRelayPanel.js";
 import { ProjectTeamPanel } from "./ProjectTeamPanel.js";
@@ -41,6 +41,8 @@ interface DomainProject {
   ownerId: string;
   applicationId?: string;
   visibility: string;
+  kind?: "standard" | "scratch";
+  template?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -92,7 +94,7 @@ const SECTIONS: { id: WorkbenchSection; label: string; icon: typeof FolderKanban
   { id: "projects", label: "项目", icon: FolderKanban, hint: "按应用组织环境、资源与凭据" },
   { id: "deploys", label: "部署", icon: Rocket, hint: "待审批、进行中与历史运行" },
   { id: "ops", label: "运维", icon: Activity, hint: "健康、事件、成本与漂移" },
-  { id: "capabilities", label: "能力台", icon: Blocks, hint: "独立使用每一项能力" },
+  { id: "capabilities", label: "账号与设备", icon: Blocks, hint: "云账号、机器池与未归属资源" },
 ];
 
 const RUN_STATE: Record<string, { label: string; className: string }> = {
@@ -309,7 +311,7 @@ export function RexynWorkbenchPage(props: {
             onOpen={setSelectedId}
             onCreate={() =>
               props.onStartVibe?.(
-                "创建一个新项目：先问清应用名与目标环境（dev/test/staging/prod 里选），再创建项目元数据并建第一个环境。不要让我填表；需要我确认时用选项卡片。",
+                "创建一个新项目：先用选项卡片问我这是「部署项目（standard）」还是「本地 Demo（独立会话 / scratch）」，以及模板（K3s 集群 / kkRepo 制品源 / 空白）。再问应用名，创建项目与默认环境。不要让我填表。",
               )
             }
           />
@@ -336,10 +338,6 @@ export function RexynWorkbenchPage(props: {
             onOpenExisting={props.onOpenCapabilities}
             onOpenVault={props.onOpenVault}
             onAsk={props.onStartVibe}
-          />
-          <CapabilitiesSection
-            onOpenCapabilities={props.onOpenCapabilities}
-            onOpenVault={props.onOpenVault}
           />
         </div>
       ) : null}
@@ -382,7 +380,7 @@ function ProjectsSection(props: {
   return (
     <Panel
       title="项目"
-      description="一个项目代表一个应用；环境（dev/test/staging/prod）在项目内部管理。"
+      description="部署项目长期运行、可共享；独立会话只用于本地 Demo，随时可以升格为部署项目。"
       actions={
         <Button type="button" size="sm" className="gap-1.5" onClick={props.onCreate}>
           <Plus className="size-3.5" />
@@ -392,36 +390,59 @@ function ProjectsSection(props: {
     >
       {props.projects.length === 0 ? (
         <Empty>
-          还没有项目。新建一个项目后，为它创建 dev 环境，再用「评估」决定单机还是 K3s。
+          还没有项目。新建时先选类型（部署项目 / 本地 Demo）与模板（K3s / kkRepo / 空白）。
         </Empty>
       ) : (
-        <div className="grid gap-2 md:grid-cols-2">
-          {props.projects.map((project) => {
-            const latest = runsByProject.get(project.id);
-            return (
-              <button
-                key={project.id}
-                type="button"
-                onClick={() => props.onOpen(project.id)}
-                className="rounded-lg border border-border bg-background px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium text-foreground">{project.name}</span>
-                  <Badge variant="outline" className="text-[10px]">
-                    {project.visibility === "private" ? "私有" : project.visibility}
-                  </Badge>
+        <div className="space-y-4">
+          {[
+            { id: "standard", label: "部署项目", hint: "长期运行、可共享、有审批与成员", items: props.projects.filter((project) => project.kind !== "scratch") },
+            { id: "scratch", label: "独立会话", hint: "本地 Demo，产物默认未归属", items: props.projects.filter((project) => project.kind === "scratch") },
+          ].map((group) => (
+            <div key={group.id} className="space-y-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground-subtle">{group.label}</span>
+                <span className="text-[10px] text-foreground-subtle">{group.hint}</span>
+                <span className="ml-auto text-[10px] text-foreground-subtle">{group.items.length}</span>
+              </div>
+              {group.items.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border px-3 py-3 text-[11px] text-foreground-subtle">
+                  {group.id === "standard" ? "还没有部署项目。K3s 与 kkRepo 都从这里开始。" : "还没有本地 Demo。用它做一次性验证，不会污染部署项目。"}
                 </div>
-                <div className="mt-1 text-[11px] text-foreground-subtle">
-                  创建于 {formatTime(project.createdAt)} · {project.ownerId || "未知负责人"}
+              ) : (
+                <div className="grid gap-2 md:grid-cols-2">
+                  {group.items.map((project) => {
+                    const latest = runsByProject.get(project.id);
+                    return (
+                      <button
+                        key={project.id}
+                        type="button"
+                        onClick={() => props.onOpen(project.id)}
+                        className="rounded-xl border border-border bg-background px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-medium text-foreground">{project.name}</span>
+                          {project.template ? (
+                            <Badge variant="outline" className="text-[10px]">{project.template}</Badge>
+                          ) : null}
+                          <span className="ml-auto shrink-0 text-[10px] text-foreground-subtle">
+                            {project.visibility === "private" ? "私有" : project.visibility}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-foreground-subtle">
+                          创建于 {formatTime(project.createdAt)} · {project.ownerId || "未知负责人"}
+                        </div>
+                        <div className="mt-1 text-[11px] text-foreground-subtle">
+                          {latest
+                            ? `最近运行：${RUN_STATE[latest.state]?.label ?? latest.state} · ${formatTime(latest.createdAt)}`
+                            : "还没有运行记录"}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="mt-1 text-[11px] text-foreground-subtle">
-                  {latest
-                    ? `最近运行：${RUN_STATE[latest.state]?.label ?? latest.state} · ${formatTime(latest.createdAt)}`
-                    : "还没有运行记录"}
-                </div>
-              </button>
-            );
-          })}
+              )}
+            </div>
+          ))}
         </div>
       )}
     </Panel>
@@ -439,7 +460,7 @@ function ProjectWorkbench(props: {
   onOpenWizard: () => void;
   onAsk?: (prompt: string) => void;
 }): ReactElement {
-  const [tab, setTab] = useState<"env" | "ops" | "team" | "relay">("env");
+  const [tab, setTab] = useState<"overview" | "capability" | "ops" | "team" | "relay">("overview");
   const latest = props.runs[0];
   const nextStep = (() => {
     if (props.environments.length === 0) return "先创建一个环境（建议从 dev 开始）。";
@@ -466,6 +487,12 @@ function ProjectWorkbench(props: {
               返回
             </Button>
             <h2 className="truncate text-base font-semibold text-foreground">{props.project.name}</h2>
+            <Badge variant="outline" className="text-[10px]">
+              {props.project.kind === "scratch" ? "独立会话" : "部署项目"}
+            </Badge>
+            {props.project.template ? (
+              <Badge variant="outline" className="text-[10px]">{props.project.template}</Badge>
+            ) : null}
             <Badge variant="outline" className="text-[10px]">
               {props.project.ownerId || "未知负责人"}
             </Badge>
@@ -500,10 +527,25 @@ function ProjectWorkbench(props: {
         <p className="text-xs leading-relaxed text-foreground">{nextStep}</p>
       </Panel>
 
+      {/* 一个项目一个会话入口。各能力页不再各放一个输入框：那会把一次部署
+          拆成十几个互不相干的会话。 */}
+      <AskDock
+        title={`交给 Agent · ${props.project.name}`}
+        hint="发送后在本项目里开一次会话；资源与审批都归到本项目"
+        placeholder="例如：把当前项目部署到腾讯云，预算控制在每月 300 元以内"
+        suggestions={[
+          { id: "assess", label: "评估并部署", prompt: "先评估当前项目该用哪种形态，给出成本与风险，再生成计划等我审批。" },
+          { id: "resource", label: "接入资源", prompt: "从账号池接入本项目需要的最小资源（网络/机器/存储），先给方案与成本。" },
+          { id: "health", label: "健康巡检", prompt: "巡检本项目所有环境的资源与运行，按影响排序给出结论与下一步。" },
+        ]}
+        onSubmit={(prompt) => props.onAsk?.(`在部署项目「${props.project.name}」（${props.project.id}）中：${prompt}`)}
+      />
+
       <nav className="flex flex-wrap gap-1 rounded-lg border border-border bg-surface p-1">
         {(
           [
-            ["env", "环境"],
+            ["overview", "概览"],
+            ["capability", "能力"],
             ["ops", "运维"],
             ["team", "团队"],
             ["relay", "中继"],
@@ -526,6 +568,14 @@ function ProjectWorkbench(props: {
         ))}
       </nav>
 
+      {tab === "capability" ? (
+        <ProjectCapabilitiesPanel
+          projectId={props.project.id}
+          projectName={props.project.name}
+          onAsk={props.onAsk}
+          onOpenWizard={props.onOpenWizard}
+        />
+      ) : null}
       {tab === "team" ? (
         <ProjectTeamPanel projectId={props.project.id} projectName={props.project.name} onAsk={props.onAsk} />
       ) : null}
@@ -539,7 +589,7 @@ function ProjectWorkbench(props: {
         />
       ) : null}
 
-      {tab === "env" ? (
+      {tab === "overview" ? (
       <Panel
         title="环境"
         description="每个环境有独立的形态、资源与运行历史；dev 与 prod 不再是两个项目。"
@@ -575,7 +625,7 @@ function ProjectWorkbench(props: {
       </Panel>
       ) : null}
 
-      {tab === "env" ? (
+      {tab === "overview" ? (
       <Panel title="最近运行" description="一次运行对应一张计划与一次审批。">
         {props.runs.length === 0 ? (
           <Empty>还没有运行。P1 起可以从这里发起第一次部署。</Empty>
@@ -725,48 +775,6 @@ function OpsSection(props: { onOpenCapabilities: () => void }): ReactElement {
           打开现有集群与机器面板
         </Button>
       </div>
-    </Panel>
-  );
-}
-
-function CapabilitiesSection(props: {
-  onOpenCapabilities: () => void;
-  onOpenVault: () => void;
-}): ReactElement {
-  const cards = [
-    { title: "接管云", hint: "云厂商、凭据、控制台任务与已接管实例", icon: ShieldCheck, action: props.onOpenCapabilities },
-    { title: "机器", hint: "SSH 清单、探活与登记", icon: Server, action: props.onOpenCapabilities },
-    { title: "制品源", hint: "kkRepo 实例与仓库登记", icon: Boxes, action: props.onOpenCapabilities },
-    { title: "Recipe 运行器", hint: "选择配方 + 机器直接生成运行", icon: Wrench, action: props.onOpenCapabilities },
-    { title: "凭据保险箱", hint: "本机 / 独立会话 / 部署项目 / 未归属", icon: KeyRound, action: props.onOpenVault },
-  ];
-  return (
-    <Panel
-      title="能力台"
-      description="同一个能力既能被计划编排，也能在这里单独使用；单独使用的产物进入「未归属」，可随后收编到项目。"
-    >
-      <div className="grid gap-2 md:grid-cols-2">
-        {cards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <button
-              key={card.title}
-              type="button"
-              onClick={card.action}
-              className="flex items-start gap-2 rounded-lg border border-border bg-background px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
-            >
-              <Icon className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
-              <span className="min-w-0">
-                <span className="block text-xs font-medium text-foreground">{card.title}</span>
-                <span className="mt-0.5 block text-[11px] leading-relaxed text-foreground-subtle">{card.hint}</span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <p className="mt-3 text-[11px] leading-relaxed text-foreground-subtle">
-        现有面板仍在旧的 RexynOps 页面里；P0 结束后由 X01 把面板逐个搬进能力台，入口只保留一套。
-      </p>
     </Panel>
   );
 }

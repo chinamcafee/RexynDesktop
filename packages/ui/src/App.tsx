@@ -1099,15 +1099,16 @@ export function App({
    * 或接管已有实例，不需要先有 DeploymentProject。按 ops 阶段开一个普通会话，
    * 提示词里写死工具顺序与付费确认点。
    */
-  const [rexynCreateMode, setRexynCreateMode] = useState<"k3s" | "kkrepo">(() => {
+  const [rexynCreateMode, setRexynCreateMode] = useState<"k3s" | "kkrepo" | "demo">(() => {
     // 独立会话没有部署项目，刷新后必须能恢复模式，否则发送门禁会重新把它锁住。
     try {
-      return window.localStorage.getItem(REXYN_CREATE_MODE_KEY) === "kkrepo" ? "kkrepo" : "k3s";
+      const stored = window.localStorage.getItem(REXYN_CREATE_MODE_KEY);
+      return stored === "kkrepo" || stored === "demo" ? stored : "k3s";
     } catch {
       return "k3s";
     }
   });
-  const rememberRexynCreateMode = useCallback((mode: "k3s" | "kkrepo") => {
+  const rememberRexynCreateMode = useCallback((mode: "k3s" | "kkrepo" | "demo") => {
     setRexynCreateMode(mode);
     try {
       window.localStorage.setItem(REXYN_CREATE_MODE_KEY, mode);
@@ -1117,8 +1118,7 @@ export function App({
   }, []);
   const handleDeployRexynKkRepo = useCallback(() => {
     rememberRexynCreateMode("kkrepo");
-    setActiveRexynProjectId("");
-    setActiveRexynProjectWorkspace("");
+    // kkRepo 是 standard 部署项目（template=kkrepo），不再清空项目归属。
     // 控制台页面由模型第一次 attach 时打开：这一刻会话已经存在，标签页才归属
     // 当前对话，登录态和后续 Browser Use 都落在同一个面板里。会话没开始就抢先
     // 开窗，只会得到一条挂在旧会话上的标签页，还要额外解释「它为什么自己开了」。
@@ -1129,7 +1129,6 @@ export function App({
         "ops",
         [...REXYN_KKREPO_DEPLOY_SKILL_MENTIONS],
         {
-          bindProject: false,
           toolMentions: REXYN_KKREPO_DEPLOY_TOOL_MENTIONS,
           ...(workspace ? { workspace } : {}),
         },
@@ -1139,14 +1138,34 @@ export function App({
       start();
       return;
     }
-    // 显式落到 conversation 工作区：侧栏的「独立会话」按 workspace 归属分组，
-    // 只有真正不在任何项目目录下，切项目后它才会留在列表里。
+    // 没有选中项目时才落到 conversation 工作区；选中了项目就绑定到它的 workspace。
+    if (activeRexynProjectWorkspace) {
+      start();
+      return;
+    }
     void onResolveConversationWorkspace()
       .then((target) => start(target))
       .catch(() => start());
-  }, [handleStartRexynVibe, onResolveConversationWorkspace, rememberRexynCreateMode]);
+  }, [activeRexynProjectWorkspace, handleStartRexynVibe, onResolveConversationWorkspace, rememberRexynCreateMode]);
+  const handleStartRexynDemo = useCallback(() => {
+    rememberRexynCreateMode("demo");
+    // Demo 是 scratch：不绑定任何部署项目，产物默认未归属，可随时升格。
+    setActiveRexynProjectId("");
+    setActiveRexynProjectWorkspace("");
+    handleStartRexynVibe(
+      "这是一个本地纯实验 Demo（scratch / 独立会话）：不创建部署项目、不采购云资源。用本机或已有机器做一次性验证，产物默认未归属。先问我这次要验证什么，再用选项卡片确认范围。",
+      undefined,
+      "ops",
+      undefined,
+      { bindProject: false },
+    );
+  }, [handleStartRexynVibe, rememberRexynCreateMode]);
   const handleSelectRexynCreateMode = useCallback(
-    (mode: "k3s" | "kkrepo") => {
+    (mode: "k3s" | "kkrepo" | "demo") => {
+      if (mode === "demo") {
+        handleStartRexynDemo();
+        return;
+      }
       if (mode === "kkrepo") {
         handleDeployRexynKkRepo();
         return;
@@ -1256,6 +1275,10 @@ export function App({
       handleDeployRexynKkRepo();
       return;
     }
+    if (rexynCreateMode === "demo") {
+      handleStartRexynDemo();
+      return;
+    }
     preserveNextSettingsExit();
     setWorkspaceMainView("chat");
     if (activeRexynProjectWorkspace) {
@@ -1285,7 +1308,11 @@ export function App({
   useEffect(() => {
     useRexynBindingStore
       .getState()
-      .setBound(Boolean(activeRexynProjectId || activeRexynProjectWorkspace) || rexynCreateMode === "kkrepo");
+      .setBound(
+        Boolean(activeRexynProjectId || activeRexynProjectWorkspace) ||
+          rexynCreateMode === "kkrepo" ||
+          rexynCreateMode === "demo",
+      );
   }, [activeRexynProjectId, activeRexynProjectWorkspace, rexynCreateMode]);
   useEffect(() => {
     if (!workspaceAbsPath) return;

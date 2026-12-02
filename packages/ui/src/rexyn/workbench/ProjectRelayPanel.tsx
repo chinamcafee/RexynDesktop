@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel, TABLE_CELL, TABLE_HEAD } from "../ui.js";
-import { AskDock, FactSheet } from "./cards.js";
+import { FactSheet } from "./cards.js";
 
 /**
  * 中继面板：默认关闭、按项目开启；只有密文离开本机。
@@ -431,23 +431,7 @@ export function ProjectRelayPanel(props: {
         ) : null}
       </Panel>
 
-      <AskDock
-        title="用一句话管理中继"
-        hint="开启、配额、轮换都可以交给 Agent"
-        suggestions={[
-          {
-            id: "rotate",
-            label: "检查密钥状态",
-            prompt: "检查当前项目的项目密钥与设备授权：谁会解不开新数据、上次轮换是什么时候、是否该轮换。",
-          },
-          {
-            id: "quota",
-            label: "评估配额",
-            prompt: "评估当前中继配额是否够用：按最近 30 天的快照与交接包大小给出建议，不要把配额设成无限。",
-          },
-        ]}
-        onSubmit={(prompt) => props.onAsk?.(prompt)}
-      />
+      
     </div>
   );
 }

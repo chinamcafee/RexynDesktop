@@ -8,7 +8,6 @@ import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
 import { RexynKnowledgePanel } from "./RexynKnowledgePanel.js";
 import { RexynCloudPanel } from "./RexynCloudPanel.js";
 import { RexynMachinesPanel } from "./RexynMachinesPanel.js";
-import { RexynAppDeployPanel } from "./RexynAppDeployPanel.js";
 import { Panel, Stat } from "./ui.js";
 import { AskDock, ChoiceChips } from "./workbench/cards.js";
 
@@ -120,15 +119,15 @@ function normalizeInitialTab(value?: string): Tab {
 
 const TABS = [
   ["today", "今日运维"],
-  ["cloud", "接管云"],
-  ["machines", "机器"],
+  ["cloud", "云账号"],
+  ["machines", "机器池"],
   ["deploy", "部署应用"],
   ["sessions", "会话"],
   ["topology", "拓扑"],
   ["incidents", "事件"],
   ["plans", "计划 / 审批"],
   ["knowledge", "知识库"],
-  ["handoff", "跨设备流转"],
+  ["handoff", "设备与流转"],
   ["evidence", "证据"],
   ["cost", "成本"],
   ["agent", "AI 运维"],
@@ -142,7 +141,6 @@ const VISIBLE_TABS = TABS.filter(
   ([id]) =>
     id === "cloud" ||
     id === "machines" ||
-    id === "deploy" ||
     id === "knowledge" ||
     id === "handoff" ||
     id === "settings",
@@ -386,11 +384,11 @@ export function RexynOpsPage({
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-foreground">能力台</h1>
+          <h1 className="text-xl font-semibold text-foreground">账号与设备</h1>
           <p className="mt-1 text-xs text-foreground-subtle">
             {selectedProject
               ? `${selectedProject.name} · ${selectedProject.environment.toUpperCase()} · ${selectedProject.status}`
-              : "设备级能力：接管云、机器、部署应用、知识库与跨设备流转；会话是这些能力的入口，项目级的计划、运行与运维在工作台里。"}
+              : "设备级事实：云账号、机器池、知识库与设备身份。它们只有一份，项目通过归属与共享来使用，不复制第二份。"}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -476,6 +474,18 @@ export function RexynOpsPage({
           </Button>
         ) : null}
       </div>
+
+      {/* 整个账号与设备页只有一个 Vibe 入口；各能力页不再各放一个输入框。 */}
+      <AskDock
+        title="用一句话处理接入"
+        hint={selectedProject ? `当前项目 · ${selectedProject.name}` : "设备级操作；产物默认未归属"}
+        suggestions={[
+          { id: "cloud", label: "接管云账号", prompt: "接管我的腾讯云账号：打开控制台让我登录，然后创建最小权限子账号并把密钥写入保险箱。" },
+          { id: "machine", label: "接入机器", prompt: "接入一台已有机器：探测可达性、系统与登录方式，登记到机器池并标注可分配给哪个项目。" },
+          { id: "pool", label: "盘点资源池", prompt: "盘点当前云账号与机器池：列出未归属资源、重复资源与可回收项，给出收编或回收建议。" },
+        ]}
+        onSubmit={(prompt) => onStartVibe?.(prompt)}
+      />
       {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
       {notice ? <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground-subtle">{notice}</div> : null}
 
@@ -593,9 +603,6 @@ export function RexynOpsPage({
       ) : null}
       {tab === "machines" ? (
         <RexynMachinesPanel onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined} />
-      ) : null}
-      {tab === "deploy" ? (
-        <RexynAppDeployPanel onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined} />
       ) : null}
       {tab === "knowledge" ? <RexynKnowledgePanel project={selectedProject} /> : null}
       {tab === "handoff" ? (

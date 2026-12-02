@@ -5,7 +5,6 @@ import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "./bridge.js";
 import { Notice, Panel } from "./ui.js";
 import {
-  AskDock,
   Callout,
   EmptyAsk,
   FactSheet,
@@ -286,16 +285,7 @@ export function RexynMachinesPanel(props: { onAsk?: (prompt: string) => void } =
         </Panel>
       ) : null}
 
-      <AskDock
-        title="用一句话接入或巡检机器"
-        hint="Agent 自己探测，不需要你填地址表"
-        suggestions={[
-          { id: "local", label: "接入本机", prompt: "把本机登记为 SSH 目标（本机执行不需要外部地址），探活并标注可用于本地验证。" },
-          { id: "probe-all", label: "全部探活", prompt: "对清单里的所有机器做一次探活，汇总不可达的机器与原因。" },
-          { id: "rotate", label: "轮换登录方式", prompt: "检查所有机器的登录方式，能改用项目保险箱密钥的统一改掉，并给出迁移步骤。" },
-        ]}
-        onSubmit={(prompt) => props.onAsk?.(prompt)}
-      />
+      
     </div>
   );
 }

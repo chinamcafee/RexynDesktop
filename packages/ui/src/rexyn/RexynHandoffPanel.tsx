@@ -14,7 +14,6 @@ import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatBytes, formatTime } from "./bridge.js";
 import { Empty, Notice, Panel } from "./ui.js";
 import {
-  AskDock,
   Callout,
   ChoiceDeck,
   EmptyAsk,
@@ -559,15 +558,7 @@ export function RexynHandoffPanel(props: {
         </p>
       </Section>
 
-      <AskDock
-        title="让 Agent 处理交接"
-        hint="起草、代收、撤回都可以一句话完成"
-        suggestions={[
-          { id: "draft", label: "起草交接", prompt: "把当前项目的运维上下文整理成一份交接摘要，列清已确认的事实、已排除的方向与下一步，然后创建交接包。需要我选对端时再问我。" },
-          { id: "offline", label: "导出离线包", prompt: "把当前项目的运维上下文导出成加密离线包，供没有服务端连接的设备导入。" },
-        ]}
-        onSubmit={(prompt) => props.onAsk?.(prompt)}
-      />
+      
 
       <Dialog open={receiving !== null} onOpenChange={(value) => (value ? undefined : setReceiving(null))}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">

@@ -259,11 +259,11 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   /** 选择备份目录（只保存导出偏好，不建项目、不开会话）。 */
   onChooseRexynBackupDir: () => void | Promise<void>;
   /**
-   * 新建会话的两种模板：K3s 集群（部署项目）与 kkRepo（独立会话）。
-   * 两者是并列的入口，不是“创建项目”的子步骤。
+   * 新建会话的三种模板：K3s 与 kkRepo 都是 standard 部署项目，
+   * 只有「本地 Demo」是 scratch 独立会话。
    */
-  rexynCreateMode: "k3s" | "kkrepo";
-  onSelectRexynCreateMode: (mode: "k3s" | "kkrepo") => void;
+  rexynCreateMode: "k3s" | "kkrepo" | "demo";
+  onSelectRexynCreateMode: (mode: "k3s" | "kkrepo" | "demo") => void;
   onOpenRexynProjectVibe: (
     project: import("@/rexyn/RexynProjectSections.js").DeploymentProject,
   ) => void;

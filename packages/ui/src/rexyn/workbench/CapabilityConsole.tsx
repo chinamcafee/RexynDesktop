@@ -234,9 +234,9 @@ export function CapabilityConsole(props: {
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="能力台"
-        title="单个能力，也能单独用"
-        description="购买与释放必须走计划与审批；其余动作可以在这里直接执行，产物进入未归属。"
+        eyebrow="账号与设备"
+        title="资源池与未归属"
+        description="云账号、机器与制品源是设备级事实；这里只做接入、独立调用与收编。项目内的资源在项目「能力」页看。"
         actions={
           <>
             <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => void reload()}>

@@ -56,7 +56,7 @@ export const REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS = [
 
 export const REXYN_PROJECT_CREATE_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
-${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 请按技能文档执行：先问清环境、云厂商与计算资源来源，再创建项目元数据；需要计算资源时在同一会话里按技能的步骤继续。具体流程以技能为准，这里不重复。`;
+${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 请按技能文档执行：先用选项卡片问清项目类型（部署项目 standard / 本地 Demo scratch）与模板（K3s 集群 / kkRepo 制品源 / 空白），再问应用名、环境与计算资源来源，然后创建项目元数据；需要计算资源时在同一会话里按技能的步骤继续。具体流程以技能为准，这里不重复。`;
 export const REXYN_PROJECT_CREATE_VIBE_MENTION: ComposerMentionPrefill = {
   id: `skill:${REXYN_PROJECT_CREATE_SKILL}`,
   category: "skills",
@@ -117,7 +117,7 @@ export const REXYN_KKREPO_DEPLOY_SKILL_MENTIONS = ["control-browser"] as const;
  */
 export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
-请在腾讯云从零部署一套 fork 版 kkRepo（Rexyn 的制品源），全程留在当前 Vibe 对话，不要要求我切换到 RexynOps Tab。
+请在腾讯云从零部署一套 fork 版 kkRepo（Rexyn 的制品源）。这是一个 **standard 部署项目**（template=kkrepo）：产物、凭据与运行都归到当前项目；如果还没有项目，先用选项卡片问我项目名并创建。全程留在当前 Vibe 对话，不要要求我切换到 RexynOps Tab。
 
 按下面顺序执行，遇到付费步骤必须先报金额并等我确认：
 
