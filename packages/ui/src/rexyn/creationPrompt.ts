@@ -56,7 +56,23 @@ export const REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS = [
 
 export const REXYN_PROJECT_CREATE_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
-${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 请按技能文档执行：先用选项卡片问清项目类型（部署项目 standard / 本地 Demo scratch）与模板（K3s 集群 / kkRepo 制品源 / 空白），再问应用名、环境与计算资源来源，然后创建项目元数据；需要计算资源时在同一会话里按技能的步骤继续。具体流程以技能为准，这里不重复。`;
+${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 请按技能文档执行：先用选项卡片问清项目类型（部署项目 standard / 本地 Demo scratch）；若选部署项目，再问模板（K3s 集群 / kkRepo 制品源 / 空白）。然后问应用名、环境与计算资源来源，创建项目元数据；需要计算资源时在同一会话里按技能的步骤继续。具体流程以技能为准，这里不重复。`;
+/**
+ * 菜单里已经选过模板时用的提示词。
+ *
+ * 模板是"新建部署项目"的第二步，选择本身就是一个事实；如果提示词再问一遍
+ * 类型与模板，用户会觉得刚才点的没生效。所以这里把选择写成"已确定"。
+ */
+export function rexynProjectCreatePrompt(template: "k3s" | "blank"): string {
+  const chosen =
+    template === "k3s"
+      ? "K3s 集群（template=k3s）"
+      : "空白（template=blank，形态由评估器决定）";
+  return `${REXYN_PROJECT_CREATE_VIBE_PROMPT}
+
+【已由界面确定，不要再问】项目类型 = 部署项目（standard），模板 = ${chosen}。现在只问应用名与目标环境（dev / test / staging / prod 里选一个），然后创建项目元数据并建第一个环境；需要计算资源时按技能继续采购或接入。`;
+}
+
 export const REXYN_PROJECT_CREATE_VIBE_MENTION: ComposerMentionPrefill = {
   id: `skill:${REXYN_PROJECT_CREATE_SKILL}`,
   category: "skills",

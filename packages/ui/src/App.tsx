@@ -66,6 +66,7 @@ import {
   REXYN_PROJECT_CREATE_VIBE_MENTION,
   REXYN_PROJECT_CREATE_VIBE_PROMPT,
   REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
+  rexynProjectCreatePrompt,
 } from "@/rexyn/creationPrompt.js";
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
 import type { RexynConsoleOpenRequest } from "@/rexyn/bridge.js";
@@ -108,9 +109,6 @@ import {
   adoptDraftTaskSidePaneFullView,
   buildTaskSidePaneMemoryKey,
 } from "@/lib/taskSidePaneMemory.js";
-
-/** 新建会话模板：独立会话（kkRepo）没有部署项目，模式需要跨重启保留。 */
-const REXYN_CREATE_MODE_KEY = "rexyn.createMode";
 
 const EMPTY_REMOTE_WORKSPACE_RECOVERY_BY_WORKSPACE_KEY: NonNullable<
   AppProps["remoteWorkspaceRecoveryByWorkspaceKey"]
@@ -1018,7 +1016,6 @@ export function App({
     (project: DeploymentProject) => {
       setActiveRexynProjectId(project.id);
       setActiveRexynProjectWorkspace(project.workspace_path ?? "");
-      rememberRexynCreateMode("k3s");
       preserveNextSettingsExit();
       setWorkspaceMainView("chat");
       handleCreateTaskIfWritable({
@@ -1082,16 +1079,18 @@ export function App({
     [activeRexynProjectId, activeRexynProjectWorkspace, onCreateTask, preserveNextSettingsExit],
   );
   const handleOpenRexynCreateProject = useCallback(() => {
-    preserveNextSettingsExit();
-    // 创建阶段只保留 Vibe；表单无法表达可组合的计算资源。
+    // 新建的是另一个项目：不能把会话绑到当前选中的项目 workspace 上，
+    // 否则新项目的会话会出现在旧项目的历史里。
+    setActiveRexynProjectId("");
+    setActiveRexynProjectWorkspace("");
     handleStartRexynVibe(
       REXYN_PROJECT_CREATE_VIBE_PROMPT,
       REXYN_PROJECT_CREATE_VIBE_MENTION,
       "project-create",
       REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
-      { toolMentions: REXYN_BUILTIN_TOOL_MENTIONS },
+      { toolMentions: REXYN_BUILTIN_TOOL_MENTIONS, bindProject: false },
     );
-  }, [handleStartRexynVibe, preserveNextSettingsExit]);
+  }, [handleStartRexynVibe]);
   /**
    * 「部署 kkRepo」入口。
    *
@@ -1099,29 +1098,13 @@ export function App({
    * 或接管已有实例，不需要先有 DeploymentProject。按 ops 阶段开一个普通会话，
    * 提示词里写死工具顺序与付费确认点。
    */
-  const [rexynCreateMode, setRexynCreateMode] = useState<"k3s" | "kkrepo" | "demo">(() => {
-    // 独立会话没有部署项目，刷新后必须能恢复模式，否则发送门禁会重新把它锁住。
-    try {
-      const stored = window.localStorage.getItem(REXYN_CREATE_MODE_KEY);
-      return stored === "kkrepo" || stored === "demo" ? stored : "k3s";
-    } catch {
-      return "k3s";
-    }
-  });
-  const rememberRexynCreateMode = useCallback((mode: "k3s" | "kkrepo" | "demo") => {
-    setRexynCreateMode(mode);
-    try {
-      window.localStorage.setItem(REXYN_CREATE_MODE_KEY, mode);
-    } catch {
-      // 隐私模式/无存储时只影响下次启动，不影响当前会话。
-    }
-  }, []);
   const handleDeployRexynKkRepo = useCallback(() => {
-    rememberRexynCreateMode("kkrepo");
-    // kkRepo 是 standard 部署项目（template=kkrepo），不再清空项目归属。
+    // kkRepo 是 standard 部署项目（template=kkrepo），但它是一个**新**项目：
+    // 会话不能继承当前选中项目的 workspace，否则新项目的会话会挂在旧项目名下。
+    setActiveRexynProjectId("");
+    setActiveRexynProjectWorkspace("");
     // 控制台页面由模型第一次 attach 时打开：这一刻会话已经存在，标签页才归属
-    // 当前对话，登录态和后续 Browser Use 都落在同一个面板里。会话没开始就抢先
-    // 开窗，只会得到一条挂在旧会话上的标签页，还要额外解释「它为什么自己开了」。
+    // 当前对话，登录态和后续 Browser Use 都落在同一个面板里。
     const start = (workspace?: { workspacePath: string; workspaceIdentity?: string }) => {
       handleStartRexynVibe(
         REXYN_KKREPO_DEPLOY_VIBE_PROMPT,
@@ -1130,6 +1113,7 @@ export function App({
         [...REXYN_KKREPO_DEPLOY_SKILL_MENTIONS],
         {
           toolMentions: REXYN_KKREPO_DEPLOY_TOOL_MENTIONS,
+          bindProject: false,
           ...(workspace ? { workspace } : {}),
         },
       );
@@ -1138,42 +1122,50 @@ export function App({
       start();
       return;
     }
-    // 没有选中项目时才落到 conversation 工作区；选中了项目就绑定到它的 workspace。
-    if (activeRexynProjectWorkspace) {
-      start();
-      return;
-    }
     void onResolveConversationWorkspace()
       .then((target) => start(target))
       .catch(() => start());
-  }, [activeRexynProjectWorkspace, handleStartRexynVibe, onResolveConversationWorkspace, rememberRexynCreateMode]);
-  const handleStartRexynDemo = useCallback(() => {
-    rememberRexynCreateMode("demo");
-    // Demo 是 scratch：不绑定任何部署项目，产物默认未归属，可随时升格。
+  }, [handleStartRexynVibe, onResolveConversationWorkspace]);
+  /**
+   * 独立会话：本地 Demo 与一次性验证。
+   *
+   * 它不是"第三种项目"：只是不写归属的会话。产物默认未归属，之后可以在
+   * 凭据保险箱或资源清单里收编到项目。
+   */
+  const handleStartRexynScratch = useCallback(() => {
     setActiveRexynProjectId("");
     setActiveRexynProjectWorkspace("");
     handleStartRexynVibe(
-      "这是一个本地纯实验 Demo（scratch / 独立会话）：不创建部署项目、不采购云资源。用本机或已有机器做一次性验证，产物默认未归属。先问我这次要验证什么，再用选项卡片确认范围。",
+      "这是一个独立会话（scratch）：不创建部署项目、不采购云资源。用本机或已有机器做一次性验证或本地 Demo，产物默认未归属，之后可以收编到项目。先问我这次要验证什么，再用选项卡片确认范围。",
       undefined,
       "ops",
       undefined,
       { bindProject: false },
     );
-  }, [handleStartRexynVibe, rememberRexynCreateMode]);
-  const handleSelectRexynCreateMode = useCallback(
-    (mode: "k3s" | "kkrepo" | "demo") => {
-      if (mode === "demo") {
-        handleStartRexynDemo();
-        return;
-      }
-      if (mode === "kkrepo") {
+  }, [handleStartRexynVibe]);
+  /**
+   * 「新建部署项目」的第二步：用户已经选了模板。
+   *
+   * 模板是部署项目的形状（K3s / kkRepo / 空白），不是三种项目类型；
+   * 选择写进提示词，Agent 不再重复问类型与模板。
+   */
+  const handleCreateRexynProject = useCallback(
+    (template: "k3s" | "kkrepo" | "blank") => {
+      if (template === "kkrepo") {
         handleDeployRexynKkRepo();
         return;
       }
-      rememberRexynCreateMode("k3s");
-      handleOpenRexynCreateProject();
+      setActiveRexynProjectId("");
+      setActiveRexynProjectWorkspace("");
+      handleStartRexynVibe(
+        rexynProjectCreatePrompt(template),
+        REXYN_PROJECT_CREATE_VIBE_MENTION,
+        "project-create",
+        REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
+        { toolMentions: REXYN_BUILTIN_TOOL_MENTIONS, bindProject: false },
+      );
     },
-    [handleDeployRexynKkRepo, handleOpenRexynCreateProject, rememberRexynCreateMode],
+    [handleDeployRexynKkRepo, handleStartRexynVibe],
   );
   const handleOpenRexynConsole = useCallback(
     (url: string) => {
@@ -1269,16 +1261,6 @@ export function App({
     setWorkspaceMainView("vault");
   }, [platform, preserveNextSettingsExit]);
   const handleCreateRexynTask = useCallback(() => {
-    // 「新建任务」沿用当前选中的模板：已经切到 kkRepo 时再弹 K3s 提示词，
-    // 用户会以为开关没生效。
-    if (rexynCreateMode === "kkrepo") {
-      handleDeployRexynKkRepo();
-      return;
-    }
-    if (rexynCreateMode === "demo") {
-      handleStartRexynDemo();
-      return;
-    }
     preserveNextSettingsExit();
     setWorkspaceMainView("chat");
     if (activeRexynProjectWorkspace) {
@@ -1287,33 +1269,20 @@ export function App({
       });
       return;
     }
-    // No deployment project selected: open a guided Vibe conversation that
-    // creates project metadata through option cards. Never fail silently.
-    handleCreateTaskIfWritable({
-      initialPrompt: REXYN_PROJECT_CREATE_VIBE_PROMPT,
-      initialPromptMention: REXYN_PROJECT_CREATE_VIBE_MENTION,
-      initialPromptSkillMentions: REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
-      initialPromptToolMentions: [...REXYN_BUILTIN_TOOL_MENTIONS],
-      rexynPhase: "project-create",
-    });
-  }, [
-    activeRexynProjectWorkspace,
-    handleCreateTaskIfWritable,
-    handleDeployRexynKkRepo,
-    preserveNextSettingsExit,
-    rexynCreateMode,
-  ]);
-  // 未绑定部署项目的会话不允许发送：状态与选择器的红色描边同源。
-  // kkRepo 是独立会话，本来就没有部署项目——把它算作已绑定，否则发送键永远锁死。
+    // 独立会话：落到 conversation 工作区，不强迫先建项目。
+    if (!onResolveConversationWorkspace) {
+      handleCreateTaskIfWritable({});
+      return;
+    }
+    void onResolveConversationWorkspace()
+      .then((target) => handleCreateTaskIfWritable({ targetWorkspace: target }))
+      .catch(() => handleCreateTaskIfWritable({}));
+  }, [activeRexynProjectWorkspace, handleCreateTaskIfWritable, onResolveConversationWorkspace, preserveNextSettingsExit]);
+  // 独立会话是合法场景：未绑定项目不再锁死发送。产物归属由 Agent 在
+  // 需要时询问，而不是在输入框旁边用红框逼人先选项目。
   useEffect(() => {
-    useRexynBindingStore
-      .getState()
-      .setBound(
-        Boolean(activeRexynProjectId || activeRexynProjectWorkspace) ||
-          rexynCreateMode === "kkrepo" ||
-          rexynCreateMode === "demo",
-      );
-  }, [activeRexynProjectId, activeRexynProjectWorkspace, rexynCreateMode]);
+    useRexynBindingStore.getState().setBound(true);
+  }, []);
   useEffect(() => {
     if (!workspaceAbsPath) return;
     const rexyn = (window as Window & {
@@ -1329,18 +1298,18 @@ export function App({
           projects?: { id: string; name: string; workspace_path?: string }[];
         };
         const match = payload.projects?.find((project) => project.workspace_path === workspaceAbsPath);
-        // 有部署项目但当前没有选中项时，RexynOps 不应继续展示“还没有部署项目”的空态。
-        const target = match ?? (activeRexynProjectId ? undefined : payload.projects?.[0]);
-        if (target) {
-          setActiveRexynProjectId(target.id);
-          setActiveRexynProjectWorkspace(target.workspace_path ?? "");
+        // 只按工作区精确匹配。以前这里有个"没匹配就选第一个项目"的兜底，
+        // 在独立会话下会把任意新会话误标成第一个项目——scratch 就不成立了。
+        if (match) {
+          setActiveRexynProjectId(match.id);
+          setActiveRexynProjectWorkspace(match.workspace_path ?? "");
         }
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [activeRexynProjectId, workspaceAbsPath]);
+  }, [workspaceAbsPath]);
   const handleOpenAutomationConsumed = useCallback(() => {
     setOpenAutomationId(null);
     setOpenAutomationTab(null);
@@ -1737,8 +1706,8 @@ export function App({
             onChooseRexynBackupDir={handleChooseRexynBackupDir}
             handleOpenRexynVault={handleOpenRexynVault}
             handleOpenRexynWorkbench={handleOpenRexynWorkbench}
-            rexynCreateMode={rexynCreateMode}
-            onSelectRexynCreateMode={handleSelectRexynCreateMode}
+            onCreateRexynProject={handleCreateRexynProject}
+            onStartRexynScratch={handleStartRexynScratch}
             onOpenRexynProjectVibe={handleOpenRexynProjectVibe}
             onPurchaseRexynCluster={handlePurchaseRexynCluster}
             onStartRexynVibe={handleStartRexynVibe}

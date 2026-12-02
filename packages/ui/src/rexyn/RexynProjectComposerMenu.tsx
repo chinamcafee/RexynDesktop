@@ -1,5 +1,17 @@
 import { useMemo, useState, type ReactElement } from "react";
-import { Boxes, Check, ChevronDownIcon, FolderPlus, SearchIcon } from "lucide-react";
+import {
+  ArrowLeft,
+  Boxes,
+  Check,
+  ChevronDownIcon,
+  FlaskConical,
+  FolderPlus,
+  LayoutTemplate,
+  MessagesSquare,
+  Package,
+  SearchIcon,
+  Server,
+} from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import {
   DropdownMenu,
@@ -9,29 +21,35 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
 import { InputGroup, InputGroupAddon } from "@/components/ui/input-group.js";
-import { cn } from "@/components/lib/utils.js";
 import type { DeploymentProject } from "./useDeploymentProjects.js";
 
 /**
- * Composer entry point for the deployment project.
+ * Composer 里的唯一归属入口。
  *
- * This replaces the coding-workspace chip: a session belongs to exactly one
- * deployment project (dev/test/prod of the same application are separate
- * projects, each with its own history). The folder action is NOT a project
- * vault any more — the vault is managed by the Bridge, and this entry only
- * remembers where backups are written.
+ * 模型只有两层：
+ *   1. 部署项目（standard）—— 有归属、有成员、有审批与运行史；
+ *   2. 独立会话（scratch）—— 本地验证，产物默认未归属，可随时收编。
+ *
+ * 模板（K3s / kkRepo / 空白）不是第三种项目类型，只是"新建部署项目"的第二步。
+ * 把它们做成并列的三个 chip，会让用户以为存在三种东西——所以这里收进菜单。
+ *
+ * 未绑定项目不是错误状态：新会话默认就是独立会话，发送不会被阻断。
  */
 export function RexynProjectComposerMenu(props: {
   projects: DeploymentProject[];
   activeProjectId?: string;
   loading?: boolean;
   error?: string;
-  invalid?: boolean;
   disabled?: boolean;
   onSelectProject: (project: DeploymentProject) => void;
+  /** 第二步：用户已经选了"新建部署项目"，这里只选模板。 */
+  onCreateProject: (template: "k3s" | "kkrepo" | "blank") => void;
+  /** 新建一个独立会话（本地 Demo / 一次性验证）。 */
+  onStartScratch: () => void;
   onChooseBackupDir: () => void;
 }): ReactElement {
   const [query, setQuery] = useState("");
+  const [step, setStep] = useState<"list" | "template">("list");
   const active = props.projects.find((project) => project.id === props.activeProjectId);
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -44,8 +62,13 @@ export function RexynProjectComposerMenu(props: {
     );
   }, [props.projects, query]);
 
+  const close = (): void => {
+    setQuery("");
+    setStep("list");
+  };
+
   return (
-    <DropdownMenu onOpenChange={(open) => (open ? undefined : setQuery(""))}>
+    <DropdownMenu onOpenChange={(open) => (open ? undefined : close())}>
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
@@ -53,25 +76,18 @@ export function RexynProjectComposerMenu(props: {
           size="default"
           disabled={props.disabled}
           title={
-            props.invalid
-              ? "先选择部署项目；备份目录可在「凭据保险箱」或设置里随时修改"
-              : active
-                ? `${active.name} · ${active.environment.toUpperCase()}`
-                : "选择部署项目"
+            active
+              ? `${active.name} · ${active.environment.toUpperCase()}；点此切换项目或新建`
+              : "当前是独立会话：产物不写入任何项目；点此绑定部署项目或新建"
           }
-          aria-invalid={props.invalid || undefined}
-          className={cn(
-            "h-7 max-w-[16rem] min-w-0 gap-1.5 rounded-full pr-2 pl-2.5 text-ui-base/relaxed",
-            props.invalid &&
-              "bg-destructive/10 text-destructive ring-1 ring-destructive/60 hover:bg-destructive/15",
-          )}
+          className="h-7 max-w-[16rem] min-w-0 gap-1.5 rounded-full pr-2 pl-2.5 text-ui-base/relaxed"
         >
-          <Boxes
-            className={cn("size-4 shrink-0", props.invalid ? "text-destructive" : "text-foreground-subtle")}
-          />
-          <span className="block max-w-full truncate">
-            {active ? active.name : "选择部署项目"}
-          </span>
+          {active ? (
+            <Boxes className="size-4 shrink-0 text-foreground-subtle" />
+          ) : (
+            <MessagesSquare className="size-4 shrink-0 text-foreground-subtle" />
+          )}
+          <span className="block max-w-full truncate">{active ? active.name : "独立会话"}</span>
           {active ? (
             <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] tracking-wide text-foreground-subtle uppercase">
               {active.environment}
@@ -85,66 +101,158 @@ export function RexynProjectComposerMenu(props: {
         side="top"
         className="flex w-80 max-w-[calc(100vw-2rem)] flex-col p-0 [app-region:no-drag]"
       >
-        <div className="shrink-0 border-b border-border p-1" onKeyDown={(event) => event.stopPropagation()}>
-          <InputGroup className="h-8 border-0 !bg-transparent">
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索部署项目"
-              className="w-full text-ui-base/relaxed text-foreground outline-hidden placeholder:text-foreground-subtlest"
-            />
-            <InputGroupAddon>
-              <SearchIcon className="size-4 shrink-0 text-foreground-subtlest" />
-            </InputGroupAddon>
-          </InputGroup>
-        </div>
+        {step === "template" ? (
+          <NewProjectTemplates
+            onBack={() => setStep("list")}
+            onPick={(template) => {
+              props.onCreateProject(template);
+              close();
+            }}
+          />
+        ) : (
+          <>
+            <div className="shrink-0 border-b border-border p-1" onKeyDown={(event) => event.stopPropagation()}>
+              <InputGroup className="h-8 border-0 !bg-transparent">
+                <input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="搜索部署项目"
+                  className="w-full text-ui-base/relaxed text-foreground outline-hidden placeholder:text-foreground-subtlest"
+                />
+                <InputGroupAddon>
+                  <SearchIcon className="size-4 shrink-0 text-foreground-subtlest" />
+                </InputGroupAddon>
+              </InputGroup>
+            </div>
 
-        <div className="max-h-64 overflow-y-auto p-1">
-          <div className="px-2 py-1 text-[11px] tracking-wide text-foreground-subtle uppercase">
-            部署项目
-          </div>
-          {props.error ? (
-            <div role="alert" className="px-2 py-2 text-ui-base text-destructive">
-              {props.error}
+            <div className="max-h-64 overflow-y-auto p-1">
+              <div className="px-2 py-1 text-[11px] tracking-wide text-foreground-subtle uppercase">
+                部署项目
+              </div>
+              {props.error ? (
+                <div role="alert" className="px-2 py-2 text-ui-base text-destructive">
+                  {props.error}
+                </div>
+              ) : null}
+              {visible.length === 0 ? (
+                <div className="px-2 py-3 text-xs leading-relaxed text-foreground-subtle">
+                  {props.projects.length === 0
+                    ? "还没有部署项目。新建一个后，会话与产物都归到它名下。"
+                    : "没有匹配的项目。"}
+                </div>
+              ) : (
+                visible.map((project) => (
+                  <DropdownMenuItem
+                    key={project.id}
+                    onSelect={() => props.onSelectProject(project)}
+                    className="gap-2"
+                  >
+                    <Boxes className="size-4 shrink-0 text-foreground-subtle" />
+                    <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                    <span className="shrink-0 text-[10px] tracking-wide text-foreground-subtle uppercase">
+                      {project.environment}
+                    </span>
+                    {project.id === props.activeProjectId ? (
+                      <Check className="size-3.5 shrink-0 text-primary" />
+                    ) : null}
+                  </DropdownMenuItem>
+                ))
+              )}
             </div>
-          ) : null}
-          {visible.length === 0 ? (
-            <div className="px-2 py-3 text-xs leading-relaxed text-foreground-subtle">
-              {props.projects.length === 0
-                ? "还没有部署项目。选择下面的文件夹，由 Vibe 确认后创建第一个项目。"
-                : "没有匹配的项目。"}
-            </div>
-          ) : (
-            visible.map((project) => (
+
+            <DropdownMenuSeparator />
+            <div className="p-1">
+              <div className="px-2 py-1 text-[11px] tracking-wide text-foreground-subtle uppercase">
+                新建
+              </div>
+              {/* 打开第二步时不要把菜单关掉：模板是同一控件里的下一层，
+                  不是一次"选择完成"。 */}
               <DropdownMenuItem
-                key={project.id}
-                onSelect={() => props.onSelectProject(project)}
+                onSelect={(event) => {
+                  event.preventDefault();
+                  setStep("template");
+                }}
                 className="gap-2"
               >
-                <Boxes className="size-4 shrink-0 text-foreground-subtle" />
-                <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                <span className="shrink-0 text-[10px] tracking-wide text-foreground-subtle uppercase">
-                  {project.environment}
-                </span>
-                {project.id === props.activeProjectId ? (
-                  <Check className="size-3.5 shrink-0 text-primary" />
-                ) : null}
+                <LayoutTemplate className="size-4 shrink-0 text-foreground-subtle" />
+                <span className="min-w-0 flex-1">新建部署项目…</span>
               </DropdownMenuItem>
-            ))
-          )}
-        </div>
+              <DropdownMenuItem onSelect={props.onStartScratch} className="items-start gap-2">
+                <FlaskConical className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
+                <span className="min-w-0 flex-1">
+                  <span className="block">新建独立会话</span>
+                  <span className="block text-[11px] leading-relaxed text-foreground-subtle">
+                    本地 Demo / 一次性验证；不写归属，产物可在保险箱收编
+                  </span>
+                </span>
+              </DropdownMenuItem>
+            </div>
 
-        <DropdownMenuSeparator />
-        <div className="p-1">
-          <DropdownMenuItem onSelect={props.onChooseBackupDir} className="gap-2">
-            <FolderPlus className="size-4 shrink-0 text-foreground-subtle" />
-            <span className="min-w-0 flex-1">选择备份目录…</span>
-          </DropdownMenuItem>
-          <p className="px-2 pt-1 pb-1.5 text-[11px] leading-relaxed text-foreground-subtle">
-            备份目录只决定「凭据保险箱」导出到哪里，不是项目保险箱，也不会新建会话。
-          </p>
-        </div>
+            <DropdownMenuSeparator />
+            <div className="p-1">
+              <DropdownMenuItem onSelect={props.onChooseBackupDir} className="gap-2">
+                <FolderPlus className="size-4 shrink-0 text-foreground-subtle" />
+                <span className="min-w-0 flex-1">选择备份目录…</span>
+              </DropdownMenuItem>
+              <p className="px-2 pt-1 pb-1.5 text-[11px] leading-relaxed text-foreground-subtle">
+                备份目录只决定「凭据保险箱」导出到哪里，不是项目保险箱，也不会新建会话。
+              </p>
+            </div>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** 第二步：模板只是部署项目的形状，不是第三种项目类型。 */
+function NewProjectTemplates(props: {
+  onBack: () => void;
+  onPick: (template: "k3s" | "kkrepo" | "blank") => void;
+}): ReactElement {
+  return (
+    <div className="p-1" onKeyDown={(event) => event.stopPropagation()}>
+      <button
+        type="button"
+        onClick={props.onBack}
+        className="mb-1 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-foreground-subtle outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+      >
+        <ArrowLeft className="size-3.5" />
+        返回
+      </button>
+      <div className="px-2 pb-1">
+        <div className="text-xs font-medium text-foreground">新建部署项目</div>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-foreground-subtle">
+          先选这次要部署什么。项目名与环境由 Agent 在对话里用卡片问，不需要在这里填。
+        </p>
+      </div>
+      <DropdownMenuItem onSelect={() => props.onPick("k3s")} className="items-start gap-2">
+        <Server className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
+        <span className="min-w-0 flex-1">
+          <span className="block">K3s 集群</span>
+          <span className="block text-[11px] leading-relaxed text-foreground-subtle">
+            采购或接入机器 → 初始化集群 → kubeconfig 入保险箱
+          </span>
+        </span>
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => props.onPick("kkrepo")} className="items-start gap-2">
+        <Package className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
+        <span className="min-w-0 flex-1">
+          <span className="block">kkRepo 制品源</span>
+          <span className="block text-[11px] leading-relaxed text-foreground-subtle">
+            三仓 + robot 凭据 + airgap 同步；供多个项目共享
+          </span>
+        </span>
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => props.onPick("blank")} className="items-start gap-2">
+        <LayoutTemplate className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
+        <span className="min-w-0 flex-1">
+          <span className="block">应用 / 空白</span>
+          <span className="block text-[11px] leading-relaxed text-foreground-subtle">
+            只建项目与环境，形态由评估器决定
+          </span>
+        </span>
+      </DropdownMenuItem>
+    </div>
   );
 }

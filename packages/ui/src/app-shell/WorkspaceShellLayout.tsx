@@ -10,7 +10,7 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
-import { FlaskConical, GripHorizontal, LoaderCircle, Package, Server } from "lucide-react";
+import { GripHorizontal, LoaderCircle } from "lucide-react";
 import { TID_APP_HEADER } from "@zcode/shared/test-ids";
 // 保活：workspace tab 真正关闭时，按 workspaceKey 回收 side pane terminal 的常驻 PTY/xterm。
 // 对称下侧 Terminal.tsx 的 openWorkspaceKeys 回收。
@@ -333,8 +333,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   onSelectRexynProject,
   onStartRexynProjectSession,
   onChooseRexynBackupDir,
-  rexynCreateMode,
-  onSelectRexynCreateMode,
+  onCreateRexynProject,
+  onStartRexynScratch,
   onOpenRexynProjectVibe,
   onPurchaseRexynCluster,
   onStartRexynVibe,
@@ -1951,72 +1951,28 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   const draftComposerHeader = useMemo(
     () => (
       <div className="flex min-w-0 items-center gap-1.5">
-        {/* 两种新建模板并列，默认 K3s。切换会重开一个草稿：提示词是整段模板，
-            在草稿里改字不如下一次选对。 */}
-        <div
-          role="group"
-          aria-label="新建任务类型"
-          className="flex h-7 shrink-0 items-center gap-0.5 rounded-full border border-border/70 bg-surface/50 p-0.5"
-        >
-          {(
-            [
-              { mode: "k3s" as const, label: "K3s 项目", icon: Server, hint: "standard 部署项目：采购/接入 → K3s → 应用" },
-              { mode: "kkrepo" as const, label: "kkRepo 项目", icon: Package, hint: "standard 部署项目：kkRepo 安装与仓库登记" },
-              { mode: "demo" as const, label: "本地 Demo", icon: FlaskConical, hint: "scratch 独立会话：本机/临时验证，不进入部署项目" },
-            ]
-          ).map((item) => {
-            const active = rexynCreateMode === item.mode;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.mode}
-                type="button"
-                title={item.hint}
-                aria-pressed={active}
-                onClick={() => onSelectRexynCreateMode(item.mode)}
-                className={cn(
-                  "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] whitespace-nowrap transition-colors",
-                  "outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                  active
-                    ? "bg-selected font-medium text-foreground shadow-sm"
-                    : "text-foreground-subtle hover:bg-hover hover:text-foreground",
-                )}
-              >
-                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-        {rexynCreateMode === "demo" ? (
-          // 只有本地 Demo 是 scratch：不归属任何部署项目，因此不显示项目选择器。
-          <span className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[11px] text-foreground-subtle">
-            <span className="size-1.5 rounded-full bg-cyan-500/70" aria-hidden="true" />
-            独立会话（scratch）
-          </span>
-        ) : (
-          <RexynProjectComposerMenu
-            projects={deployment.projects}
-            activeProjectId={activeRexynProjectId}
-            loading={deployment.projects.length === 0}
-            error={deployment.error}
-            // 未绑定项目、且当前还是默认会话目录时，明确标红：发给谁必须先说清楚。
-            invalid={!activeRexynProjectId && activeWorkspacePurpose !== "project"}
-            onSelectProject={onStartRexynProjectSession}
-            onChooseBackupDir={() => void onChooseRexynBackupDir()}
-          />
-        )}
+        {/* 唯一归属入口：当前是独立会话，或某个部署项目。新建时先选类型，
+            部署项目再选模板——模板不是第三种项目类型。 */}
+        <RexynProjectComposerMenu
+          projects={deployment.projects}
+          activeProjectId={activeRexynProjectId}
+          loading={deployment.projects.length === 0}
+          error={deployment.error}
+          onSelectProject={onStartRexynProjectSession}
+          onCreateProject={onCreateRexynProject}
+          onStartScratch={onStartRexynScratch}
+          onChooseBackupDir={() => void onChooseRexynBackupDir()}
+        />
       </div>
     ),
     [
       deployment.projects,
       deployment.error,
       activeRexynProjectId,
-      activeWorkspacePurpose,
       onStartRexynProjectSession,
+      onCreateRexynProject,
+      onStartRexynScratch,
       onChooseRexynBackupDir,
-      rexynCreateMode,
-      onSelectRexynCreateMode,
     ],
   );
   const handleV4SessionDeleted = useCallback(() => {

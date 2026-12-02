@@ -234,7 +234,7 @@ export function RexynWorkbenchPage(props: {
             className="gap-1.5"
             onClick={() =>
               props.onStartVibe?.(
-                "创建一个新项目：先问清应用名与目标环境，再创建项目元数据并建第一个环境。不要让我填表。",
+                "创建一个新项目：先用选项卡片问我是「部署项目（standard）」还是「本地 Demo（独立会话 / scratch）」；若选部署项目，再问这次要部署什么（K3s 集群 / kkRepo 制品源 / 空白应用）。然后问应用名与目标环境，创建项目与第一个环境。不要让我填表。",
               )
             }
           >
@@ -312,7 +312,7 @@ export function RexynWorkbenchPage(props: {
             onOpen={setSelectedId}
             onCreate={() =>
               props.onStartVibe?.(
-                "创建一个新项目：先用选项卡片问我这是「部署项目（standard）」还是「本地 Demo（独立会话 / scratch）」，以及模板（K3s 集群 / kkRepo 制品源 / 空白）。再问应用名，创建项目与默认环境。不要让我填表。",
+                "创建一个新项目：先用选项卡片问我是「部署项目（standard）」还是「本地 Demo（独立会话 / scratch）」；若选部署项目，再问这次要部署什么（K3s 集群 / kkRepo 制品源 / 空白应用）。然后问应用名与目标环境，创建项目与第一个环境。不要让我填表。",
               )
             }
           />
@@ -391,7 +391,7 @@ function ProjectsSection(props: {
     >
       {props.projects.length === 0 ? (
         <Empty>
-          还没有项目。新建时先选类型（部署项目 / 本地 Demo）与模板（K3s / kkRepo / 空白）。
+          还没有项目。先选类型（部署项目 / 独立会话）；部署项目再选模板（K3s / kkRepo / 空白）。
         </Empty>
       ) : (
         <div className="space-y-4">
