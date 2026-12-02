@@ -67,6 +67,7 @@ import {
   REXYN_PROJECT_CREATE_VIBE_PROMPT,
   REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
   rexynProjectCreatePrompt,
+  withRexynConversationRules,
 } from "@/rexyn/creationPrompt.js";
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
 import type { RexynConsoleOpenRequest } from "@/rexyn/bridge.js";
@@ -1037,7 +1038,7 @@ export function App({
         ...(project.workspace_path
           ? { targetWorkspace: { workspacePath: project.workspace_path } }
           : {}),
-        initialPrompt: `使用 $rexyn-compute-provision 技能，为部署项目「${project.name}」添加计算资源。provider=${project.provider ?? "未指定，请先确认"}。先用选项卡片确认资源形态（HA K3s / 单机 K3s / Docker / 裸机 Linux）、主机数量、地域/AZ、实例规格、预算和 SSH 登录方式；同一个项目可组合并多次添加不同形态的资源。采购前给出成本预估并等待我明确确认。整个过程留在当前 Vibe 对话中，不要要求我切换到 RexynOps Tab。`,
+        initialPrompt: withRexynConversationRules(`使用 $rexyn-compute-provision 技能，为部署项目「${project.name}」添加计算资源。provider=${project.provider ?? "未指定，请先确认"}。先用选项卡片确认资源形态（HA K3s / 单机 K3s / Docker / 裸机 Linux）、主机数量、地域/AZ、实例规格、预算和 SSH 登录方式；同一个项目可组合并多次添加不同形态的资源。采购前给出成本预估并等待我明确确认。整个过程留在当前 Vibe 对话中，不要要求我切换到 RexynOps Tab。`),
         rexynPhase: "cluster-create",
       });
     },
@@ -1065,10 +1066,15 @@ export function App({
         (bindProject && activeRexynProjectWorkspace
           ? { workspacePath: activeRexynProjectWorkspace }
           : undefined);
+      // 验证码是跨流程的：每个 Rexyn 会话都预载通用能力，
+      // 不依赖某条提示词里刚好提到了它。
+      const skillMentionsWithVerification = Array.from(
+        new Set([...(skillMentions ?? []), "human-verification"]),
+      );
       onCreateTask({
-        initialPrompt: prompt,
+        initialPrompt: withRexynConversationRules(prompt),
         ...(mention ? { initialPromptMention: mention } : {}),
-        ...(skillMentions?.length ? { initialPromptSkillMentions: skillMentions } : {}),
+        initialPromptSkillMentions: skillMentionsWithVerification,
         ...(options?.toolMentions?.length
           ? { initialPromptToolMentions: [...options.toolMentions] }
           : {}),

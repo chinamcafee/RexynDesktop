@@ -95,4 +95,6 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 - 计划步骤若带 `input`，专家模式才展开；默认只看阶段/能力/风险/审批。
 - 中继默认关：UI 不主动轮询中继数据；关闭态下不要隐藏入口，要显示"未开启 + 一个开启动作"。
 - 改 UI 后验证：`npx tsc --noEmit -p packages/ui` + `npx oxlint packages/ui/src/rexyn`。
+- **人机验证只维护一份**：`resources/rexyn-skills/human-verification`。提示词里只引用、不复述阶梯；
+  每个 Rexyn 会话由 `handleStartRexynVibe` 统一补对话约定与技能。
 - 详细设计见 `docs/RexynOps-DevDocs/30-vibeops-architecture/README.md`。
