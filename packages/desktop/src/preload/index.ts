@@ -833,6 +833,10 @@ contextBridge.exposeInMainWorld("zcode", {
   /** 打开 ZCode Computer Use 完整权限引导 */
   openCuaPermissionOnboarding: (options?: OpenCuaPermissionOnboardingOptions) =>
     ipcRenderer.invoke(PlatformChannels.OpenCuaPermissionOnboarding, options),
+  /** Rexyn 电脑控制运行时（cua-driver）的 macOS 权限状态；只读，不弹系统窗 */
+  rexynCuaPermissions: () => ipcRenderer.invoke(PlatformChannels.RexynCuaPermissions),
+  /** 让 cua-driver 拉起自己的授权引导（后台执行，立即返回） */
+  grantRexynCuaPermissions: () => ipcRenderer.invoke(PlatformChannels.GrantRexynCuaPermissions),
   /** 只取消当前 renderer 以 operationId 发起的 onboarding participant。 */
   cancelCuaPermissionOnboarding: (operationId: string) =>
     ipcRenderer.send(PlatformChannels.CancelCuaPermissionOnboarding, {

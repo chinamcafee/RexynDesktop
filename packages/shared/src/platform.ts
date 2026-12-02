@@ -52,6 +52,7 @@ import type {
   OpenCuaPermissionOnboardingOptions,
   PrepareCuaHelperPermissionDragResult,
 } from "./cuaAccessibilitySettings.js";
+import type { RexynCuaPermissionStatus } from "./rexynCuaPermissions.js";
 import type { BrowserViewportSize } from "./browser-use/command-metadata.js";
 import type {
   PostUpdateReleaseNotesPayload,
@@ -1031,6 +1032,15 @@ export interface IPlatformService {
   openCuaPermissionOnboarding?(
     options?: OpenCuaPermissionOnboardingOptions,
   ): Promise<CuaAccessibilitySettingsResult>;
+  /**
+   * Rexyn 电脑控制运行时（cua-driver）的 macOS 权限状态。Desktop only。
+   *
+   * 与上面的 zcode-cua Helper 权限是两套 TCC 主体：`REXYN_CUA_MODE=driver` 时
+   * 实际执行桌面操作的是 cua-driver，启动自检必须读它自己的授权。
+   */
+  rexynCuaPermissions?(): Promise<RexynCuaPermissionStatus>;
+  /** 让 cua-driver 拉起自己的授权引导（`permissions grant`）。Desktop only。 */
+  grantRexynCuaPermissions?(): Promise<RexynCuaPermissionStatus>;
   /** 取消本 renderer 以 operationId 发起的 onboarding participant。Desktop only。 */
   cancelCuaPermissionOnboarding?(operationId: string): void;
   /**

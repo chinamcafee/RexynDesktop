@@ -66,6 +66,7 @@ import { materializeWorkflowArtifactFile } from "./workflowArtifactFile.js";
 import { registerDesktopSaveFileIpcHandler } from "./desktopSaveFile.js";
 import { registerDesktopPrintToPdfIpcHandler } from "./desktopPrintToPdf.js";
 import { registerDesktopMicrophoneIpcHandlers } from "./microphone-access/index.js";
+import { registerRexynCuaPermissionIpcHandlers } from "./rexynCuaPermissions.js";
 import { registerDesktopCaptureBrowserGuestPageIpcHandler } from "./desktopCaptureBrowserGuestPage.js";
 import { registerDesktopCommandIpcHandler } from "./desktopCommandIpc.js";
 import { registerCuaPipActiveSessionIpc } from "./desktopCuaPipIpc.js";
@@ -165,6 +166,9 @@ export function registerPlatformIpcHandlers(options: {
   registerDesktopSaveFileIpcHandler(options.logger);
   registerDesktopPrintToPdfIpcHandler(options.logger);
   registerDesktopMicrophoneIpcHandlers(options.logger);
+  // Rexyn 的桌面操作走 cua-driver，与 zcode-cua Helper 是两套 TCC 主体；
+  // 启动自检与设置页都读这一份真值。
+  registerRexynCuaPermissionIpcHandlers(options.logger);
   registerDesktopCaptureBrowserGuestPageIpcHandler(options.logger);
 
   ipcMain.handle(

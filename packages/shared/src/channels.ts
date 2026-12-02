@@ -99,6 +99,7 @@ import type {
   OpenCuaPermissionOnboardingOptions,
   PrepareCuaHelperPermissionDragResult,
 } from "./cuaAccessibilitySettings.js";
+import type { RexynCuaPermissionStatus } from "./rexynCuaPermissions.js";
 
 // ============================================================================
 // RPC 服务频道 —— 通过 ChannelServer/ChannelClient 传输
@@ -421,6 +422,10 @@ export const PlatformChannels = {
    * 立刻消失可能打断正在进行的拖拽。
    */
   NotifyCuaHelperPermissionDragEnded: "zcode:notify-cua-helper-permission-drag-ended",
+  /** Renderer → Main：查询 Rexyn 电脑控制运行时（cua-driver）的 macOS 权限 */
+  RexynCuaPermissions: "zcode:rexyn-cua-permissions",
+  /** Renderer → Main：让 cua-driver 拉起自己的授权引导（后台执行，不等用户操作完） */
+  GrantRexynCuaPermissions: "zcode:grant-rexyn-cua-permissions",
   /** Renderer → Main：上报 OAuth state 用于 deep link 路由 */
   OAuthRegisterState: "zcode:oauth-register-state",
   /** Main → Renderer：转发 deep link URL */
@@ -1186,6 +1191,14 @@ export interface PlatformChannelMap {
   [PlatformChannels.NotifyCuaHelperPermissionDragEnded]: {
     request: undefined;
     response: void;
+  };
+  [PlatformChannels.RexynCuaPermissions]: {
+    request: undefined;
+    response: RexynCuaPermissionStatus;
+  };
+  [PlatformChannels.GrantRexynCuaPermissions]: {
+    request: undefined;
+    response: RexynCuaPermissionStatus;
   };
   [PlatformChannels.CancelCuaPermissionOnboarding]: {
     request: { operationId: string };

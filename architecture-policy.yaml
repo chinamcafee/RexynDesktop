@@ -2067,8 +2067,11 @@ exceptions:
     reason: 接管云凭据设置分区所需的单文件 UI；不接管整个 ui/settings 未受管模块。
   - id: rexyn-ui-surface
     rule: unmanaged-new-file
-    paths: [packages/ui/src/rexyn/**]
-    reason: Rexyn 产品面（工作台/向导/保险箱/团队）在 ui 包内持续演进；重构期整目录按一个未受管产品面处理，待 workbench 稳定后再按模块 adopt。
+    paths:
+      - packages/ui/src/rexyn/**
+      - packages/ui/src/hooks/useRexynCuaPermissions.ts
+      - packages/ui/src/settings/RexynCuaRuntimeSection.tsx
+    reason: Rexyn 产品面（工作台/向导/保险箱/团队/启动权限自检）在 ui 包内持续演进；重构期整目录按一个未受管产品面处理，待 workbench 稳定后再按模块 adopt。
   - id: rexyn-desktop-surface
     rule: unmanaged-new-file
     paths:
@@ -2077,7 +2080,12 @@ exceptions:
       - packages/desktop/src/main/rexynBridgeIpc.ts
       - packages/desktop/src/main/rexynBridgeSupervisor.ts
       - packages/desktop/src/main/rexynConsoleExecutor.ts
-    reason: Rexyn 桌面主进程的桥接/鉴权/技能预装单文件；不接管整个 desktop main 未受管模块。
+      - packages/desktop/src/main/rexynCuaPermissions.ts
+    reason: Rexyn 桌面主进程的桥接/鉴权/技能预装/运行时权限单文件；不接管整个 desktop main 未受管模块。
+  - id: rexyn-cua-permission-contract
+    rule: unmanaged-new-file
+    paths: [packages/shared/src/rexynCuaPermissions.ts]
+    reason: 启动自检与设置页共用的 cua-driver 权限状态契约；单文件，不接管整个 shared 未受管模块。
   - id: rexyn-cua-package
     rule: unmanaged-new-file
     paths: [packages/rexyn-cua/**]

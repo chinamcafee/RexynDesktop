@@ -34,6 +34,7 @@ import {
 } from "@/lib/cuaPermissionAction.js";
 import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
 import { SettingsBadge, SettingsGroupCard, SettingsRow } from "@/settings/SettingsPageParts.js";
+import { RexynCuaRuntimeSection } from "@/settings/RexynCuaRuntimeSection.js";
 import { StatusDot, type StatusDotTone } from "@/settings/StatusDot.js";
 import { supportsLocalMacCuaPermissionOnboarding } from "@/lib/cuaPlatform.js";
 import { runAfterSuccessfulPluginEnabledChange } from "@/settings/pluginEnabledChange.js";
@@ -816,6 +817,10 @@ export function ComputerUseSection({
           ) : null}
         </>
       ) : null}
+
+      {/* Rexyn 的部署/接管云走 cua-driver，与上面的 zcode-cua Helper 是两套 TCC 主体。
+          这张卡读 driver 自己的真值；启动自检拒绝后，用户在这里重新尝试授权。 */}
+      <RexynCuaRuntimeSection isMacDesktop={supportsLocalMacWorkspace} isLocalWorkspace />
     </div>
   );
 }
