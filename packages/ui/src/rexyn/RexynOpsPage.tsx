@@ -5,7 +5,6 @@ import { cloudProviderStatusLabel, getCloudProvider } from "@/rexyn/providers.js
 import { cn } from "@/components/lib/utils.js";
 import { bridge } from "./bridge.js";
 import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
-import { RexynSessionsPanel } from "./RexynSessionsPanel.js";
 import { RexynKnowledgePanel } from "./RexynKnowledgePanel.js";
 import { RexynCloudPanel } from "./RexynCloudPanel.js";
 import { RexynMachinesPanel } from "./RexynMachinesPanel.js";
@@ -146,7 +145,6 @@ const VISIBLE_TABS = TABS.filter(
     id === "deploy" ||
     id === "knowledge" ||
     id === "handoff" ||
-    id === "sessions" ||
     id === "settings",
 );
 
@@ -155,7 +153,6 @@ const PROJECT_SCOPED_TABS: readonly Tab[] = [
   "topology",
   "incidents",
   "plans",
-  "sessions",
   "evidence",
   "cost",
   "agent",
@@ -195,19 +192,15 @@ function fmtCents(cents: number, currency: string): string {
 export function RexynOpsPage({
   projectId,
   initialTab,
-  activeTaskId,
   onStartVibe,
   onOpenCreateProject,
   onOpenBrowser,
-  onOpenSession,
-  onCreateSession,
   onSelectProject,
   onOpenVault,
 }: {
   projectId?: string;
   /** 预留：从侧栏/外部深链预选某个标签。 */
   initialTab?: string;
-  activeTaskId?: string;
   onStartVibe?: (
     prompt: string,
     mention?: import("@/store/zcodeSessionStoreTypes.js").ComposerMentionPrefill,
@@ -216,10 +209,6 @@ export function RexynOpsPage({
   ) => void;
   onOpenCreateProject: () => void;
   onOpenBrowser?: (url: string) => void;
-  /** 打开某个部署项目下的历史会话（会话按项目 workspace 归档）。 */
-  onOpenSession?: (workspacePath: string, taskId: string) => void;
-  /** 在当前项目里新开一个会话（切换项目 = 新会话）。 */
-  onCreateSession?: (project: DeploymentProject) => void;
   /** 未指定项目时，从已有部署项目里选一个进入它的运维面板。 */
   onSelectProject?: (project: DeploymentProject) => void;
   /** 打开一级板块「凭据保险箱」。 */
@@ -401,7 +390,7 @@ export function RexynOpsPage({
           <p className="mt-1 text-xs text-foreground-subtle">
             {selectedProject
               ? `${selectedProject.name} · ${selectedProject.environment.toUpperCase()} · ${selectedProject.status}`
-              : "接管云、机器、部署应用、制品源与跨设备流转；项目级的计划、运行与运维在工作台里。"}
+              : "设备级能力：接管云、机器、部署应用、知识库与跨设备流转；会话是这些能力的入口，项目级的计划、运行与运维在工作台里。"}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -467,6 +456,25 @@ export function RexynOpsPage({
             {label}
           </Button>
         ))}
+      </div>
+
+      {/* 能力台回答"用哪台机器/哪个账号做什么"；会话回答"和谁一起做"。
+          把会话放成同级页签会让"独立会话"撞上项目门禁，这里改成一行上下文说明。 */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface/50 px-3 py-2 text-[11px] text-foreground-subtle">
+        <span className="font-medium text-foreground">当前上下文</span>
+        <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-foreground">
+          {selectedProject ? `项目 · ${selectedProject.name}` : "独立会话"}
+        </span>
+        <span className="min-w-0 flex-1">
+          {selectedProject
+            ? "云账号、机器与部署产物默认归属到这个项目；计划、审批与运行到工作台查看。"
+            : "云账号、机器与部署产物默认未归属；会话在左侧「独立会话」里继续，产物可在凭据保险箱或资源清单里收编到项目。"}
+        </span>
+        {!selectedProject && onOpenVault ? (
+          <Button variant="outline" size="xs" onClick={onOpenVault}>
+            查看未归属
+          </Button>
+        ) : null}
       </div>
       {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
       {notice ? <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground-subtle">{notice}</div> : null}
@@ -588,14 +596,6 @@ export function RexynOpsPage({
       ) : null}
       {tab === "deploy" ? (
         <RexynAppDeployPanel onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined} />
-      ) : null}
-      {tab === "sessions" && selectedProject ? (
-        <RexynSessionsPanel
-          project={selectedProject}
-          activeTaskId={activeTaskId}
-          onOpenSession={onOpenSession}
-          onCreateSession={onCreateSession ? () => onCreateSession(selectedProject) : undefined}
-        />
       ) : null}
       {tab === "knowledge" ? <RexynKnowledgePanel project={selectedProject} /> : null}
       {tab === "handoff" ? (
