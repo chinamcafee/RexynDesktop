@@ -1,14 +1,28 @@
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { Cpu, HardDrive, Radar, RefreshCw, Server, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "./bridge.js";
-import { Empty, Field, Notice, Panel, TABLE_CELL, TABLE_HEAD } from "./ui.js";
+import { Notice, Panel } from "./ui.js";
+import {
+  AskDock,
+  Callout,
+  EmptyAsk,
+  FactSheet,
+  MetricStrip,
+  PageHeader,
+  Section,
+  StatusPill,
+  type Tone,
+} from "./workbench/cards.js";
 
 /**
  * 机器（第 3 层）。
  *
- * 这一层没有云：一台机器就是一个 host、一个 user、一种认证方式。来源
- * （购买 / 接管 / 手工登记）只是审计信息，不影响行为。
+ * 一台机器 = host + user + 一种认证方式。这里不提供"登记表"：
+ * - 云上的机器由「接管云」收编，实例 ID 与地址自动带入；
+ * - 非云机器由 Agent 在对话里接入（它自己探测 OS、用户与认证方式）；
+ * - 人只做两件事：看一眼事实，点一下探活。
  */
 
 interface MachineTarget {
@@ -24,6 +38,9 @@ interface MachineTarget {
   auth_kind: string;
   key_path?: string;
   status: string;
+  project_id?: string;
+  environment_id?: string;
+  role?: string;
   last_probe_at?: string;
   last_error?: string;
   facts?: Record<string, string>;
@@ -43,43 +60,26 @@ interface Readiness {
   facts?: Record<string, string>;
 }
 
-const inputClass =
-  "w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary/60";
-
-const STATUS_TONE: Record<string, string> = {
-  REACHABLE: "border-emerald-500/40 bg-emerald-500/10 text-emerald-600",
-  UNREACHABLE: "border-destructive/40 bg-destructive/10 text-destructive",
-};
-
-function badge(label: string, tone?: string): ReactElement {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium",
-        tone ? STATUS_TONE[tone] : "border-border bg-background text-foreground-subtle",
-      )}
-    >
-      {label}
-    </span>
-  );
+function toneOf(status: string): Tone {
+  if (["READY", "REACHABLE", "PASS"].includes(status)) return "success";
+  if (["UNREACHABLE", "FAIL"].includes(status)) return "danger";
+  if (["WARN", "PENDING"].includes(status)) return "warning";
+  return "neutral";
 }
 
-export function RexynMachinesPanel(): ReactElement {
+function statusLabel(status: string): string {
+  if (status === "READY" || status === "REACHABLE") return "可达";
+  if (status === "UNREACHABLE") return "不可达";
+  return status;
+}
+
+export function RexynMachinesPanel(props: { onAsk?: (prompt: string) => void } = {}): ReactElement {
   const [machines, setMachines] = useState<MachineTarget[]>([]);
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [form, setForm] = useState({
-    name: "",
-    host: "",
-    port: 22,
-    user: "ubuntu",
-    auth_kind: "KEY",
-    key_path: "",
-    password: "",
-  });
 
   const refresh = useCallback(async () => {
     try {
@@ -95,35 +95,7 @@ export function RexynMachinesPanel(): ReactElement {
     void refresh();
   }, [refresh]);
 
-  function set<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
-    setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  async function register() {
-    setBusy("register");
-    setError("");
-    setNotice("");
-    try {
-      await bridge("/api/machines", "POST", {
-        name: form.name.trim(),
-        host: form.host.trim(),
-        port: Number(form.port) || 22,
-        user: form.user.trim(),
-        auth_kind: form.auth_kind,
-        key_path: form.key_path.trim(),
-        password: form.password,
-      });
-      setNotice("机器已登记。下一步点「探活」确认 SSH 与 sudo。");
-      setForm({ ...form, name: "", host: "", key_path: "", password: "" });
-      await refresh();
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function probe(id: string) {
+  async function probe(id: string): Promise<void> {
     setBusy(id);
     setError("");
     setNotice("");
@@ -142,7 +114,7 @@ export function RexynMachinesPanel(): ReactElement {
     }
   }
 
-  async function remove(id: string) {
+  async function remove(id: string): Promise<void> {
     if (!window.confirm("从控制面移除这台机器？不会影响服务器本身。")) return;
     setBusy(id);
     try {
@@ -159,128 +131,171 @@ export function RexynMachinesPanel(): ReactElement {
     }
   }
 
+  const reachable = useMemo(() => machines.filter((machine) => machine.status === "READY").length, [machines]);
+  const withOwnership = useMemo(() => machines.filter((machine) => machine.project_id).length, [machines]);
+
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="机器"
+        title="SSH 目标"
+        description="后续部署只认这张表：能 SSH、能 sudo，就能装任何东西。地址与登录方式由系统采集。"
+        actions={
+          <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => void refresh()}>
+            <RefreshCw className="size-3.5" /> 刷新
+          </Button>
+        }
+      />
+
       {error ? <Notice tone="error">{error}</Notice> : null}
       {notice ? <Notice tone="ok">{notice}</Notice> : null}
 
-      <Panel
-        title="机器清单"
-        description="所有后续部署都只认这张表：能 SSH 且能 sudo，就能装任何东西。"
-        actions={
-          <Button variant="ghost" size="sm" onClick={() => void refresh()}>
-            刷新
-          </Button>
-        }
-      >
-        {machines.length === 0 ? (
-          <Empty>还没有机器。到「接管云」页接管已有实例，或在下方手工登记一台。</Empty>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>名称</th>
-                  <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>地址</th>
-                  <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>来源</th>
-                  <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>规格</th>
-                  <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>状态</th>
-                  <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>最近探活</th>
-                  <th className={cn(TABLE_HEAD, "px-2 py-1.5")}></th>
-                </tr>
-              </thead>
-              <tbody>
-                {machines.map((machine) => (
-                  <tr key={machine.id} className={cn(selected === machine.id && "bg-selected/40")}>
-                    <td className={cn(TABLE_CELL, "px-2 py-1.5")}>
-                      <div className="font-medium">{machine.name}</div>
-                      <div className="text-[11px] text-foreground-subtle">{machine.id}</div>
-                    </td>
-                    <td className={cn(TABLE_CELL, "px-2 py-1.5")}>
-                      <div>{machine.host}:{machine.port}</div>
-                      <div className="text-[11px] text-foreground-subtle">{machine.user} · {machine.auth_kind}</div>
-                    </td>
-                    <td className={cn(TABLE_CELL, "px-2 py-1.5")}>
-                      {machine.source}
-                      {machine.vendor_id ? <div className="text-[11px] text-foreground-subtle">{machine.vendor_id}/{machine.region}</div> : null}
-                    </td>
-                    <td className={cn(TABLE_CELL, "px-2 py-1.5")}>
-                      {machine.facts?.cpu ? `${machine.facts.cpu}C / ${machine.facts.mem_mb}MB` : "—"}
-                      <div className="text-[11px] text-foreground-subtle">{machine.facts?.os || ""}</div>
-                    </td>
-                    <td className={cn(TABLE_CELL, "px-2 py-1.5")}>{badge(machine.status, machine.status)}</td>
-                    <td className={cn(TABLE_CELL, "px-2 py-1.5")}>{formatTime(machine.last_probe_at)}</td>
-                    <td className={cn(TABLE_CELL, "px-2 py-1.5 whitespace-nowrap")}>
-                      <Button variant="ghost" size="sm" onClick={() => void probe(machine.id)} disabled={busy === machine.id}>
-                        探活
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => void remove(machine.id)} disabled={busy === machine.id}>
-                        移除
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
+      {machines.length === 0 ? (
+        <EmptyAsk
+          icon={<Server className="size-4" />}
+          title="还没有可用的机器"
+          description="从云上收编一台已有实例，或让 Agent 接入一台你能 SSH 的主机（它会自己探测系统、用户与认证方式）。"
+          action={
+            <Button
+              size="sm"
+              onClick={() =>
+                props.onAsk?.("接入一台已有机器：告诉我需要什么信息，然后探测可达性、识别系统与登录方式，登记为 SSH 目标。")
+              }
+            >
+              让 Agent 接入
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          <MetricStrip
+            items={[
+              { label: "机器", value: String(machines.length), hint: "已登记" },
+              { label: "可达", value: `${reachable}/${machines.length}`, hint: "最近一次探活", tone: reachable === machines.length ? "success" : "warning" },
+              { label: "已归属", value: `${withOwnership}/${machines.length}`, hint: "挂到项目/环境" },
+            ]}
+          />
+
+          <Section title="清单" description="点卡片查看探活结果；探活不会改动服务器。">
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {machines.map((machine) => (
+                <div
+                  key={machine.id}
+                  className={cn(
+                    "flex flex-col gap-2 rounded-xl border p-3 transition-colors",
+                    selected === machine.id ? "border-primary/50 bg-primary/[0.04]" : "border-border bg-background",
+                  )}
+                >
+                  <div className="flex items-start gap-2">
+                    <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-foreground-subtle">
+                      <Server className="size-3.5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-foreground">{machine.name}</span>
+                        <StatusPill tone={toneOf(machine.status)} dot className="ml-auto">
+                          {statusLabel(machine.status)}
+                        </StatusPill>
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[10px] text-foreground-subtle">
+                        {machine.host}:{machine.port} · {machine.user} · {machine.auth_kind}
+                      </div>
+                    </div>
+                  </div>
+
+                  <FactSheet
+                    columns={2}
+                    rows={[
+                      {
+                        label: "规格",
+                        value: machine.facts?.cpu ? `${machine.facts.cpu}C / ${machine.facts.mem_mb}MB` : "未探测",
+                        hint: machine.facts?.os,
+                      },
+                      { label: "来源", value: machine.source, hint: machine.vendor_id ? `${machine.vendor_id}/${machine.region}` : undefined },
+                      {
+                        label: "归属",
+                        value: machine.project_id ? `${machine.project_id}${machine.environment_id ? ` / ${machine.environment_id}` : ""}` : "未归属",
+                        tone: machine.project_id ? undefined : "warning",
+                      },
+                      { label: "最近探活", value: formatTime(machine.last_probe_at) },
+                    ]}
+                  />
+
+                  {machine.last_error ? (
+                    <p className="line-clamp-2 text-[10px] leading-relaxed text-destructive" title={machine.last_error}>
+                      {machine.last_error}
+                    </p>
+                  ) : null}
+
+                  <div className="mt-auto flex items-center gap-1">
+                    <Button variant="outline" size="sm" className="gap-1" onClick={() => void probe(machine.id)} disabled={busy === machine.id}>
+                      <Radar className={cn("size-3", busy === machine.id && "animate-pulse")} /> 探活
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="ml-auto gap-1 text-foreground-subtle"
+                      onClick={() => void remove(machine.id)}
+                      disabled={busy === machine.id}
+                    >
+                      <Trash2 className="size-3" /> 移除
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Section>
+        </>
+      )}
 
       {readiness ? (
-        <Panel title="探活结果" description={readiness.ok ? "SSH、sudo 与基础容量都符合部署要求。" : "有检查项未通过，修复后再部署。"}>
-          <div className="space-y-1.5">
+        <Panel
+          title="探活结果"
+          description={readiness.ok ? "SSH、sudo 与基础容量都符合部署要求。" : "有检查项未通过，修复后再部署。"}
+          actions={<StatusPill tone={readiness.ok ? "success" : "danger"} dot>{readiness.ok ? "就绪" : "未通过"}</StatusPill>}
+        >
+          <div className="grid gap-1.5 sm:grid-cols-2">
             {readiness.checks.map((check) => (
-              <div key={check.name} className="flex items-start justify-between gap-3 rounded-lg border border-border bg-background px-2.5 py-1.5">
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-foreground">{check.name}</div>
-                  <div className="truncate text-[11px] text-foreground-subtle" title={check.detail}>{check.detail}</div>
-                  {check.next_step ? <div className="text-[11px] text-amber-700">{check.next_step}</div> : null}
+              <div key={check.name} className="flex items-start gap-2 rounded-xl border border-border bg-background px-3 py-2">
+                {check.status === "PASS" ? (
+                  <Cpu className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
+                ) : (
+                  <HardDrive className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-foreground">{check.name}</span>
+                    <StatusPill tone={toneOf(check.status)} className="ml-auto">
+                      {check.status}
+                    </StatusPill>
+                  </div>
+                  <div className="mt-0.5 break-words text-[10px] leading-relaxed text-foreground-subtle">{check.detail}</div>
+                  {check.next_step ? <div className="mt-0.5 text-[10px] text-amber-600">{check.next_step}</div> : null}
                 </div>
-                {badge(check.status, check.status === "PASS" ? "REACHABLE" : check.status === "FAIL" ? "UNREACHABLE" : undefined)}
               </div>
             ))}
           </div>
+          {readiness.facts ? (
+            <Callout tone="info" className="mt-3">
+              {Object.entries(readiness.facts)
+                .slice(0, 6)
+                .map(([key, value]) => `${key}=${value}`)
+                .join(" · ")}
+            </Callout>
+          ) : null}
         </Panel>
       ) : null}
 
-      <Panel title="手工登记机器" description="任意 Linux：已有服务器、跳板机、本地虚拟机都行，只要 Bridge 能 SSH 上去。">
-        <div className="grid gap-2 md:grid-cols-3">
-          <Field label="名称">
-            <input className={inputClass} value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="web-1" />
-          </Field>
-          <Field label="Host / IP">
-            <input className={inputClass} value={form.host} onChange={(event) => set("host", event.target.value)} placeholder="1.2.3.4" />
-          </Field>
-          <Field label="端口">
-            <input className={inputClass} type="number" value={form.port} onChange={(event) => set("port", Number(event.target.value))} />
-          </Field>
-          <Field label="SSH 用户" hint="Ubuntu 镜像用 ubuntu；CentOS 用 root">
-            <input className={inputClass} value={form.user} onChange={(event) => set("user", event.target.value)} />
-          </Field>
-          <Field label="认证方式">
-            <select className={inputClass} value={form.auth_kind} onChange={(event) => set("auth_kind", event.target.value)}>
-              <option value="KEY">密钥</option>
-              <option value="PASSWORD">密码</option>
-              <option value="AGENT">ssh-agent</option>
-            </select>
-          </Field>
-          {form.auth_kind === "KEY" ? (
-            <Field label="私钥路径" hint="Bridge 主机上的绝对路径">
-              <input className={inputClass} value={form.key_path} onChange={(event) => set("key_path", event.target.value)} placeholder="~/.ssh/id_ed25519" />
-            </Field>
-          ) : null}
-          {form.auth_kind === "PASSWORD" ? (
-            <Field label="密码" hint="只保存引用，不落明文">
-              <input className={inputClass} type="password" value={form.password} onChange={(event) => set("password", event.target.value)} />
-            </Field>
-          ) : null}
-        </div>
-        <div className="mt-2 flex justify-end">
-          <Button size="sm" onClick={() => void register()} disabled={busy === "register" || !form.host || !form.user}>
-            登记机器
-          </Button>
-        </div>
-      </Panel>
+      <AskDock
+        title="用一句话接入或巡检机器"
+        hint="Agent 自己探测，不需要你填地址表"
+        suggestions={[
+          { id: "local", label: "接入本机", prompt: "把本机登记为 SSH 目标（本机执行不需要外部地址），探活并标注可用于本地验证。" },
+          { id: "probe-all", label: "全部探活", prompt: "对清单里的所有机器做一次探活，汇总不可达的机器与原因。" },
+          { id: "rotate", label: "轮换登录方式", prompt: "检查所有机器的登录方式，能改用项目保险箱密钥的统一改掉，并给出迁移步骤。" },
+        ]}
+        onSubmit={(prompt) => props.onAsk?.(prompt)}
+      />
     </div>
   );
 }

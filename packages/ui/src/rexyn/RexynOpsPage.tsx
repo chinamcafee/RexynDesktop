@@ -11,6 +11,7 @@ import { RexynCloudPanel } from "./RexynCloudPanel.js";
 import { RexynMachinesPanel } from "./RexynMachinesPanel.js";
 import { RexynAppDeployPanel } from "./RexynAppDeployPanel.js";
 import { Panel, Stat } from "./ui.js";
+import { AskDock, ChoiceChips } from "./workbench/cards.js";
 
 interface DeploymentProject {
   id: string;
@@ -331,13 +332,14 @@ export function RexynOpsPage({
       await bridge("/api/plans/apply", "POST", { id: plan.id, approval_id: approvalID, as: "operator@desktop" });
     });
 
-  const runAgent = async (): Promise<void> => {
+  const runAgent = async (targetGoal?: string): Promise<void> => {
+    const intent = (targetGoal ?? goal).trim();
     if (selectedProject && !selectedProject.cluster_id) {
       setError("该部署项目还没有绑定集群；请先在 Vibe 对话中完成创建集群计划并审批执行。");
       return;
     }
-    if (!goal.trim()) {
-      setError("请填写运维目标");
+    if (!intent) {
+      setError("先用一句话说明你要诊断什么。");
       return;
     }
     setAgentBusy(true);
@@ -346,7 +348,7 @@ export function RexynOpsPage({
     try {
       const result = await bridge<AgentResult>("/api/agent/run", "POST", {
         cluster_id: selectedProject?.cluster_id || clusterID,
-        goal,
+        goal: intent,
         actor: "operator@desktop",
       });
       setAgentResult(result);
@@ -578,9 +580,15 @@ export function RexynOpsPage({
         </Panel>
       ) : null}
 
-      {tab === "cloud" ? <RexynCloudPanel /> : null}
-      {tab === "machines" ? <RexynMachinesPanel /> : null}
-      {tab === "deploy" ? <RexynAppDeployPanel /> : null}
+      {tab === "cloud" ? (
+        <RexynCloudPanel onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined} />
+      ) : null}
+      {tab === "machines" ? (
+        <RexynMachinesPanel onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined} />
+      ) : null}
+      {tab === "deploy" ? (
+        <RexynAppDeployPanel onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined} />
+      ) : null}
       {tab === "sessions" && selectedProject ? (
         <RexynSessionsPanel
           project={selectedProject}
@@ -590,7 +598,12 @@ export function RexynOpsPage({
         />
       ) : null}
       {tab === "knowledge" ? <RexynKnowledgePanel project={selectedProject} /> : null}
-      {tab === "handoff" ? <RexynHandoffPanel project={selectedProject} /> : null}
+      {tab === "handoff" ? (
+        <RexynHandoffPanel
+          project={selectedProject}
+          onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined}
+        />
+      ) : null}
 
       {selectedProject && tab === "evidence" ? (
         <Panel title="证据">
@@ -657,43 +670,43 @@ export function RexynOpsPage({
 
       {selectedProject && tab === "agent" ? (
         <div className="grid gap-3 xl:grid-cols-2">
-          <Panel title="AI 运维">
-            <label className="mb-1 block text-[11px] text-foreground-subtle">集群</label>
-            <select
-              className="mb-3 h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
-              value={clusterID}
-              onChange={(event) => setClusterID(event.target.value)}
-            >
-              <option value="">未选择</option>
-              {(today?.clusters ?? []).map((cluster) => (
-                <option key={cluster.id} value={cluster.id}>{cluster.name}</option>
-              ))}
-            </select>
-            <label className="mb-1 block text-[11px] text-foreground-subtle">运维目标</label>
-            <textarea
-              className="mb-3 min-h-24 w-full resize-y rounded-md border border-border bg-background p-2 text-xs text-foreground outline-none focus:border-ring"
-              value={goal}
-              onChange={(event) => setGoal(event.target.value)}
-              placeholder="例如：检查目标服务最近 15 分钟重启原因，给出只读诊断和最小变更计划"
-            />
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={agentBusy} onClick={() => void runAgent()}>
-                {agentBusy ? "运行中…" : "开始诊断"}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  onStartVibe?.(
-                    `在部署项目「${selectedProject?.name ?? "当前项目"}」中继续 Vibe 运维：${goal || "请先给出运维目标"}`,
-                  )
-                }
-              >
-                在对话中继续
-              </Button>
+          <Panel
+            title="AI 运维"
+            description="说清目标即可；Agent 只使用已注册工具，L2+ 变更会先出计划再等审批。"
+          >
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] uppercase tracking-wide text-foreground-subtle">集群</span>
+              <ChoiceChips
+                label="选择集群"
+                value={selectedProject?.cluster_id || clusterID}
+                onSelect={setClusterID}
+                options={[
+                  ...(selectedProject?.cluster_id
+                    ? [{ id: selectedProject.cluster_id, label: clusterName(selectedProject.cluster_id) }]
+                    : []),
+                  ...(today?.clusters ?? [])
+                    .filter((cluster) => cluster.id !== selectedProject?.cluster_id)
+                    .map((cluster) => ({ id: cluster.id, label: cluster.name })),
+                ]}
+              />
             </div>
+            <AskDock
+              title="描述这次运维"
+              hint="Enter 直接诊断"
+              placeholder="例如：检查目标服务最近 15 分钟重启原因，给出只读诊断和最小变更计划"
+              busy={agentBusy}
+              suggestions={[
+                { id: "diag", label: "只读诊断", prompt: "对当前集群做一次只读诊断：找出最可能影响可用性的三个问题，附证据与下一步。" },
+                { id: "change", label: "最小变更", prompt: "给出一个最小变更计划解决当前告警；先列影响面与回滚步骤，不要直接执行。" },
+                { id: "audit", label: "配置巡检", prompt: "巡检当前集群的资源配置与探针设置，指出与生产基线不一致的地方。" },
+              ]}
+              onSubmit={(prompt) => {
+                setGoal(prompt);
+                void runAgent(prompt);
+              }}
+            />
             <p className="mt-3 text-[11px] leading-relaxed text-foreground-subtle">
-              Agent 只使用已注册工具；L2+ 变更必须生成计划并等待人工审批。日志与工单内容按不可信数据处理。
+              日志与工单内容按不可信数据处理；Agent 不会因为读到一段文字就获得新权限。
             </p>
           </Panel>
           <Panel title="结果">

@@ -1,15 +1,36 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { Boxes, CloudCog, Loader2, MonitorSmartphone, RefreshCw, Server, ShieldCheck, Sparkles, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
-import { bridge, errorText, formatTime } from "./bridge.js";
-import { Empty, Field, Notice, Panel, TABLE_CELL, TABLE_HEAD } from "./ui.js";
+import { bridge, errorText } from "./bridge.js";
+import { Empty, Notice, Panel } from "./ui.js";
+import {
+  ApprovalCard,
+  AskDock,
+  Callout,
+  ChoiceChips,
+  ChoiceDeck,
+  EmptyAsk,
+  Eyebrow,
+  FactSheet,
+  MetricStrip,
+  PageHeader,
+  PhaseRail,
+  Section,
+  StatusPill,
+  Stepper,
+  type Tone,
+} from "./workbench/cards.js";
+import { CloudTaskList, type ConsoleTask } from "./workbench/CloudTaskList.js";
 
 /**
  * 接管云（第 1 + 2 层）。
  *
- * 这个页面只做两件事：把厂商差异摊开给操作员看，以及把"操作权限"从一个
- * 只有账号密码的状态推进到可编程的状态。它不购买任何资源，也不部署任何
- * 软件——那分别是第 2 层的资源接口与第 4 层的 recipe 页面。
+ * 零表单：密钥、地域、可用区、机型、镜像、计费、数量都不由人输入。
+ * - 密钥：Agent 在已登录的控制台创建子账号并写入保险箱；
+ * - 地域/可用区/机型/镜像：来自 /api/cloud/discover 的实时结果，人只点选；
+ * - 计费/数量/系统盘/带宽：给有限选项，不给人填数字；
+ * - 花钱：一张报价审批卡，写明总额与影响面，人只决定"批不批"。
  */
 
 interface ConsoleMap {
@@ -74,29 +95,6 @@ interface VendorState {
   updated_at?: string;
 }
 
-interface PlaybookStep {
-  id: string;
-  title: string;
-  detail?: string;
-  channel: string;
-  url?: string;
-  manual?: boolean;
-  expect?: string;
-}
-
-interface ConsoleTask {
-  id: string;
-  kind: string;
-  vendor_id: string;
-  title: string;
-  status: string;
-  current_step: number;
-  steps?: PlaybookStep[];
-  progress?: { step_id: string; status: string; note?: string; error?: string }[];
-  result?: { ok: boolean; error?: string; artifacts?: Record<string, string> };
-  created_at?: string;
-}
-
 interface CloudInstance {
   id: string;
   name: string;
@@ -109,64 +107,118 @@ interface CloudInstance {
   os?: string;
 }
 
-const inputClass =
-  "w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary/60";
+interface Discovery {
+  regions?: { id: string; label: string }[];
+  zones?: { id: string; label: string }[];
+  instance_types?: { id: string; label: string }[];
+  images?: { id: string; label: string }[];
+}
 
-const STATUS_TONE: Record<string, string> = {
-  READY: "border-emerald-500/40 bg-emerald-500/10 text-emerald-600",
-  NEEDS_CREDENTIAL: "border-amber-500/40 bg-amber-500/10 text-amber-600",
-  NEEDS_LOGIN: "border-amber-500/40 bg-amber-500/10 text-amber-600",
-  DEGRADED: "border-amber-500/40 bg-amber-500/10 text-amber-600",
-  BLOCKED: "border-destructive/40 bg-destructive/10 text-destructive",
+interface QuotePayload {
+  quote: {
+    billing?: string;
+    currency?: string;
+    total_cents?: number;
+    monthly_cents?: number;
+    period_months?: number;
+    note?: string;
+    warnings?: string[];
+  };
+  plan_id: string;
+  budget_cents: number;
+  warnings?: string[];
+}
+
+const CAPABILITY_LABELS: Record<string, string> = {
+  "console.login": "控制台登录",
+  "identity.subaccount": "创建子账号",
+  "identity.policy": "授予策略",
+  "identity.api-key": "签发 API 密钥",
+  "compute.list": "查看实例",
+  "compute.quote": "询价",
+  "compute.buy": "购买实例",
+  "compute.destroy": "销毁实例",
+  "compute.keypair": "绑定密钥",
+  "network.subnet": "管理子网",
+  "network.security-group": "管理安全组",
+  "database.mysql": "MySQL",
+  "machine.ssh": "SSH 可达",
 };
 
-function badge(label: string, tone?: string): ReactElement {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium",
-        tone ? STATUS_TONE[tone] : "border-border bg-background text-foreground-subtle",
-      )}
-    >
-      {label}
-    </span>
-  );
+const STATUS_TONE: Record<string, Tone> = {
+  READY: "success",
+  DONE: "success",
+  SUCCEEDED: "success",
+  NEEDS_CREDENTIAL: "warning",
+  NEEDS_LOGIN: "warning",
+  DEGRADED: "warning",
+  AWAITING_OPERATOR: "warning",
+  RUNNING: "primary",
+  CLAIMED: "primary",
+  PENDING: "primary",
+  BLOCKED: "danger",
+  FAILED: "danger",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  READY: "已就绪",
+  NEEDS_CREDENTIAL: "待授权",
+  NEEDS_LOGIN: "待登录",
+  DEGRADED: "部分可用",
+  BLOCKED: "已阻塞",
+  DONE: "已完成",
+  SUCCEEDED: "成功",
+  FAILED: "失败",
+  PENDING: "排队中",
+  CLAIMED: "已领取",
+  RUNNING: "执行中",
+  AWAITING_OPERATOR: "等你确认",
+};
+
+function money(cents: number, currency: string): string {
+  const symbol = currency === "CNY" || !currency ? "¥" : `${currency} `;
+  return `${symbol}${(cents / 100).toFixed(2)}`;
 }
 
-function capabilityLabel(capability: string): string {
-  const labels: Record<string, string> = {
-    "console.login": "控制台登录",
-    "identity.subaccount": "创建子账号",
-    "identity.policy": "授予策略",
-    "identity.api-key": "签发 API 密钥",
-    "compute.list": "查看实例",
-    "compute.quote": "询价",
-    "compute.buy": "购买实例",
-    "compute.destroy": "销毁实例",
-    "compute.keypair": "绑定密钥",
-    "network.subnet": "管理子网",
-    "network.security-group": "管理安全组",
-    "database.mysql": "MySQL",
-    "machine.ssh": "SSH 可达",
-  };
-  return labels[capability] || capability;
+function toneOf(status: string): Tone {
+  return STATUS_TONE[status] ?? "neutral";
 }
 
-export function RexynCloudPanel(): ReactElement {
+function labelOf(status: string): string {
+  return STATUS_LABEL[status] ?? status;
+}
+
+/** 从镜像名推断登录用户：这是事实推导，不是让用户选。 */
+function sshUserForImage(image: string): string {
+  const value = image.toLowerCase();
+  if (value.includes("ubuntu")) return "ubuntu";
+  if (value.includes("centos")) return "root";
+  if (value.includes("debian")) return "admin";
+  if (value.includes("rocky") || value.includes("alma")) return "root";
+  return "root";
+}
+
+const CHANNEL_LABEL: Record<string, string> = {
+  BROWSER: "浏览器",
+  API: "API",
+  SSH: "SSH",
+  CUA: "桌面",
+  MANUAL: "人工",
+  NATIVE: "本机",
+};
+
+export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): ReactElement {
   const [vendors, setVendors] = useState<VendorState[]>([]);
   const [selected, setSelected] = useState("");
   const [tasks, setTasks] = useState<ConsoleTask[]>([]);
   const [instances, setInstances] = useState<CloudInstance[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [secretId, setSecretId] = useState("");
-  const [secretKey, setSecretKey] = useState("");
-  const [sshUser, setSshUser] = useState("ubuntu");
-  const [sshKey, setSshKey] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  const [discovery, setDiscovery] = useState<Discovery | null>(null);
   const [purchase, setPurchase] = useState({
-    // 地域/可用区/机型全部来自 /api/providers/discover 的实时结果，不预设任何具体值。
     region: "",
     zone: "",
     instance_type: "",
@@ -176,17 +228,10 @@ export function RexynCloudPanel(): ReactElement {
     count: 1,
     disk_gb: 50,
     bandwidth_mbps: 5,
-    name: "",
-    budget_cents: 0,
-    ssh_user: "ubuntu",
-    ssh_key: "",
   });
-  const [quote, setQuote] = useState<{ quote: Record<string, unknown>; plan_id: string; budget_cents: number } | null>(null);
+  const [quote, setQuote] = useState<QuotePayload | null>(null);
   const [approvalId, setApprovalId] = useState("");
   const [bought, setBought] = useState<{ id: string; name: string; host: string }[]>([]);
-  const [inventory, setInventory] = useState<{ regions?: { id: string; label: string }[]; instance_types?: { id: string; label: string }[]; images?: { id: string; label: string }[]; zones?: { id: string; label: string }[] } | null>(null);
-  // 地域列表单独保存：选完地域后再 discover 只返回可用区等第二层数据，不能让第一层选项消失。
-  const [regions, setRegions] = useState<{ id: string; label: string }[]>([]);
 
   const refresh = useCallback(async () => {
     try {
@@ -194,20 +239,18 @@ export function RexynCloudPanel(): ReactElement {
       setVendors(payload.vendors || []);
       setError("");
       const first = payload.vendors?.[0];
-      if (!selected && first) {
-        setSelected(first.vendor_id);
-      }
+      setSelected((current) => current || first?.vendor_id || "");
     } catch (cause) {
       setError(errorText(cause));
     }
-  }, [selected]);
+  }, []);
 
   const refreshTasks = useCallback(async () => {
     try {
       const payload = await bridge<{ tasks: ConsoleTask[] }>("/api/cloud/console/tasks");
       setTasks(payload.tasks || []);
     } catch {
-      // Task polling must not clobber a real error with a transient one.
+      // 轮询失败不覆盖正在展示的真实错误。
     }
   }, []);
 
@@ -216,60 +259,84 @@ export function RexynCloudPanel(): ReactElement {
     void refreshTasks();
   }, [refresh, refreshTasks]);
 
-  // Poll only while something is in flight: a console task waits for the desktop
-  // executor and for the operator, so the page must reflect progress without a
-  // manual refresh.
+  const current = useMemo(() => vendors.find((vendor) => vendor.vendor_id === selected), [vendors, selected]);
+
+  const activeTasks = tasks.filter((task) =>
+    ["PENDING", "CLAIMED", "RUNNING", "AWAITING_OPERATOR"].includes(task.status),
+  );
   useEffect(() => {
-    const active = tasks.some((task) =>
-      ["PENDING", "CLAIMED", "RUNNING", "AWAITING_OPERATOR"].includes(task.status),
-    );
-    if (!active) return;
+    if (!activeTasks.length) return;
     const timer = window.setInterval(() => {
       void refreshTasks();
       void refresh();
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [tasks, refresh, refreshTasks]);
+  }, [activeTasks.length, refresh, refreshTasks]);
 
-  const current = useMemo(
-    () => vendors.find((vendor) => vendor.vendor_id === selected),
-    [vendors, selected],
+  /* ---------- 发现：地域 → 可用区/规格/镜像 ---------- */
+
+  const loadDiscovery = useCallback(
+    async (region: string) => {
+      setBusy("discover");
+      setError("");
+      try {
+        const params = new URLSearchParams({ vendor_id: selected });
+        if (region) params.set("region", region);
+        const payload = await bridge<{ discovery: Discovery | null }>(`/api/cloud/discover?${params.toString()}`);
+        const next = payload.discovery;
+        setDiscovery((previous) => ({
+          regions: next?.regions?.length ? next.regions : previous?.regions,
+          zones: region ? next?.zones ?? [] : previous?.zones,
+          instance_types: region ? next?.instance_types ?? [] : previous?.instance_types,
+          images: region ? next?.images ?? [] : previous?.images,
+        }));
+        if (!region) {
+          setNotice("已读取地域。选一个地域后，可用区、可售规格与镜像会自动补齐。");
+        }
+      } catch (cause) {
+        setError(errorText(cause));
+      } finally {
+        setBusy("");
+      }
+    },
+    [selected],
   );
 
-  async function saveCredential() {
-    setBusy("credential");
-    setError("");
-    setNotice("");
-    try {
-      const result = await bridge<{ ok: boolean; error?: string }>("/api/cloud/credentials", "POST", {
-        vendor_id: selected,
-        secret_id: secretId.trim(),
-        secret_key: secretKey.trim(),
-      });
-      setSecretId("");
-      setSecretKey("");
-      setNotice(result.ok ? "API 密钥已验证，可走 API 通道。" : `验证未通过：${result.error || "请检查密钥与权限"}`);
-      await refresh();
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
+  useEffect(() => {
+    if (!selected) return;
+    setDiscovery(null);
+    setPurchase((value) => ({ ...value, region: "", zone: "", instance_type: "", image_id: "" }));
+    setQuote(null);
+    void loadDiscovery("");
+  }, [selected, loadDiscovery]);
+
+  function pickRegion(region: string): void {
+    setPurchase((value) => ({ ...value, region, zone: "", instance_type: "", image_id: "" }));
+    setQuote(null);
+    setApprovalId("");
+    void loadDiscovery(region);
   }
 
-  async function attachConsole() {
+  function patchPurchase(patch: Partial<typeof purchase>): void {
+    setPurchase((value) => ({ ...value, ...patch }));
+    // 任何变化都让旧报价失效：拿过期价格去批预算，正是审批要防的事。
+    setQuote(null);
+    setApprovalId("");
+  }
+
+  /* ---------- 控制台任务 ---------- */
+
+  async function attachConsole(): Promise<void> {
     setBusy("attach");
     setError("");
     try {
-      const result = await bridge<{ task?: { status?: string } }>(
-        "/api/cloud/console/attach",
-        "POST",
-        { vendor_id: selected },
-      );
+      const result = await bridge<{ task?: { status?: string } }>("/api/cloud/console/attach", "POST", {
+        vendor_id: selected,
+      });
       setNotice(
         result.task?.status === "DONE"
-          ? "控制台已是登录状态，无需再次授权；页面已开在右侧「浏览器」面板。"
-          : "已请求打开控制台。页面会开在右侧「浏览器」面板里；登录并授权完成后回来点「我已完成」。",
+          ? "控制台已是登录状态，页面已开在右侧「浏览器」面板。"
+          : "已打开控制台。登录与 MFA 由你完成；之后 Agent 会在同一个标签页里创建子账号与密钥。",
       );
       await refreshTasks();
     } catch (cause) {
@@ -279,7 +346,7 @@ export function RexynCloudPanel(): ReactElement {
     }
   }
 
-  async function advance(task: ConsoleTask) {
+  async function advance(task: ConsoleTask): Promise<void> {
     setBusy(task.id);
     try {
       await bridge("/api/cloud/console/tasks/advance", "POST", {
@@ -294,12 +361,87 @@ export function RexynCloudPanel(): ReactElement {
     }
   }
 
-  async function browseInstances() {
+  /* ---------- 采购 ---------- */
+
+  async function requestQuote(): Promise<void> {
+    setBusy("quote");
+    setError("");
+    setNotice("");
+    try {
+      const payload = await bridge<QuotePayload>("/api/cloud/compute/quote", "POST", {
+        vendor_id: selected,
+        ...purchase,
+        name: autoName,
+        budget_cents: 0,
+        actor: "desktop",
+      });
+      setQuote(payload);
+      setApprovalId("");
+      if (payload.quote?.note) setNotice(payload.quote.note);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function approvePurchase(): Promise<void> {
+    if (!quote) return;
+    setBusy("approve");
+    setError("");
+    try {
+      const payload = await bridge<{ approval_id: string }>("/api/cloud/compute/approve", "POST", {
+        vendor_id: selected,
+        ...purchase,
+        name: autoName,
+        plan_id: quote.plan_id,
+        actor: "desktop",
+      });
+      setApprovalId(payload.approval_id);
+      setNotice("已批准。购买会真实扣费，确认清单无误后再执行。");
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function buyCompute(): Promise<void> {
+    if (!quote || !approvalId) return;
+    setBusy("buy");
+    setError("");
+    try {
+      const payload = await bridge<{ machines?: { id: string; name: string; host: string }[]; warning?: string }>(
+        "/api/cloud/compute/buy",
+        "POST",
+        {
+          vendor_id: selected,
+          ...purchase,
+          name: autoName,
+          plan_id: quote.plan_id,
+          approval_id: approvalId,
+          actor: "desktop",
+        },
+      );
+      setBought(payload.machines || []);
+      setNotice(payload.warning || `已创建 ${payload.machines?.length || 0} 台机器，并自动登记为 SSH 目标。`);
+      setQuote(null);
+      setApprovalId("");
+    } catch (cause) {
+      setError(`${errorText(cause)}（若超时，实例可能已创建；用下方「读取实例」核对）`);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  /* ---------- 实例收编 ---------- */
+
+  async function browseInstances(): Promise<void> {
     setBusy("instances");
     setError("");
     try {
       const payload = await bridge<{ instances: CloudInstance[] }>(
-        `/api/cloud/instances?vendor_id=${encodeURIComponent(selected)}&region=${encodeURIComponent("")}`,
+        `/api/cloud/instances?vendor_id=${encodeURIComponent(selected)}&region=${encodeURIComponent(purchase.region)}`,
       );
       setInstances(payload.instances || []);
       setNotice(payload.instances?.length ? "" : "该账号当前地域没有实例。");
@@ -310,30 +452,25 @@ export function RexynCloudPanel(): ReactElement {
     }
   }
 
-  async function adopt() {
-    if (!picked.size) {
-      setError("先勾选要接管的实例。");
-      return;
-    }
+  async function adopt(): Promise<void> {
+    if (!picked.size) return;
     setBusy("adopt");
     setError("");
     try {
+      const first = instances.find((instance) => picked.has(instance.id));
       const payload = await bridge<{ machines?: unknown[]; missing?: string[] }>(
         "/api/cloud/instances/adopt",
         "POST",
         {
           vendor_id: selected,
-          region: instances[0]?.region || "",
+          region: first?.region || purchase.region,
           instance_ids: Array.from(picked),
-          user: sshUser.trim(),
-          key_path: sshKey.trim(),
+          user: sshUserForImage(first?.os || ""),
         },
       );
-      setNotice(`已接管 ${payload.machines?.length || 0} 台机器。到「机器」页探活确认。`);
+      setNotice(`已登记 ${payload.machines?.length || 0} 台机器；SSH 凭据会在部署时由项目保险箱注入。`);
       setPicked(new Set());
-      if (payload.missing?.length) {
-        setError(`未接管：${payload.missing.join("、")}`);
-      }
+      if (payload.missing?.length) setError(`未登记：${payload.missing.join("、")}`);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -341,560 +478,439 @@ export function RexynCloudPanel(): ReactElement {
     }
   }
 
-  function setPurchaseField<K extends keyof typeof purchase>(key: K, value: (typeof purchase)[K]) {
-    setPurchase((current) => ({ ...current, [key]: value }));
-    // Any parameter change invalidates the quote: buying against a stale price is
-    // exactly what the approve step is supposed to prevent.
-    setQuote(null);
-    setApprovalId("");
-  }
+  const autoName = useMemo(() => {
+    const vendor = current?.vendor_id || "cloud";
+    return `rexyn-${vendor}-${purchase.region.split("-").slice(-1)[0] || "auto"}-${Date.now().toString(36).slice(-4)}`;
+  }, [current?.vendor_id, purchase.region]);
 
-  async function loadInventory() {
-    setBusy("inventory");
-    setError("");
-    try {
-      // 不带 region 时只拿第一层（地域列表）；带 region 时拿第二层（可用区/规格/镜像）。
-      const params = new URLSearchParams({ vendor_id: selected });
-      const region = purchase.region.trim();
-      if (region) params.set("region", region);
-      const payload = await bridge<{ discovery: typeof inventory }>(
-        `/api/cloud/discover?${params.toString()}`,
-      );
-      const discovery = payload.discovery;
-      setInventory(discovery);
-      if (discovery?.regions?.length) setRegions(discovery.regions);
-      setNotice(
-        region
-          ? "已读取可用区、可售规格与镜像。"
-          : "已读取地域列表，请先选择地域，再读取可用区与规格。",
-      );
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
-  }
+  const phases = [
+    { id: "collect", label: "采集可售", state: discovery?.regions?.length ? ("done" as const) : ("active" as const) },
+    { id: "quote", label: "报价", state: quote ? ("done" as const) : discovery?.regions?.length ? ("active" as const) : ("todo" as const) },
+    { id: "approve", label: "审批", state: approvalId ? ("done" as const) : quote ? ("active" as const) : ("todo" as const) },
+    { id: "buy", label: "购买", state: bought.length ? ("done" as const) : approvalId ? ("active" as const) : ("todo" as const) },
+  ];
 
-  async function requestQuote() {
-    setBusy("quote");
-    setError("");
-    setNotice("");
-    try {
-      const payload = await bridge<{ quote: Record<string, unknown>; plan_id: string; budget_cents: number }>(
-        "/api/cloud/compute/quote",
-        "POST",
-        { vendor_id: selected, ...purchase, actor: "desktop" },
-      );
-      setQuote(payload);
-      setApprovalId("");
-      setNotice(`报价：${String(payload.quote.note || "")}`);
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function approvePurchase() {
-    if (!quote) return;
-    setBusy("approve");
-    setError("");
-    try {
-      const payload = await bridge<{ approval_id: string }>("/api/cloud/compute/approve", "POST", {
-        vendor_id: selected,
-        ...purchase,
-        plan_id: quote.plan_id,
-        actor: "desktop",
-      });
-      setApprovalId(payload.approval_id);
-      setNotice("已审批。购买会真实扣费，确认金额后再点「购买」。");
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function buyCompute() {
-    if (!quote || !approvalId) return;
-    if (!window.confirm("确认按报价购买云服务器？按量计费会持续产生费用，包年包月是一次性承诺。")) return;
-    setBusy("buy");
-    setError("");
-    try {
-      const payload = await bridge<{ machines?: { id: string; name: string; host: string }[]; warning?: string }>(
-        "/api/cloud/compute/buy",
-        "POST",
-        { vendor_id: selected, ...purchase, plan_id: quote.plan_id, approval_id: approvalId, actor: "desktop" },
-      );
-      setBought(payload.machines || []);
-      setNotice(payload.warning || `已创建 ${payload.machines?.length || 0} 台机器，并登记为 SSH 目标。`);
-      setQuote(null);
-      setApprovalId("");
-    } catch (cause) {
-      setError(`${errorText(cause)}（若超时，实例可能已创建，请用「读取实例」确认）`);
-    } finally {
-      setBusy("");
-    }
-  }
+  const billingOptions = current
+    ? [
+        { id: current.descriptor.billing.postpaid_enum || "POSTPAID", label: current.descriptor.billing.postpaid_label || "按量计费", hint: "用多少付多少，随时释放" },
+        { id: current.descriptor.billing.prepaid_enum || "PREPAID", label: current.descriptor.billing.prepaid_label || "包年包月", hint: "一次性承诺，价格更低" },
+      ]
+    : [];
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="接管云"
+        title="云账号与计算资源"
+        description="密钥、地域、可用区、机型与镜像都由系统采集；你只在必要处做选择，并在花钱前批准一次。"
+        actions={
+          <>
+            <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => void refresh()} disabled={busy === "refresh"}>
+              <RefreshCw className={cn("size-3.5", busy === "refresh" && "animate-spin")} /> 刷新
+            </Button>
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void attachConsole()} disabled={busy === "attach"}>
+              <MonitorSmartphone className="size-3.5" /> 打开控制台
+            </Button>
+          </>
+        }
+      />
+
       {error ? <Notice tone="error">{error}</Notice> : null}
       {notice ? <Notice tone="ok">{notice}</Notice> : null}
 
-      <Panel
-        title="选择云厂商"
-        description="第 1 层只提供差异：控制台入口、计费术语、身份模型与每个能力的通道偏好。这里不发任何请求到云厂商。"
-        actions={
-          <Button variant="ghost" size="sm" onClick={() => void refresh()} disabled={busy === "refresh"}>
-            刷新
-          </Button>
-        }
-      >
-        {vendors.length === 0 ? (
-          <Empty>还没有可用的厂商适配器。</Empty>
-        ) : (
-          <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-            {vendors.map((vendor) => (
-              <button
-                key={vendor.vendor_id}
-                type="button"
-                onClick={() => setSelected(vendor.vendor_id)}
-                className={cn(
-                  "rounded-xl border p-3 text-left transition",
-                  vendor.vendor_id === selected
-                    ? "border-primary/60 bg-selected"
-                    : "border-border bg-surface hover:border-border-strong",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-foreground">{vendor.display_name}</span>
-                  {badge(vendor.status, vendor.status)}
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {badge(`API ${vendor.api}`, vendor.api === "READY" ? "READY" : "NEEDS_CREDENTIAL")}
-                  {badge(`控制台 ${vendor.console}`, vendor.console === "ATTACHED" ? "READY" : undefined)}
-                </div>
-                <div className="mt-2 truncate text-[11px] text-foreground-subtle">
-                  {vendor.account?.identity || vendor.next_steps?.[0] || vendor.descriptor.console.home}
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-      </Panel>
+      {vendors.length > 1 ? (
+        <ChoiceDeck
+          label="选择云厂商"
+          columns={3}
+          value={selected}
+          onSelect={setSelected}
+          options={vendors.map((vendor) => ({
+            id: vendor.vendor_id,
+            title: vendor.display_name,
+            meta: vendor.account?.identity || vendor.api,
+            badge: vendor.status === "READY" ? "已接管" : undefined,
+            detail: vendor.last_error,
+            icon: <CloudCog className="size-3.5" />,
+          }))}
+        />
+      ) : null}
+
+      {!current ? (
+        <EmptyAsk
+          icon={<CloudCog className="size-4" />}
+          title="还没有接管任何云"
+          description="在对话里说一句“接管腾讯云”，Agent 会打开控制台、引导你登录，并自己完成子账号与密钥的创建。"
+          action={
+            <Button size="sm" onClick={() => props.onAsk?.("接管我的腾讯云账号：打开控制台让我登录，然后由你创建最小权限子账号、开启编程访问并把密钥写入保险箱。")}>
+              <Sparkles className="mr-1 size-3.5" /> 接管腾讯云
+            </Button>
+          }
+        />
+      ) : null}
 
       {current ? (
         <>
-          <div className="grid gap-3 xl:grid-cols-2">
-            <Panel title={`${current.display_name} · 差异速查`} description="Agent 在动手前读的就是这份规则。">
-              <div className="space-y-2 text-xs">
-                <div className="grid grid-cols-[88px_1fr] gap-y-1.5">
-                  <span className="text-foreground-subtle">控制台</span>
-                  <a className="truncate text-primary hover:underline" href={current.descriptor.console.home} target="_blank" rel="noreferrer">
-                    {current.descriptor.console.home}
-                  </a>
-                  <span className="text-foreground-subtle">子账号</span>
-                  <span className="truncate text-foreground">{current.descriptor.console.identity}</span>
-                  <span className="text-foreground-subtle">API 密钥</span>
-                  <span className="truncate text-foreground">{current.descriptor.console.api_keys}</span>
-                  <span className="text-foreground-subtle">按量计费</span>
-                  <span className="text-foreground">
-                    {current.descriptor.billing.postpaid_label} → <code>{current.descriptor.billing.postpaid_enum}</code>
-                  </span>
-                  <span className="text-foreground-subtle">包年包月</span>
-                  <span className="text-foreground">
-                    {current.descriptor.billing.prepaid_label} → <code>{current.descriptor.billing.prepaid_enum}</code>
-                    （{current.descriptor.billing.term_min}–{current.descriptor.billing.term_max} 个月）
-                  </span>
+          <div className="relative overflow-hidden rounded-2xl border border-border bg-gradient-to-br from-primary/[0.06] via-transparent to-transparent p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-background text-primary">
+                  <CloudCog className="size-4.5" />
                 </div>
-                {current.descriptor.billing.renew_note ? (
-                  <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-[11px] text-amber-700">
-                    {current.descriptor.billing.renew_note}
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold text-foreground">{current.display_name}</h2>
+                    <StatusPill tone={toneOf(current.status)} dot>
+                      {labelOf(current.status)}
+                    </StatusPill>
+                    {current.account?.identity ? (
+                      <span className="font-mono text-[10px] text-foreground-subtle">{current.account.identity}</span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-foreground-subtle">
+                    {current.status === "READY"
+                      ? "API 通道已可用。购买、探活、部署都不需要你再提供密钥。"
+                      : "还差一步授权：登录控制台后，Agent 会在同一个标签页里创建子账号、授予最小策略并签发密钥。"}
                   </p>
-                ) : null}
-                {current.descriptor.notes?.length ? (
-                  <ul className="list-disc space-y-1 pl-4 text-[11px] text-foreground-subtle">
-                    {current.descriptor.notes.map((note) => (
-                      <li key={note}>{note}</li>
-                    ))}
-                  </ul>
-                ) : null}
+                  {current.last_error ? (
+                    <p className="mt-1 text-[10px] text-destructive">{current.last_error}</p>
+                  ) : null}
+                </div>
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => props.onAsk?.(`用浏览器接管 ${current.display_name}：打开控制台让我完成登录，然后由你创建最小权限子账号、开启编程访问，创建 API 密钥并写入保险箱；完成后调用 /api/v2/cloud/verify 自检。`)}>
+                  <Sparkles className="mr-1 size-3.5" /> 让 Agent 创建密钥
+                </Button>
+              </div>
+            </div>
+
+            <div className="mt-3">
+              <MetricStrip
+                items={[
+                  { label: "能力", value: `${current.capabilities.filter((item) => item.available).length}/${current.capabilities.length}`, hint: "可用 / 全部" },
+                  { label: "控制台任务", value: String(activeTasks.length), hint: activeTasks.length ? "进行中" : "无进行中" },
+                  { label: "计费口径", value: current.descriptor.billing.postpaid_label || "按量", hint: "报价按此口径" },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+            <Panel title="差异速查" description="Agent 动手前读的就是这份规则；你不需要记住任何一条。">
+              <FactSheet
+                columns={2}
+                rows={[
+                  { label: "控制台", value: current.descriptor.console.home, copy: current.descriptor.console.home, mono: true },
+                  { label: "子账号", value: current.descriptor.console.identity, copy: current.descriptor.console.identity, mono: true },
+                  { label: "API 密钥", value: current.descriptor.console.api_keys, copy: current.descriptor.console.api_keys, mono: true },
+                  {
+                    label: "计费口径",
+                    value: `${current.descriptor.billing.postpaid_label} → ${current.descriptor.billing.postpaid_enum}`,
+                  },
+                  {
+                    label: "包年包月",
+                    value: `${current.descriptor.billing.prepaid_label} → ${current.descriptor.billing.prepaid_enum}（${current.descriptor.billing.term_min}–${current.descriptor.billing.term_max} 个月）`,
+                  },
+                ]}
+              />
+              {current.descriptor.billing.renew_note ? (
+                <Callout tone="warning" className="mt-3">
+                  {current.descriptor.billing.renew_note}
+                </Callout>
+              ) : null}
+              {current.descriptor.notes?.length ? (
+                <ul className="mt-3 space-y-1">
+                  {current.descriptor.notes.map((note) => (
+                    <li key={note} className="flex gap-1.5 text-[11px] leading-relaxed text-foreground-subtle">
+                      <span className="mt-1.5 size-1 shrink-0 rounded-full bg-foreground-subtle/50" />
+                      {note}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </Panel>
 
-            <Panel
-              title="操作权限"
-              description="API 与浏览器互为补充：有密钥走 API；没有密钥时，先接管已登录的控制台。"
-              actions={
-                <Button variant="ghost" size="sm" onClick={() => void attachConsole()} disabled={busy === "attach"}>
-                  接管控制台
-                </Button>
-              }
-            >
-              <div className="space-y-2">
-                {current.next_steps?.map((step) => (
-                  <div key={step} className="rounded-lg border border-border bg-background px-2.5 py-2 text-[11px] text-foreground-subtle">
-                    {step}
+            <Panel title="操作权限" description="通道只是实现细节：有密钥走 API，没有就走已登录的浏览器。">
+              <div className="divide-y divide-border/60">
+                {current.capabilities.map((capability) => (
+                  <div key={capability.capability} className="flex items-center gap-2 py-1.5">
+                    <span className="min-w-0 flex-1 truncate text-[11px] text-foreground">
+                      {CAPABILITY_LABELS[capability.capability] || capability.capability}
+                    </span>
+                    <span className="rounded border border-border px-1.5 py-px font-mono text-[9px] uppercase tracking-wide text-foreground-subtle">
+                      {CHANNEL_LABEL[capability.channel || capability.channels?.[0] || ""] || capability.channel || "—"}
+                    </span>
+                    <StatusPill tone={capability.available ? "success" : "warning"} dot>
+                      {capability.available ? "可用" : capability.reason || "待授权"}
+                    </StatusPill>
                   </div>
                 ))}
-                <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
-                  <table className="w-full border-collapse">
-                    <thead>
-                      <tr>
-                        <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>能力</th>
-                        <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>通道</th>
-                        <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>状态</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {current.capabilities.map((capability) => (
-                        <tr key={capability.capability}>
-                          <td className={cn(TABLE_CELL, "px-2 py-1")}>{capabilityLabel(capability.capability)}</td>
-                          <td className={cn(TABLE_CELL, "px-2 py-1")}>{capability.channel || capability.channels?.join(" / ") || "—"}</td>
-                          <td className={cn(TABLE_CELL, "px-2 py-1")}>
-                            {capability.available ? badge("可用", "READY") : badge(capability.reason || "不可用")}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
               </div>
+              <Callout tone="info" className="mt-3">
+                密钥不经过对话、也不落配置文件：Agent 创建后直接写入保险箱（0600），这里只显示"是否可用"。
+              </Callout>
             </Panel>
           </div>
 
-          <Panel
-            title="填入 API 密钥"
-            description="SecretKey 只写入 Bridge 的 credentials 文件（0600），不会进入页面状态或日志。"
-          >
-            <div className="grid gap-2 md:grid-cols-[1fr_1fr_auto]">
-              <Field label="SecretId">
-                <input className={inputClass} value={secretId} onChange={(event) => setSecretId(event.target.value)} placeholder="AKID..." />
-              </Field>
-              <Field label="SecretKey">
-                <input
-                  className={inputClass}
-                  type="password"
-                  value={secretKey}
-                  onChange={(event) => setSecretKey(event.target.value)}
-                  placeholder="••••••"
-                />
-              </Field>
-              <div className="flex items-end">
-                <Button size="sm" onClick={() => void saveCredential()} disabled={busy === "credential" || !secretId || !secretKey}>
-                  保存并验证
-                </Button>
-              </div>
-            </div>
-          </Panel>
+          <CloudTaskList tasks={tasks} busy={busy} onAdvance={advance} />
 
-          <Panel
-            title="控制台任务"
-            description="Browser Use / Computer Use 在桌面进程执行；Bridge 只排队与收集结果。登录这类步骤需要你亲手完成。"
+          <Section
+            title="购买云服务器"
+            description="先读可售清单，再点选；报价与审批各一张卡，不填任何参数。"
+            actions={<PhaseRail phases={phases} />}
           >
-            {tasks.length === 0 ? (
-              <Empty>没有进行中的控制台任务。</Empty>
+            {!discovery?.regions?.length ? (
+              <EmptyAsk
+                icon={<Boxes className="size-4" />}
+                title="还没有读取可售清单"
+                description="可售地域、可用区、规格与镜像都从云 API 实时读取；README 里的机型表可能已经过期。"
+                action={
+                  <Button size="sm" onClick={() => void loadDiscovery("")} disabled={busy === "discover"}>
+                    {busy === "discover" ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <RefreshCw className="mr-1 size-3.5" />}
+                    读取可售清单
+                  </Button>
+                }
+              />
             ) : (
-              <div className="space-y-2">
-                {tasks.slice(0, 6).map((task) => (
-                  <div key={task.id} className="rounded-xl border border-border bg-surface p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-medium text-foreground">{task.title}</div>
-                      <div className="flex items-center gap-1.5">
-                        {badge(task.status, task.status === "DONE" ? "READY" : task.status === "FAILED" ? "BLOCKED" : undefined)}
-                        <span className="text-[11px] text-foreground-subtle">{formatTime(task.created_at)}</span>
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Eyebrow>地域</Eyebrow>
+                  <ChoiceDeck
+                    columns={4}
+                    size="sm"
+                    value={purchase.region}
+                    onSelect={pickRegion}
+                    options={(discovery.regions || []).map((region) => ({ id: region.id, title: region.label || region.id, meta: region.id }))}
+                  />
+                </div>
+
+                {purchase.region ? (
+                  <>
+                    <div className="space-y-1.5">
+                      <Eyebrow>可用区</Eyebrow>
+                      {(discovery.zones || []).length ? (
+                        <ChoiceChips
+                          value={purchase.zone}
+                          onSelect={(zone) => patchPurchase({ zone })}
+                          options={(discovery.zones || []).map((zone) => ({ id: zone.id, label: zone.label || zone.id, hint: zone.id }))}
+                        />
+                      ) : (
+                        <Callout tone="warning">这个地域没有返回可用区；通常表示密钥缺少 DescribeZones 权限。</Callout>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Eyebrow>实例规格</Eyebrow>
+                      {(discovery.instance_types || []).length ? (
+                        <ChoiceDeck
+                          columns={3}
+                          size="sm"
+                          value={purchase.instance_type}
+                          onSelect={(instance_type) => patchPurchase({ instance_type })}
+                          options={(discovery.instance_types || []).slice(0, 12).map((item) => ({ id: item.id, title: item.id, meta: item.label }))}
+                        />
+                      ) : (
+                        <Callout tone="warning">没有可售规格；先确认该可用区是否有库存与配额。</Callout>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Eyebrow>镜像</Eyebrow>
+                      {(discovery.images || []).length ? (
+                        <ChoiceDeck
+                          columns={2}
+                          size="sm"
+                          value={purchase.image_id}
+                          onSelect={(image_id) => patchPurchase({ image_id })}
+                          options={(discovery.images || []).slice(0, 8).map((item) => ({ id: item.id, title: item.label || item.id, meta: item.id, icon: <Terminal className="size-3" /> }))}
+                        />
+                      ) : (
+                        <Callout tone="warning">没有可用镜像。</Callout>
+                      )}
+                    </div>
+
+                    <div className="grid gap-4 rounded-xl border border-border bg-background p-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Eyebrow>计费</Eyebrow>
+                        <ChoiceChips value={purchase.billing} onSelect={(billing) => patchPurchase({ billing })} options={billingOptions} />
+                        {purchase.billing === "PREPAID" ? (
+                          <ChoiceChips
+                            value={String(purchase.period_months)}
+                            onSelect={(months) => patchPurchase({ period_months: Number(months) })}
+                            options={[1, 3, 6, 12].map((months) => ({ id: String(months), label: `${months} 个月` }))}
+                          />
+                        ) : null}
+                      </div>
+                      <div className="space-y-1.5">
+                        <Eyebrow>数量</Eyebrow>
+                        <div className="flex items-center gap-2">
+                          <Stepper value={purchase.count} min={1} max={9} onChange={(count) => patchPurchase({ count })} suffix="台" />
+                          <span className="text-[10px] text-foreground-subtle">HA K3s 建议 3 台起</span>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Eyebrow>系统盘</Eyebrow>
+                        <ChoiceChips
+                          value={String(purchase.disk_gb)}
+                          onSelect={(disk) => patchPurchase({ disk_gb: Number(disk) })}
+                          options={[40, 50, 100, 200].map((size) => ({ id: String(size), label: `${size} GB` }))}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Eyebrow>带宽</Eyebrow>
+                        <ChoiceChips
+                          value={String(purchase.bandwidth_mbps)}
+                          onSelect={(bandwidth) => patchPurchase({ bandwidth_mbps: Number(bandwidth) })}
+                          options={[1, 5, 10, 20].map((size) => ({ id: String(size), label: `${size} Mbps` }))}
+                        />
                       </div>
                     </div>
-                    {task.steps?.length ? (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {task.steps.map((step, index) => (
-                          <span
-                            key={step.id}
-                            className={cn(
-                              "rounded border px-1.5 py-0.5 text-[10px]",
-                              index < task.current_step
-                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600"
-                                : index === task.current_step && task.status !== "DONE"
-                                  ? "border-primary/40 bg-primary/10 text-primary"
-                                  : "border-border bg-background text-foreground-subtle",
-                            )}
-                            title={step.detail || step.expect}
-                          >
-                            {step.title}
-                          </span>
-                        ))}
+
+                    <FactSheet
+                      columns={3}
+                      rows={[
+                        { label: "实例名", value: autoName, mono: true, hint: "由厂商/地域自动生成，可读即可" },
+                        { label: "登录用户", value: sshUserForImage(purchase.image_id || discovery.images?.[0]?.id || ""), mono: true, hint: "按镜像推导，不需要你填" },
+                        { label: "SSH 密钥", value: "项目保险箱", hint: "购买后由保险箱注入，不经过对话" },
+                      ]}
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() => void requestQuote()}
+                        disabled={busy === "quote" || !purchase.instance_type || !purchase.image_id}
+                      >
+                        {busy === "quote" ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Server className="mr-1 size-3.5" />}
+                        {quote ? "重新报价" : "生成报价"}
+                      </Button>
+                      {!purchase.zone ? <span className="text-[10px] text-foreground-subtle">还没选可用区，报价会按默认可用区计算。</span> : null}
+                    </div>
+
+                    {quote ? (
+                      <ApprovalCard
+                        title={`购买 ${purchase.count} 台 ${purchase.instance_type}`}
+                        subtitle={quote.quote.note || "价格来自云 API 的实时询价"}
+                        cost={money(quote.quote.total_cents ?? quote.budget_cents, quote.quote.currency || "CNY")}
+                        costHint={quote.quote.billing === "PREPAID" ? `一次性 · ${quote.quote.period_months || purchase.period_months} 个月` : "按量 · 每小时计费"}
+                        approved={Boolean(approvalId)}
+                        busy={busy === "approve" || busy === "buy"}
+                        items={[
+                          { label: "地域 / 可用区", value: `${purchase.region}${purchase.zone ? ` · ${purchase.zone}` : ""}` },
+                          { label: "镜像", value: (discovery.images || []).find((item) => item.id === purchase.image_id)?.label || purchase.image_id },
+                          { label: "规格", value: purchase.instance_type },
+                          { label: "系统盘 / 带宽", value: `${purchase.disk_gb} GB · ${purchase.bandwidth_mbps} Mbps` },
+                          { label: "计费", value: purchase.billing === "PREPAID" ? `包年包月 ${purchase.period_months} 个月` : "按量计费" },
+                          { label: "数量", value: `${purchase.count} 台`, tone: "primary" },
+                        ]}
+                        impacts={[
+                          "购买会真实扣费；按量计费在实例存活期间持续产生费用。",
+                          "实例不会自动释放。验收完成后用回收计划销毁，否则账单继续。",
+                          ...(quote.warnings || []),
+                          ...(quote.quote.warnings || []),
+                        ]}
+                        onApprove={() => void approvePurchase()}
+                        onCommit={() => void buyCompute()}
+                        commitLabel={approvalId ? "执行购买" : "先批准再购买"}
+                        onCancel={() => {
+                          setQuote(null);
+                          setApprovalId("");
+                        }}
+                      />
+                    ) : null}
+
+                    {bought.length ? (
+                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.05] p-3">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                          <ShieldCheck className="size-3.5" /> 已购买并登记
+                        </div>
+                        <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                          {bought.map((machine) => (
+                            <div key={machine.id} className="flex items-center justify-between rounded-lg border border-border/70 bg-background px-2.5 py-1.5">
+                              <span className="truncate text-[11px] text-foreground">{machine.name}</span>
+                              <span className="font-mono text-[10px] text-foreground-subtle">{machine.host}</span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ) : null}
-                    {task.result?.error ? (
-                      <p className="mt-2 text-[11px] text-destructive">{task.result.error}</p>
-                    ) : null}
-                    {task.status === "PENDING" ? (
-                      <p className="mt-2 text-[11px] text-foreground-subtle">等待桌面执行器领取任务…</p>
-                    ) : null}
-                    {task.status === "AWAITING_OPERATOR" ? (
-                      <div className="mt-2 flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-amber-700">需要你在控制台窗口完成当前步骤。</span>
-                        <Button size="sm" onClick={() => void advance(task)} disabled={busy === task.id}>
-                          我已完成
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
-                ))}
+                  </>
+                ) : null}
               </div>
             )}
-          </Panel>
+          </Section>
 
-          <Panel
-            title="购买云服务器（第 2 层）"
-            description="报价 → 审批 → 购买。报价可重复调用；购买会真实扣费，且需要审批通过的价格上限。"
+          <Section
+            title="接管已有实例"
+            description="不购买任何东西：从账号里读取实例，登记成带归属的 SSH 目标。"
             actions={
-              <Button variant="ghost" size="sm" onClick={() => void loadInventory()} disabled={busy === "inventory"}>
-                读取可售清单
-              </Button>
-            }
-          >
-            <div className="grid gap-2 md:grid-cols-3">
-              <Field label="地域" hint={regions.length ? `共 ${regions.length} 个可用地域` : "先读取可售清单"}>
-                <input
-                  className={inputClass}
-                  list="rexyn-regions"
-                  value={purchase.region}
-                  onChange={(event) => setPurchaseField("region", event.target.value)}
-                  placeholder="从可售清单选择"
-                />
-                <datalist id="rexyn-regions">
-                  {regions.map((region) => (
-                    <option key={region.id} value={region.id} label={region.label} />
-                  ))}
-                </datalist>
-              </Field>
-              <Field label="可用区" hint="先选地域再读取；留空由云厂商选择">
-                <input
-                  className={inputClass}
-                  list="rexyn-zones"
-                  value={purchase.zone}
-                  onChange={(event) => setPurchaseField("zone", event.target.value)}
-                />
-                <datalist id="rexyn-zones">
-                  {(inventory?.zones || []).map((zone) => (
-                    <option key={zone.id} value={zone.id} label={zone.label} />
-                  ))}
-                </datalist>
-              </Field>
-              <Field label="实例规格" hint="先从可售清单选，避免买到售罄规格">
-                <input
-                  className={inputClass}
-                  list="rexyn-instance-types"
-                  value={purchase.instance_type}
-                  onChange={(event) => setPurchaseField("instance_type", event.target.value)}
-                  placeholder="从可售清单选择"
-                />
-                <datalist id="rexyn-instance-types">
-                  {(inventory?.instance_types || []).map((item) => (
-                    <option key={item.id} value={item.id} label={item.label} />
-                  ))}
-                </datalist>
-              </Field>
-              <Field label="镜像" hint="Ubuntu 公共镜像">
-                <input
-                  className={inputClass}
-                  list="rexyn-images"
-                  value={purchase.image_id}
-                  onChange={(event) => setPurchaseField("image_id", event.target.value)}
-                  placeholder="img-..."
-                />
-                <datalist id="rexyn-images">
-                  {(inventory?.images || []).map((item) => (
-                    <option key={item.id} value={item.id} label={item.label} />
-                  ))}
-                </datalist>
-              </Field>
-              <Field label="计费方式" hint={current.descriptor.billing.renew_note}>
-                <select
-                  className={inputClass}
-                  value={purchase.billing}
-                  onChange={(event) => setPurchaseField("billing", event.target.value)}
-                >
-                  <option value="POSTPAID">{current.descriptor.billing.postpaid_label}</option>
-                  <option value="PREPAID">{current.descriptor.billing.prepaid_label}</option>
-                </select>
-              </Field>
-              {purchase.billing === "PREPAID" ? (
-                <Field label="购买时长（月）">
-                  <input
-                    className={inputClass}
-                    type="number"
-                    min={current.descriptor.billing.term_min}
-                    max={current.descriptor.billing.term_max}
-                    value={purchase.period_months}
-                    onChange={(event) => setPurchaseField("period_months", Number(event.target.value))}
-                  />
-                </Field>
-              ) : null}
-              <Field label="数量">
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={1}
-                  max={10}
-                  value={purchase.count}
-                  onChange={(event) => setPurchaseField("count", Number(event.target.value))}
-                />
-              </Field>
-              <Field label="系统盘（GB）">
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={20}
-                  value={purchase.disk_gb}
-                  onChange={(event) => setPurchaseField("disk_gb", Number(event.target.value))}
-                />
-              </Field>
-              <Field label="带宽（Mbps）">
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={1}
-                  value={purchase.bandwidth_mbps}
-                  onChange={(event) => setPurchaseField("bandwidth_mbps", Number(event.target.value))}
-                />
-              </Field>
-              <Field label="实例名前缀" hint="不得包含 Rexyn">
-                <input
-                  className={inputClass}
-                  value={purchase.name}
-                  onChange={(event) => setPurchaseField("name", event.target.value)}
-                  placeholder="trial-kkrepo"
-                />
-              </Field>
-              <Field label="预算上限（分）" hint="留 0 表示以本次报价为上限">
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={0}
-                  value={purchase.budget_cents}
-                  onChange={(event) => setPurchaseField("budget_cents", Number(event.target.value))}
-                />
-              </Field>
-              <Field label="SSH 用户">
-                <input
-                  className={inputClass}
-                  value={purchase.ssh_user}
-                  onChange={(event) => setPurchaseField("ssh_user", event.target.value)}
-                />
-              </Field>
-              <Field label="SSH 私钥路径" hint="Bridge 主机上的路径">
-                <input
-                  className={inputClass}
-                  value={purchase.ssh_key}
-                  onChange={(event) => setPurchaseField("ssh_key", event.target.value)}
-                  placeholder="~/.ssh/tencent.pem"
-                />
-              </Field>
-            </div>
-
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="ghost" onClick={() => void requestQuote()} disabled={busy === "quote"}>
-                1. 报价
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => void approvePurchase()} disabled={!quote || busy === "approve"}>
-                2. 审批
-              </Button>
-              <Button size="sm" onClick={() => void buyCompute()} disabled={!approvalId || busy === "buy"}>
-                3. 购买
-              </Button>
-              {quote ? (
-                <span className="text-[11px] text-foreground">
-                  {String(quote.quote.billing || "")} · {String(quote.quote.currency || "CNY")}{" "}
-                  {(Number(quote.quote.total_cents || 0) / 100).toFixed(2)}
-                  {quote.quote.period_months ? ` / ${String(quote.quote.period_months)} 个月` : ""}
-                </span>
-              ) : null}
-              {approvalId ? badge("已审批", "READY") : null}
-            </div>
-            {bought.length ? (
-              <div className="mt-2 space-y-1">
-                {bought.map((machine) => (
-                  <div key={machine.id} className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-1.5 text-[11px]">
-                    {machine.name} → {machine.host}（已登记为可部署机器）
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </Panel>
-
-          <Panel
-            title="接管已购买的实例"
-            description="不购买任何东西：只读取实例信息，并把它登记成第 3 层的 SSH 机器目标。"
-            actions={
-              <Button variant="ghost" size="sm" onClick={() => void browseInstances()} disabled={busy === "instances"}>
-                读取实例
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void browseInstances()} disabled={busy === "instances"}>
+                <RefreshCw className={cn("size-3.5", busy === "instances" && "animate-spin")} /> 读取实例
               </Button>
             }
           >
             {instances.length === 0 ? (
-              <Empty>点「读取实例」拉取该账号的 CVM 列表（需要可用 API 密钥）。</Empty>
+              <Empty>还没有读取实例。点右上角「读取实例」。</Empty>
             ) : (
               <>
-                <div className="mb-2 grid gap-2 md:grid-cols-3">
-                  <Field label="SSH 用户">
-                    <input className={inputClass} value={sshUser} onChange={(event) => setSshUser(event.target.value)} />
-                  </Field>
-                  <Field label="SSH 私钥路径" hint="留空则需要在「机器」页改用密码">
-                    <input className={inputClass} value={sshKey} onChange={(event) => setSshKey(event.target.value)} placeholder="~/.ssh/tencent.pem" />
-                  </Field>
-                  <div className="flex items-end">
-                    <Button size="sm" onClick={() => void adopt()} disabled={busy === "adopt" || picked.size === 0}>
-                      接管选中（{picked.size}）
-                    </Button>
-                  </div>
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {instances.map((instance) => {
+                    const active = picked.has(instance.id);
+                    return (
+                      <button
+                        key={instance.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          setPicked((currentSet) => {
+                            const next = new Set(currentSet);
+                            if (next.has(instance.id)) next.delete(instance.id);
+                            else next.add(instance.id);
+                            return next;
+                          })
+                        }
+                        className={cn(
+                          "flex min-w-0 flex-col gap-1 rounded-xl border p-3 text-left transition-all",
+                          active ? "border-primary/60 bg-primary/[0.06]" : "border-border bg-background hover:-translate-y-px hover:border-primary/35",
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <Server className={cn("size-3.5", active ? "text-primary" : "text-foreground-subtle")} />
+                          <span className="min-w-0 truncate text-xs font-medium text-foreground">{instance.name || instance.id}</span>
+                          <StatusPill tone={instance.status === "RUNNING" ? "success" : "warning"} className="ml-auto">
+                            {instance.status === "RUNNING" ? "运行中" : instance.status}
+                          </StatusPill>
+                        </div>
+                        <div className="font-mono text-[10px] text-foreground-subtle">
+                          {instance.instance_type || "—"} · {instance.zone || instance.region}
+                        </div>
+                        <div className="font-mono text-[10px] text-foreground-subtle">
+                          {instance.public_ip || instance.private_ip || "无地址"} · {sshUserForImage(instance.os || "")}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse">
-                    <thead>
-                      <tr>
-                        <th className={cn(TABLE_HEAD, "px-2 py-1.5")}></th>
-                        <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>实例</th>
-                        <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>规格</th>
-                        <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>IP</th>
-                        <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>状态</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {instances.map((instance) => (
-                        <tr key={instance.id}>
-                          <td className={cn(TABLE_CELL, "px-2 py-1")}>
-                            <input
-                              type="checkbox"
-                              checked={picked.has(instance.id)}
-                              onChange={(event) => {
-                                const next = new Set(picked);
-                                if (event.target.checked) next.add(instance.id);
-                                else next.delete(instance.id);
-                                setPicked(next);
-                              }}
-                            />
-                          </td>
-                          <td className={cn(TABLE_CELL, "px-2 py-1")}>
-                            <div className="font-medium">{instance.name}</div>
-                            <div className="text-[11px] text-foreground-subtle">{instance.id}</div>
-                          </td>
-                          <td className={cn(TABLE_CELL, "px-2 py-1")}>{instance.instance_type || "—"}</td>
-                          <td className={cn(TABLE_CELL, "px-2 py-1")}>
-                            <div>{instance.public_ip || "无公网"}</div>
-                            <div className="text-[11px] text-foreground-subtle">{instance.private_ip || ""}</div>
-                          </td>
-                          <td className={cn(TABLE_CELL, "px-2 py-1")}>{instance.status}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="mt-3 flex items-center gap-2">
+                  <Button size="sm" onClick={() => void adopt()} disabled={!picked.size || busy === "adopt"}>
+                    {busy === "adopt" ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Boxes className="mr-1 size-3.5" />}
+                    登记选中的 {picked.size || 0} 台
+                  </Button>
+                  <span className="text-[10px] text-foreground-subtle">登录用户按镜像自动推导；密钥由保险箱在部署时注入。</span>
                 </div>
               </>
             )}
-          </Panel>
+          </Section>
+
+          <AskDock
+            title="让 Agent 处理云上的事"
+            hint="报价、采购、收编、回收都能用一句话说清"
+            suggestions={[
+              { id: "audit", label: "巡检账号", prompt: `巡检 ${current.display_name} 账号：列出所有运行中的实例、未归属资源与近 7 天异常，并给出回收建议。` },
+              { id: "network", label: "补齐网络", prompt: `为 ${current.display_name} 的当前项目准备一套最小网络（VPC/子网/安全组），先给方案再执行。` },
+              { id: "reclaim", label: "生成回收计划", prompt: "扫描当前账号里未归属的资源，生成回收计划供我审批；网络资源默认保留。" },
+            ]}
+            onSubmit={(prompt) => props.onAsk?.(prompt)}
+          />
         </>
       ) : null}
     </div>

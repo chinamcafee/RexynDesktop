@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog.js";
 import { Input } from "@/components/ui/input.js";
+import { ChoiceChips } from "./workbench/cards.js";
 import { cn } from "@/components/lib/utils.js";
 import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { bridge, errorText, formatBytes, formatTime } from "./bridge.js";
@@ -1891,19 +1892,18 @@ function PromoteDialog(props: {
               还没有部署项目。先在「RexynOps → 项目」创建项目，再回来认领这些凭据。
             </Notice>
           ) : (
-            <Field label="目标项目" hint="迁移后可以在该项目的「凭据保险箱」视图里看到这些条目。">
-              <select
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-foreground-subtle">目标项目（点选，不填写）</div>
+              <ChoiceChips
+                label="目标项目"
                 value={selected}
-                onChange={(event) => setSelected(event.target.value)}
-                className="h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground"
-              >
-                {props.projects.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {projectLabel(item)}
-                  </option>
-                ))}
-              </select>
-            </Field>
+                onSelect={setSelected}
+                options={props.projects.map((item) => ({ id: item.id, label: projectLabel(item) }))}
+              />
+              <p className="text-[10px] text-foreground-subtle">
+                迁移后可以在该项目的「凭据保险箱」视图里看到这些条目。
+              </p>
+            </div>
           )}
         </div>
 

@@ -2,7 +2,15 @@ import { useCallback, useEffect, useMemo, useState, type ReactElement } from "re
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "./bridge.js";
-import { Empty, Field, Notice, Panel, TABLE_CELL, TABLE_HEAD } from "./ui.js";
+import { Empty, Notice, Panel, TABLE_CELL, TABLE_HEAD } from "./ui.js";
+import {
+  Callout,
+  ChoiceDeck,
+  Eyebrow,
+  FactSheet,
+  PhaseRail,
+  type Fact,
+} from "./workbench/cards.js";
 
 /**
  * 部署应用（第 4 层）。
@@ -91,9 +99,6 @@ interface Deployment {
   updated_at?: string;
 }
 
-const inputClass =
-  "w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary/60";
-
 const STATE_TONE: Record<string, string> = {
   SUCCEEDED: "border-emerald-500/40 bg-emerald-500/10 text-emerald-600",
   RUNNING: "border-primary/40 bg-primary/10 text-primary",
@@ -125,7 +130,14 @@ function badge(label: string, tone?: string): ReactElement {
   );
 }
 
-export function RexynAppDeployPanel(): ReactElement {
+/** 需要人记住的密钥由系统生成，而不是让人想一个再填进来。 */
+function generateSecret(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (value) => value.toString(36).padStart(2, "0")).join("").slice(0, 24);
+}
+
+export function RexynAppDeployPanel(props: { onAsk?: (prompt: string) => void } = {}): ReactElement {
   const [recipes, setRecipes] = useState<RecipeDescriptor[]>([]);
   const [machines, setMachines] = useState<MachineTarget[]>([]);
   const [deployments, setDeployments] = useState<Deployment[]>([]);
@@ -160,18 +172,24 @@ export function RexynAppDeployPanel(): ReactElement {
     void refreshLists();
   }, [refreshLists]);
 
-  // Recipe change resets the form to that recipe's declared defaults. Keeping
-  // stale values would silently send inputs the new recipe never declared.
+  // Recipe change resets values to that recipe's declared defaults. Secrets are
+  // generated here, never typed by the operator: a password is a value the
+  // system can produce, not a question it should ask.
   useEffect(() => {
     if (!recipe) return;
     const next: Record<string, string> = {};
     for (const field of recipe.inputs) {
-      next[field.key] = field.default || "";
+      if (field.secret && !field.default) {
+        next[field.key] = generateSecret();
+      } else {
+        next[field.key] = field.default || "";
+      }
     }
     setInputs(next);
     setCurrent(null);
     setNotice("");
-  }, [recipe?.id]);
+    setShowAdvanced(false);
+  }, [recipe]);
 
   // Poll while a plan or apply is running. Both run asynchronously because they
   // can take minutes (SSH probe, package install) and the desktop proxy times out
@@ -207,16 +225,6 @@ export function RexynAppDeployPanel(): ReactElement {
     }, 2500);
     return () => window.clearInterval(timer);
   }, [busy, current?.id, refreshLists]);
-
-  function setInput(key: string, value: string) {
-    setInputs((current) => ({ ...current, [key]: value }));
-  }
-
-  function toggleTarget(id: string) {
-    setTargetIds((current) =>
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
-    );
-  }
 
   async function createDeployment() {
     if (!recipe) return;
@@ -299,7 +307,6 @@ export function RexynAppDeployPanel(): ReactElement {
     }
   }
 
-  const visibleInputs = recipe?.inputs.filter((field) => !field.advanced) || [];
   const advancedInputs = recipe?.inputs.filter((field) => field.advanced) || [];
 
   return (
@@ -367,78 +374,132 @@ export function RexynAppDeployPanel(): ReactElement {
 
       {recipe ? (
         <Panel
-          title={`${recipe.title} · 参数`}
-          description={recipe.description}
-          actions={
-            recipe.docs ? (
-              <span className="text-[11px] text-foreground-subtle">{recipe.docs}</span>
-            ) : undefined
-          }
+          title={`${recipe.title} · 参数与目标`}
+          description="参数由 Agent 采集或按 recipe 默认值生成；这里只呈现最终值，不提供输入框。"
+          actions={recipe.docs ? <span className="text-[11px] text-foreground-subtle">{recipe.docs}</span> : undefined}
         >
-          <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-            {visibleInputs.map((field) => (
-              <RecipeField key={field.key} field={field} value={inputs[field.key] || ""} onChange={setInput} />
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <PhaseRail
+              phases={[
+                { id: "draft", label: "草稿", state: current ? "done" : "active" },
+                {
+                  id: "plan",
+                  label: "检查",
+                  state:
+                    current?.state === "PLANNED" || current?.state === "APPROVED"
+                      ? "done"
+                      : current
+                        ? "active"
+                        : "todo",
+                },
+                {
+                  id: "approve",
+                  label: "审批",
+                  state: current?.state === "APPROVED" ? "done" : current?.state === "PLANNED" ? "active" : "todo",
+                },
+                {
+                  id: "apply",
+                  label: "执行",
+                  state: current?.state === "SUCCEEDED" ? "done" : current?.state === "APPROVED" ? "active" : "todo",
+                },
+              ]}
+            />
+            <span className="ml-auto text-[10px] text-foreground-subtle">
+              需要 {recipe.topology.min_targets}
+              {recipe.topology.max_targets !== recipe.topology.min_targets ? `–${recipe.topology.max_targets}` : ""} 台机器
+            </span>
           </div>
-          {advancedInputs.length ? (
-            <div className="mt-2">
-              <button
-                type="button"
-                className="text-[11px] text-primary hover:underline"
-                onClick={() => setShowAdvanced((value) => !value)}
-              >
-                {showAdvanced ? "收起高级参数" : `展开高级参数（${advancedInputs.length}）`}
-              </button>
-              {showAdvanced ? (
-                <div className="mt-2 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-                  {advancedInputs.map((field) => (
-                    <RecipeField key={field.key} field={field} value={inputs[field.key] || ""} onChange={setInput} />
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+
+          <div className="mt-3 rounded-xl border border-border bg-background p-3">
+            <Eyebrow className="mb-2">参数（只读）</Eyebrow>
+            <FactSheet
+              columns={3}
+              rows={recipe.inputs
+                .filter((field) => !field.advanced)
+                .map<Fact>((field) => {
+                  const value = inputs[field.key] || "";
+                  return {
+                    label: field.label + (field.required ? " *" : ""),
+                    value: field.secret ? (value ? "已生成 · 将写入保险箱" : "待采集") : value || "待采集",
+                    hint: field.help,
+                    mono: !field.secret && Boolean(value),
+                    tone: field.required && !value ? "warning" : undefined,
+                  };
+                })}
+            />
+            {advancedInputs.length ? (
+              <div className="mt-3 border-t border-border/60 pt-2">
+                <button
+                  type="button"
+                  className="text-[11px] text-primary hover:underline"
+                  onClick={() => setShowAdvanced((value) => !value)}
+                >
+                  {showAdvanced ? "收起高级参数" : `高级参数（${advancedInputs.length}，由 Agent 决定）`}
+                </button>
+                {showAdvanced ? (
+                  <FactSheet
+                    className="mt-2"
+                    columns={3}
+                    rows={advancedInputs.map<Fact>((field) => ({
+                      label: field.label,
+                      value: field.secret ? (inputs[field.key] ? "已生成" : "待采集") : inputs[field.key] || "默认",
+                      hint: field.help,
+                      mono: true,
+                    }))}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+          </div>
 
           <div className="mt-3">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-xs text-foreground-subtle">
-                目标机器（按勾选顺序，第一台是 leader）
-              </span>
-              <span className="text-[11px] text-foreground-subtle">
-                需要 {recipe.topology.min_targets}
-                {recipe.topology.max_targets !== recipe.topology.min_targets ? `–${recipe.topology.max_targets}` : ""} 台
-              </span>
+              <span className="text-xs text-foreground-subtle">目标机器</span>
+              <span className="text-[10px] text-foreground-subtle">按点选顺序，第一台是 leader</span>
             </div>
             {machines.length === 0 ? (
-              <Notice>还没有机器。先到「机器」页登记或接管一台。</Notice>
+              <Callout
+                tone="warning"
+                title="还没有可用的机器"
+                action={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      props.onAsk?.(
+                        "接管一台已有机器：先探测可达性，再登记为 SSH 目标并标注所属项目与环境。",
+                      )
+                    }
+                  >
+                    让 Agent 接入
+                  </Button>
+                }
+              >
+                设备清单为空。可以让 Agent 从云实例收编，或直接接入一台已有主机。
+              </Callout>
             ) : (
-              <div className="grid gap-1.5 md:grid-cols-2 xl:grid-cols-3">
-                {machines.map((machine) => {
+              <ChoiceDeck
+                label="选择目标机器"
+                columns={3}
+                size="sm"
+                value=""
+                onSelect={(id) => {
+                  const index = targetIds.indexOf(id);
+                  setTargetIds(index >= 0 ? targetIds.filter((item) => item !== id) : [...targetIds, id]);
+                }}
+                options={machines.map((machine) => {
                   const index = targetIds.indexOf(machine.id);
-                  return (
-                    <button
-                      key={machine.id}
-                      type="button"
-                      onClick={() => toggleTarget(machine.id)}
-                      className={cn(
-                        "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left",
-                        index >= 0 ? "border-primary/50 bg-selected" : "border-border bg-background",
-                      )}
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate text-xs text-foreground">{machine.name}</span>
-                        <span className="block truncate text-[11px] text-foreground-subtle">
-                          {machine.host} · {machine.status}
-                        </span>
-                      </span>
-                      {index >= 0 ? badge(index === 0 ? "leader" : `#${index + 1}`, "READY") : null}
-                    </button>
-                  );
+                  return {
+                    id: machine.id,
+                    title: machine.name,
+                    meta: `${machine.host} · ${machine.user}`,
+                    badge: index >= 0 ? (index === 0 ? "leader" : `#${index + 1}`) : undefined,
+                    detail: machine.status === "READY" ? "探活通过" : machine.status,
+                  };
                 })}
-              </div>
+              />
             )}
           </div>
-
           {recipe.hints?.length ? (
             <ul className="mt-3 list-disc space-y-1 rounded-lg border border-border bg-background px-4 py-2 text-[11px] text-foreground-subtle">
               {recipe.hints.map((hint) => (
@@ -448,8 +509,26 @@ export function RexynAppDeployPanel(): ReactElement {
           ) : null}
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => void createDeployment()} disabled={busy === "create" || targetIds.length === 0}>
-              1. 创建草稿
+            <Button
+              size="sm"
+              disabled={!targetIds.length}
+              onClick={() =>
+                props.onAsk?.(
+                  `用 ${recipe.title} 部署到 ${targetIds
+                    .map((id) => machines.find((machine) => machine.id === id)?.name || id)
+                    .join("、")}。参数按 recipe 默认值与已生成值执行；缺什么你自己补，不要问我。先出计划与影响面，等我审批后再执行。`,
+                )
+              }
+            >
+              交给 Agent 部署
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void createDeployment()}
+              disabled={busy === "create" || targetIds.length === 0}
+            >
+              用默认值建草稿
             </Button>
             <Button
               size="sm"
@@ -457,7 +536,7 @@ export function RexynAppDeployPanel(): ReactElement {
               onClick={() => void plan()}
               disabled={!current || busy === "plan" || busy === "create"}
             >
-              2. 检查（探活 + 容量）
+              检查
             </Button>
             <Button
               size="sm"
@@ -465,7 +544,7 @@ export function RexynAppDeployPanel(): ReactElement {
               onClick={() => void approve()}
               disabled={!current || current.state !== "PLANNED" || !current.ready || busy === "approve"}
             >
-              3. 审批
+              审批
             </Button>
             <Button
               size="sm"
@@ -476,7 +555,7 @@ export function RexynAppDeployPanel(): ReactElement {
                 busy === "apply"
               }
             >
-              4. 执行
+              执行
             </Button>
             {busy === "plan" || busy === "apply" ? (
               <span className="text-[11px] text-foreground-subtle">
@@ -484,6 +563,7 @@ export function RexynAppDeployPanel(): ReactElement {
               </span>
             ) : null}
           </div>
+
         </Panel>
       ) : null}
 
@@ -570,40 +650,6 @@ export function RexynAppDeployPanel(): ReactElement {
         </div>
       ) : null}
     </div>
-  );
-}
-
-function RecipeField(props: {
-  field: InputField;
-  value: string;
-  onChange: (key: string, value: string) => void;
-}): ReactElement {
-  const { field, value, onChange } = props;
-  return (
-    <Field label={`${field.label}${field.required ? " *" : ""}`} hint={field.help}>
-      {field.type === "select" ? (
-        <select className={inputClass} value={value} onChange={(event) => onChange(field.key, event.target.value)}>
-          {(field.options || []).map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-      ) : field.type === "textarea" ? (
-        <textarea
-          className={cn(inputClass, "min-h-24 font-mono")}
-          value={value}
-          onChange={(event) => onChange(field.key, event.target.value)}
-        />
-      ) : (
-        <input
-          className={inputClass}
-          type={field.type === "password" ? "password" : field.type === "int" ? "number" : "text"}
-          value={value}
-          onChange={(event) => onChange(field.key, event.target.value)}
-        />
-      )}
-    </Field>
   );
 }
 

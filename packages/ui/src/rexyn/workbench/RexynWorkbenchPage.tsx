@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "../ui.js";
-import { CreateEnvironmentDialog, CreateProjectDialog, PROFILE_LABEL } from "./WorkbenchDialogs.js";
+import { CreateEnvironmentDialog, PROFILE_LABEL } from "./WorkbenchDialogs.js";
 import { RexynDeployWizard } from "./RexynDeployWizard.js";
 import { CapabilityConsole } from "./CapabilityConsole.js";
 import { ProjectOpsPanel } from "./ProjectOpsPanel.js";
@@ -87,7 +87,6 @@ interface DomainApproval {
 }
 
 /** 桌面端的本地操作员身份；服务端用它记 owner 与审批人。 */
-const LOCAL_OPERATOR = "operator@desktop";
 
 const SECTIONS: { id: WorkbenchSection; label: string; icon: typeof FolderKanban; hint: string }[] = [
   { id: "projects", label: "项目", icon: FolderKanban, hint: "按应用组织环境、资源与凭据" },
@@ -109,6 +108,8 @@ const RUN_STATE: Record<string, { label: string; className: string }> = {
 export function RexynWorkbenchPage(props: {
   onOpenCapabilities: () => void;
   onOpenVault: () => void;
+  /** 打开 Vibe 会话：所有"需要值"的地方都从这里进入对话，而不是弹表单。 */
+  onStartVibe?: (prompt: string) => void;
   /** 当前工作区路径，作为向导里的默认项目目录。 */
   workspacePath?: string;
 }): ReactElement {
@@ -122,7 +123,6 @@ export function RexynWorkbenchPage(props: {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [createEnvOpen, setCreateEnvOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
 
@@ -176,29 +176,6 @@ export function RexynWorkbenchPage(props: {
     };
   }, [selected]);
 
-  const createProject = useCallback(
-    async (name: string) => {
-      setBusy("project");
-      setError("");
-      try {
-        const created = await bridge<DomainProject>("/api/v2/projects", "POST", {
-          name,
-          ownerId: LOCAL_OPERATOR,
-        });
-        setCreateProjectOpen(false);
-        setNotice(`项目「${created.name}」已创建；下一步为它建一个环境。`);
-        await reload();
-        setSelectedId(created.id);
-        setSection("projects");
-      } catch (cause) {
-        setError(errorText(cause));
-      } finally {
-        setBusy("");
-      }
-    },
-    [reload],
-  );
-
   const createEnvironment = useCallback(
     async (input: { name: string; provider: string; region: string; profile: string }) => {
       if (!selected) return;
@@ -248,7 +225,16 @@ export function RexynWorkbenchPage(props: {
             <KeyRound className="size-3.5" />
             凭据保险箱
           </Button>
-          <Button type="button" size="sm" className="gap-1.5" onClick={() => setCreateProjectOpen(true)}>
+          <Button
+            type="button"
+            size="sm"
+            className="gap-1.5"
+            onClick={() =>
+              props.onStartVibe?.(
+                "创建一个新项目：先问清应用名与目标环境，再创建项目元数据并建第一个环境。不要让我填表。",
+              )
+            }
+          >
             <Plus className="size-3.5" />
             新建项目
           </Button>
@@ -314,13 +300,18 @@ export function RexynWorkbenchPage(props: {
             onOpenVault={props.onOpenVault}
             onCreateEnvironment={() => setCreateEnvOpen(true)}
             onOpenWizard={() => setWizardOpen(true)}
+            onAsk={props.onStartVibe}
           />
         ) : (
           <ProjectsSection
             projects={projects}
             runs={runs}
             onOpen={setSelectedId}
-            onCreate={() => setCreateProjectOpen(true)}
+            onCreate={() =>
+              props.onStartVibe?.(
+                "创建一个新项目：先问清应用名与目标环境（dev/test/staging/prod 里选），再创建项目元数据并建第一个环境。不要让我填表；需要我确认时用选项卡片。",
+              )
+            }
           />
         )
       ) : null}
@@ -344,6 +335,7 @@ export function RexynWorkbenchPage(props: {
             projects={projects.map((project) => ({ id: project.id, name: project.name }))}
             onOpenExisting={props.onOpenCapabilities}
             onOpenVault={props.onOpenVault}
+            onAsk={props.onStartVibe}
           />
           <CapabilitiesSection
             onOpenCapabilities={props.onOpenCapabilities}
@@ -360,12 +352,6 @@ export function RexynWorkbenchPage(props: {
         defaultRepoPath={props.workspacePath ?? ""}
         onClose={() => setWizardOpen(false)}
         onOpenVault={props.onOpenVault}
-      />
-      <CreateProjectDialog
-        open={createProjectOpen}
-        busy={busy === "project"}
-        onClose={() => setCreateProjectOpen(false)}
-        onConfirm={(name) => void createProject(name)}
       />
       <CreateEnvironmentDialog
         open={createEnvOpen}
@@ -451,6 +437,7 @@ function ProjectWorkbench(props: {
   onOpenVault: () => void;
   onCreateEnvironment: () => void;
   onOpenWizard: () => void;
+  onAsk?: (prompt: string) => void;
 }): ReactElement {
   const [tab, setTab] = useState<"env" | "ops" | "team" | "relay">("env");
   const latest = props.runs[0];
@@ -539,11 +526,15 @@ function ProjectWorkbench(props: {
         ))}
       </nav>
 
-      {tab === "team" ? <ProjectTeamPanel projectId={props.project.id} projectName={props.project.name} /> : null}
-      {tab === "relay" ? <ProjectRelayPanel projectId={props.project.id} /> : null}
+      {tab === "team" ? (
+        <ProjectTeamPanel projectId={props.project.id} projectName={props.project.name} onAsk={props.onAsk} />
+      ) : null}
+      {tab === "relay" ? <ProjectRelayPanel projectId={props.project.id} onAsk={props.onAsk} /> : null}
       {tab === "ops" ? (
         <ProjectOpsPanel
           projectId={props.project.id}
+          projectName={props.project.name}
+          onAsk={props.onAsk}
           environments={props.environments.map((env) => ({ id: env.id, name: env.name }))}
         />
       ) : null}

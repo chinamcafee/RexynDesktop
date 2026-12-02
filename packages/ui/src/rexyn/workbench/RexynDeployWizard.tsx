@@ -9,10 +9,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog.js";
-import { Input } from "@/components/ui/input.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
-import { Empty, Field, Notice, Panel } from "../ui.js";
+import { Empty, Notice, Panel } from "../ui.js";
+import { Callout, ChoiceChips, ChoiceDeck, Eyebrow, FactSheet } from "./cards.js";
 
 /**
  * 部署六步向导：意图 → 评估 → 计划 → 审批 → 执行 → 验收。
@@ -334,42 +334,76 @@ export function RexynDeployWizard(props: {
         <div className="max-h-[60vh] overflow-y-auto pr-1">
           {step === 0 ? (
             <div className="space-y-3">
-              <Field label="项目目录" hint="必须是绝对路径；评估器会扫描语言、组件、端口与有状态依赖。">
-                <Input value={repoPath} onChange={(event) => setRepoPath(event.target.value)} placeholder="/Users/me/code/link-u" />
-              </Field>
-              <Field label="目标环境" hint="环境在项目里创建；没有环境时先回工作台新建。">
-                <select
-                  value={envId}
-                  onChange={(event) => setEnvId(event.target.value)}
-                  className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
-                >
-                  {props.environments.length === 0 ? <option value="">（还没有环境）</option> : null}
-                  {props.environments.map((env) => (
-                    <option key={env.id} value={env.id}>
-                      {env.name} · {PROFILE_LABEL[env.profile] ?? env.profile}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="月预算（元）" hint="留空表示不限制；低于最低估算会给出风险提示。">
-                  <Input value={budget} onChange={(event) => setBudget(event.target.value)} placeholder="300" />
-                </Field>
-                <Field label="稳定性要求" hint="99.9% 起才会建议高可用。">
-                  <select
-                    value={sla}
-                    onChange={(event) => setSla(event.target.value)}
-                    className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
-                  >
-                    <option value="0">尽力而为</option>
-                    <option value="99.5">99.5%（单点可接受）</option>
-                    <option value="99.9">99.9%（高可用）</option>
-                  </select>
-                </Field>
+              <FactSheet
+                columns={2}
+                rows={[
+                  {
+                    label: "项目目录",
+                    value: repoPath || "未设置",
+                    mono: true,
+                    hint: "来自当前工作区；评估器会扫描语言、组件、端口与有状态依赖",
+                    tone: repoPath ? undefined : "warning",
+                  },
+                  { label: "评估范围", value: "依赖 / 端口 / 有状态服务 / 资源基线" },
+                ]}
+              />
+
+              <div className="space-y-1.5">
+                <Eyebrow>目标环境</Eyebrow>
+                {props.environments.length ? (
+                  <ChoiceDeck
+                    columns={4}
+                    size="sm"
+                    label="选择目标环境"
+                    value={envId}
+                    onSelect={setEnvId}
+                    options={props.environments.map((env) => ({
+                      id: env.id,
+                      title: env.name,
+                      detail: PROFILE_LABEL[env.profile] ?? env.profile,
+                    }))}
+                  />
+                ) : (
+                  <Callout tone="warning">这个项目还没有环境；先在工作台建一个 dev 环境。</Callout>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Eyebrow>月预算</Eyebrow>
+                <ChoiceChips
+                  label="月预算上限"
+                  value={budget}
+                  onSelect={setBudget}
+                  options={[
+                    { id: "", label: "不限制" },
+                    { id: "100", label: "¥100" },
+                    { id: "300", label: "¥300" },
+                    { id: "500", label: "¥500" },
+                    { id: "1000", label: "¥1000" },
+                  ]}
+                />
+                <p className="text-[10px] text-foreground-subtle">
+                  预算只用于校验报价；不会自动扣费，超限时计划会被拒绝。
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <Eyebrow>稳定性要求</Eyebrow>
+                <ChoiceDeck
+                  columns={3}
+                  size="sm"
+                  label="稳定性要求"
+                  value={sla}
+                  onSelect={setSla}
+                  options={[
+                    { id: "0", title: "尽力而为", detail: "单点可接受；成本最低。" },
+                    { id: "99.5", title: "99.5%", detail: "允许短暂中断。" },
+                    { id: "99.9", title: "99.9%", detail: "建议高可用；3 台起。" },
+                  ]}
+                />
               </div>
             </div>
           ) : null}
-
           {step === 1 && advice ? (
             <div className="space-y-3">
               <Panel title={`建议形态：${PROFILE_LABEL[advice.recommendedProfile] ?? advice.recommendedProfile}`} description={advice.summary}>
@@ -526,9 +560,20 @@ export function RexynDeployWizard(props: {
                   <br />
                   计划哈希：<span className="font-mono">{plan?.planHash.slice(0, 20)}…</span> · 有效期至 {formatTime(approval.expiresAt)}
                 </div>
-                <Field label="拒绝原因（拒绝时必填）">
-                  <Input value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="例如：预算超了，先缩容" />
-                </Field>
+                <div className="space-y-1.5">
+                  <Eyebrow>拒绝原因（拒绝时必选）</Eyebrow>
+                  <ChoiceChips
+                    label="拒绝原因"
+                    value={rejectReason}
+                    onSelect={setRejectReason}
+                    options={[
+                      { id: "预算超了，先缩容", label: "预算超了" },
+                      { id: "形态选错了，应该单机先跑", label: "形态不对" },
+                      { id: "时机不对，等发布窗口", label: "时机不对" },
+                      { id: "影响面不清，补齐后再来", label: "信息不足" },
+                    ]}
+                  />
+                </div>
               </Panel>
             </div>
           ) : null}

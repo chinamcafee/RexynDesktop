@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel, TABLE_CELL, TABLE_HEAD } from "../ui.js";
+import { AskDock, FactSheet } from "./cards.js";
 
 /**
  * 中继面板：默认关闭、按项目开启；只有密文离开本机。
@@ -55,18 +56,20 @@ interface Snapshot {
   createdAt: string;
 }
 
-export function ProjectRelayPanel(props: { projectId: string }): ReactElement {
+export function ProjectRelayPanel(props: {
+  projectId: string;
+  onAsk?: (prompt: string) => void;
+}): ReactElement {
   const [settings, setSettings] = useState<RelaySettings | null>(null);
   const [usage, setUsage] = useState(0);
   const [devices, setDevices] = useState<Device[]>([]);
   const [bundles, setBundles] = useState<Bundle[]>([]);
   const [jobs, setJobs] = useState<RotationJob[]>([]);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
-  const [workspaceId, setWorkspaceId] = useState(props.projectId);
+  // 工作区就是项目本身；需要别的目录时由 Agent 在对话里切换，不让人手填 ID。
+  const workspaceId = props.projectId;
   const [policy, setPolicy] = useState<{ enabled: boolean; quotaGb: number } | null>(null);
-  const [deviceName, setDeviceName] = useState("");
-  const [deviceKey, setDeviceKey] = useState("");
-  const [deviceFingerprint, setDeviceFingerprint] = useState("");
+  const [identity, setIdentity] = useState<{ deviceId: string; publicKey: string } | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -128,26 +131,32 @@ export function ProjectRelayPanel(props: { projectId: string }): ReactElement {
     [base, reload, settings],
   );
 
-  const registerDevice = useCallback(async () => {
+  useEffect(() => {
+    bridge<{ deviceId: string; publicKey: string }>("/local/handoff/identity")
+      .then((value) => setIdentity({ deviceId: value.deviceId, publicKey: value.publicKey }))
+      .catch(() => setIdentity(null));
+  }, []);
+
+  // 设备身份来自本机密钥文件；名称与指纹由系统推导，人不需要知道公钥长什么样。
+  const registerThisDevice = useCallback(async () => {
     setBusy("device");
     setError("");
     try {
+      const current =
+        identity ?? (await bridge<{ deviceId: string; publicKey: string }>("/local/handoff/identity"));
       await bridge(`${base}/devices`, "POST", {
-        name: deviceName || "本机",
-        publicKey: deviceKey,
-        fingerprint: deviceFingerprint,
+        name: `本机 · ${current.deviceId.slice(0, 8)}`,
+        publicKey: current.publicKey,
+        fingerprint: "",
       });
-      setDeviceName("");
-      setDeviceKey("");
-      setDeviceFingerprint("");
-      setNotice("设备已登记；撤销后不能再作为交接目标。");
+      setNotice("本机已登记为接收设备；撤销后不能再作为交接目标。");
       await reload();
     } catch (cause) {
       setError(errorText(cause));
     } finally {
       setBusy("");
     }
-  }, [base, deviceFingerprint, deviceKey, deviceName, reload]);
+  }, [base, identity, reload]);
 
   const revokeDevice = useCallback(
     async (id: string) => {
@@ -180,6 +189,7 @@ export function ProjectRelayPanel(props: { projectId: string }): ReactElement {
   );
 
   const startRotation = useCallback(async () => {
+    if (!window.confirm("轮换会重加密项目里的全部密钥；旧设备的新数据将解不开。确认发起？")) return;
     setBusy("rotate");
     setError("");
     try {
@@ -254,36 +264,39 @@ export function ProjectRelayPanel(props: { projectId: string }): ReactElement {
         </div>
       </Panel>
 
-      <Panel title="设备" description="设备用 X25519 公钥接收项目密钥；撤销后不再是有效的交接目标。">
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[11px] text-foreground-subtle">
-            名称
-            <input
-              value={deviceName}
-              onChange={(event) => setDeviceName(event.target.value)}
-              className="ml-2 w-28 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+      <Panel title="接收设备" description="设备用 X25519 公钥接收项目密钥；身份从本机密钥文件读取，撤销后不再是有效的交接目标。">
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-0 flex-1 rounded-xl border border-border bg-background p-3">
+            <FactSheet
+              columns={2}
+              rows={[
+                {
+                  label: "本机设备",
+                  value: identity ? identity.deviceId : "未读取到设备身份",
+                  mono: true,
+                  copy: identity?.deviceId,
+                  tone: identity ? undefined : "warning",
+                },
+                {
+                  label: "公钥",
+                  value: identity ? `${identity.publicKey.slice(0, 20)}…` : "—",
+                  mono: true,
+                  copy: identity?.publicKey,
+                },
+              ]}
             />
-          </label>
-          <label className="text-[11px] text-foreground-subtle">
-            公钥
-            <input
-              value={deviceKey}
-              onChange={(event) => setDeviceKey(event.target.value)}
-              placeholder="base64 X25519"
-              className="ml-2 w-56 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-            />
-          </label>
-          <label className="text-[11px] text-foreground-subtle">
-            指纹
-            <input
-              value={deviceFingerprint}
-              onChange={(event) => setDeviceFingerprint(event.target.value)}
-              placeholder="SHA-256 短指纹"
-              className="ml-2 w-36 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-            />
-          </label>
-          <Button type="button" variant="outline" size="sm" disabled={busy === "device"} onClick={() => void registerDevice()}>
-            登记
+            <p className="mt-2 text-[10px] leading-relaxed text-foreground-subtle">
+              登记只写公钥；私钥永远留在本机。多设备时，每台设备各自登记一次。
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy === "device" || !identity}
+            onClick={() => void registerThisDevice()}
+          >
+            登记本机
           </Button>
         </div>
         <div className="mt-3 divide-y divide-border rounded-lg border border-border">
@@ -384,16 +397,7 @@ export function ProjectRelayPanel(props: { projectId: string }): ReactElement {
       <Panel
         title="工作区快照"
         description="默认关闭；关闭时不会扫描、不会上传。开启后按块增量同步，只传变化的块。"
-        actions={
-          <label className="flex items-center gap-1 text-[11px] text-foreground-subtle">
-            工作区
-            <input
-              value={workspaceId}
-              onChange={(event) => setWorkspaceId(event.target.value)}
-              className="w-40 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-            />
-          </label>
-        }
+        actions={<span className="max-w-52 truncate font-mono text-[10px] text-foreground-subtle">{workspaceId}</span>}
       >
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant={policy?.enabled ? "outline" : "default"} disabled={busy === "policy"} onClick={() => void toggleSnapshots(!policy?.enabled)}>
@@ -426,6 +430,24 @@ export function ProjectRelayPanel(props: { projectId: string }): ReactElement {
           </table>
         ) : null}
       </Panel>
+
+      <AskDock
+        title="用一句话管理中继"
+        hint="开启、配额、轮换都可以交给 Agent"
+        suggestions={[
+          {
+            id: "rotate",
+            label: "检查密钥状态",
+            prompt: "检查当前项目的项目密钥与设备授权：谁会解不开新数据、上次轮换是什么时候、是否该轮换。",
+          },
+          {
+            id: "quota",
+            label: "评估配额",
+            prompt: "评估当前中继配额是否够用：按最近 30 天的快照与交接包大小给出建议，不要把配额设成无限。",
+          },
+        ]}
+        onSubmit={(prompt) => props.onAsk?.(prompt)}
+      />
     </div>
   );
 }

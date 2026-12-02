@@ -3052,6 +3052,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                             <RexynWorkbenchPage
                               onOpenCapabilities={handleOpenRexynOps}
                               onOpenVault={handleOpenRexynVault}
+                              onStartVibe={onStartRexynVibe}
                               workspacePath={workspaceAbsPath}
                             />
                           </main>

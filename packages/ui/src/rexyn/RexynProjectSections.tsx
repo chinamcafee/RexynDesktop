@@ -502,9 +502,9 @@ export function RexynProjectSections({
         <RexynProjectDialog
           project={editProject}
           onClose={() => setEditProject(null)}
-          onSaved={() => {
+          onOpenVibe={(project) => {
             setEditProject(null);
-            void onReload();
+            onOpenVibe?.(project);
           }}
         />
       ) : null}

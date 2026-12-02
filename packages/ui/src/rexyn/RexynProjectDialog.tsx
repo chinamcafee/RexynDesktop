@@ -1,91 +1,35 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, type ReactElement } from "react";
+import { PencilLine, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
-import { CLOUD_PROVIDERS, cloudProviderStatusLabel, getCloudProvider } from "@/rexyn/providers.js";
-
-function bridgeRequest<T>(path: string, method: "PATCH", body?: unknown): Promise<T> {
-  const rexyn = (window as Window & {
-    rexyn?: {
-      request(input: { path: string; method?: string; body?: unknown }): Promise<{
-        status: number;
-        body: string;
-        error?: string;
-      }>;
-    };
-  }).rexyn;
-  if (!rexyn) return Promise.reject(new Error("RexynBridge preload 未连接"));
-  return rexyn.request({ path, method, body }).then((response) => {
-    if (response.status < 200 || response.status >= 300) {
-      let message = response.body;
-      try {
-        const parsed = JSON.parse(response.body) as { error?: string };
-        message = parsed.error ?? message;
-      } catch {
-        // Keep raw body.
-      }
-      throw new Error(response.error || message || `Bridge 返回 ${response.status}`);
-    }
-    return JSON.parse(response.body) as T;
-  });
-}
+import { getCloudProvider } from "@/rexyn/providers.js";
+import { FactSheet } from "@/rexyn/workbench/cards.js";
 
 /**
- * 编辑项目元数据。计算资源的形态、数量与增删属于 Vibe 编排，
- * 不再通过表单创建或修改，避免表单重新变成一套并行部署系统。
+ * 项目元数据卡。
+ *
+ * 零表单：这里只呈现事实，修改走对话。改名、换环境、换 provider 都是
+ * "一句话 + Agent 调 PATCH"，不需要一张只有四个字段的表单。
  */
 export function RexynProjectDialog({
   project,
   onClose,
-  onSaved,
+  onOpenVibe,
 }: {
   project: DeploymentProject;
   onClose: () => void;
-  onSaved: (project: DeploymentProject) => void;
+  onSaved?: (project: DeploymentProject) => void;
+  onOpenVibe?: (project: DeploymentProject) => void;
 }): ReactElement {
-  const [name, setName] = useState(project.name);
-  const [environment, setEnvironment] = useState(project.environment);
-  const [provider, setProvider] = useState(project.provider ?? "");
-  const [profile, setProfile] = useState(project.profile ?? "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && !busy) onClose();
+      if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, onClose]);
+  }, [onClose]);
 
-  const save = async (): Promise<void> => {
-    if (!name.trim()) {
-      setError("项目名称不能为空");
-      return;
-    }
-    if (!provider) {
-      setError("请选择云厂商");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const result = await bridgeRequest<{ project: DeploymentProject }>(
-        `/api/projects?id=${encodeURIComponent(project.id)}`,
-        "PATCH",
-        {
-          name: name.trim(),
-          environment,
-          provider,
-          profile: profile.trim(),
-        },
-      );
-      onSaved(result.project);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const provider = getCloudProvider(project.provider ?? "");
 
   return (
     <div
@@ -101,87 +45,53 @@ export function RexynProjectDialog({
         <header className="flex items-start justify-between gap-3 border-b border-border bg-background px-5 py-4">
           <div>
             <h2 id="rexyn-project-dialog-title" className="text-sm font-semibold text-foreground">
-              编辑部署项目
+              项目事实
             </h2>
             <p className="mt-1 text-[11px] leading-relaxed text-foreground-subtle">
-              这里只维护项目元数据；计算资源由 Vibe 按需添加和增删，可混合 HA K3s、单机 K3s、Docker 与裸机 Linux。
+              需要改名、换环境或换云厂商时，直接在对话里说一句；这里只用于核对。
             </p>
           </div>
-          <Button variant="ghost" size="sm" aria-label="关闭编辑部署项目窗口" onClick={onClose}>
+          <Button variant="ghost" size="sm" aria-label="关闭项目事实窗口" onClick={onClose}>
             关闭
           </Button>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto bg-background px-5 py-4">
-          {error ? (
-            <div role="alert" className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {error}
+          <FactSheet
+            columns={2}
+            rows={[
+              { label: "项目", value: project.name, copy: project.name },
+              { label: "环境", value: project.environment },
+              {
+                label: "云厂商",
+                value: provider.label,
+                hint: provider.note,
+              },
+              { label: "Profile", value: project.profile || "由仓库评估决定", mono: Boolean(project.profile) },
+              { label: "应用 ID", value: project.application_id || "—", mono: true },
+              { label: "工作区", value: project.workspace_path || "未绑定", mono: true },
+            ]}
+          />
+
+          <div className="mt-4 rounded-xl border border-border bg-surface/60 p-3">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
+              <PencilLine className="size-3.5" /> 想改什么？
             </div>
-          ) : null}
-          <div className="grid gap-3">
-            <label className="grid gap-1 text-xs text-foreground-subtle">
-              项目名称
-              <input
-                className="h-8 rounded-md border border-border bg-background px-2 text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                autoFocus
-              />
-            </label>
-            <label className="grid gap-1 text-xs text-foreground-subtle">
-              环境
-              <select
-                className="h-8 rounded-md border border-border bg-background px-2 text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
-                value={environment}
-                onChange={(event) => setEnvironment(event.target.value)}
-              >
-                <option value="dev">dev</option>
-                <option value="test">test</option>
-                <option value="staging">staging</option>
-                <option value="prod">prod</option>
-              </select>
-            </label>
-            <label className="grid gap-1 text-xs text-foreground-subtle">
-              云厂商
-              <select
-                className="h-8 rounded-md border border-border bg-background px-2 text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
-                value={provider}
-                onChange={(event) => setProvider(event.target.value)}
-              >
-                <option value="" disabled>未选择云厂商</option>
-                {CLOUD_PROVIDERS.map((item) => (
-                  <option key={item.id} value={item.id} disabled={item.status !== "available"}>
-                    {item.label}（{cloudProviderStatusLabel(item.status)}）
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="-mt-2 text-[11px] leading-relaxed text-foreground-subtle">
-              {getCloudProvider(provider).note}
-            </p>
-            <label className="grid gap-1 text-xs text-foreground-subtle">
-              部署 Profile（可选）
-              <input
-                className="h-8 rounded-md border border-border bg-background px-2 text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
-                value={profile}
-                onChange={(event) => setProfile(event.target.value)}
-                placeholder="由你提供的 profile 文件或名称"
-              />
-            </label>
-            <p className="-mt-2 text-[11px] leading-relaxed text-foreground-subtle">
-              Profile 由你的仓库或工作区提供，留空则稍后配置；Rexyn 不预置任何应用或组件。
+            <p className="mt-1 text-[11px] leading-relaxed text-foreground-subtle">
+              例如“把项目改名为 link-u-prod”“把环境切到 staging”。Agent 会先说明影响面，再改元数据；
+              计算资源仍然是独立的 Vibe 编排，不会被这张卡改动。
             </p>
           </div>
         </div>
 
         <footer className="flex items-center justify-between gap-3 border-t border-border bg-background px-5 py-3">
-          <span className="text-[11px] text-foreground-subtle">
-            资源组合变化请在 Vibe 中继续
-          </span>
+          <span className="text-[11px] text-foreground-subtle">资源组合变化请在 Vibe 中继续</span>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={onClose}>取消</Button>
-            <Button size="sm" disabled={busy} onClick={() => void save()}>
-              {busy ? "保存中…" : "保存修改"}
+            <Button variant="outline" size="sm" onClick={onClose}>
+              关闭
+            </Button>
+            <Button size="sm" className="gap-1.5" onClick={() => onOpenVibe?.(project)}>
+              <Sparkles className="size-3.5" /> 在对话里修改
             </Button>
           </div>
         </footer>
