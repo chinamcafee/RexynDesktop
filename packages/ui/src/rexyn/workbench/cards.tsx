@@ -2,6 +2,7 @@ import { useId, useState, type ReactElement, type ReactNode } from "react";
 import {
   ArrowRight,
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   Loader2,
@@ -116,6 +117,51 @@ export function Section(props: {
         {props.actions ? <div className="flex flex-wrap items-center gap-1.5">{props.actions}</div> : null}
       </div>
       {props.children}
+    </section>
+  );
+}
+
+/**
+ * 折叠参考区：默认收起，只留一行摘要。
+ *
+ * 用于"读一次就够"的信息（厂商差异、能力矩阵、历史任务）。它们必须可查，
+ * 但不该和主功能抢首屏；展开后内容仍然完整，不做二次跳转。
+ */
+export function CollapsibleSection(props: {
+  title: string;
+  description?: string;
+  summary?: string[];
+  defaultOpen?: boolean;
+  children: ReactNode;
+}): ReactElement {
+  const [open, setOpen] = useState(props.defaultOpen ?? false);
+  return (
+    <section className="overflow-hidden rounded-xl border border-border bg-surface/50">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+      >
+        <span className="text-xs font-semibold text-foreground">{props.title}</span>
+        {props.summary?.map((item) => (
+          <span key={item} className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-foreground-subtle">
+            {item}
+          </span>
+        ))}
+        <span className="ml-auto flex items-center gap-1 text-[10px] text-foreground-subtle">
+          {open ? "收起" : "展开"}
+          <ChevronDown className={cn("size-3.5 transition-transform duration-150", open && "rotate-180")} />
+        </span>
+      </button>
+      {open ? (
+        <div className="border-t border-border/70 px-4 py-3">
+          {props.description ? (
+            <p className="mb-3 text-[11px] leading-relaxed text-foreground-subtle">{props.description}</p>
+          ) : null}
+          {props.children}
+        </div>
+      ) : null}
     </section>
   );
 }

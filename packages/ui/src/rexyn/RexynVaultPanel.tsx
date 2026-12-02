@@ -27,7 +27,7 @@ import { ChoiceChips } from "./workbench/cards.js";
 import { cn } from "@/components/lib/utils.js";
 import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { bridge, errorText, formatBytes, formatTime } from "./bridge.js";
-import { Empty, Field, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "./ui.js";
+import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "./ui.js";
 
 /**
  * 凭据保险箱（一级板块）。

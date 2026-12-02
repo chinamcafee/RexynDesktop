@@ -3,7 +3,7 @@ import { Boxes, CloudCog, Loader2, MonitorSmartphone, RefreshCw, Server, ShieldC
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText } from "./bridge.js";
-import { Empty, Notice, Panel } from "./ui.js";
+import { Empty, Notice } from "./ui.js";
 import {
   ApprovalCard,
   AskDock,
@@ -22,6 +22,7 @@ import {
   type Tone,
 } from "./workbench/cards.js";
 import { CloudTaskList, type ConsoleTask } from "./workbench/CloudTaskList.js";
+import { CloudVendorReference } from "./workbench/CloudVendorReference.js";
 
 /**
  * 接管云（第 1 + 2 层）。
@@ -129,22 +130,6 @@ interface QuotePayload {
   warnings?: string[];
 }
 
-const CAPABILITY_LABELS: Record<string, string> = {
-  "console.login": "控制台登录",
-  "identity.subaccount": "创建子账号",
-  "identity.policy": "授予策略",
-  "identity.api-key": "签发 API 密钥",
-  "compute.list": "查看实例",
-  "compute.quote": "询价",
-  "compute.buy": "购买实例",
-  "compute.destroy": "销毁实例",
-  "compute.keypair": "绑定密钥",
-  "network.subnet": "管理子网",
-  "network.security-group": "管理安全组",
-  "database.mysql": "MySQL",
-  "machine.ssh": "SSH 可达",
-};
-
 const STATUS_TONE: Record<string, Tone> = {
   READY: "success",
   DONE: "success",
@@ -197,15 +182,6 @@ function sshUserForImage(image: string): string {
   if (value.includes("rocky") || value.includes("alma")) return "root";
   return "root";
 }
-
-const CHANNEL_LABEL: Record<string, string> = {
-  BROWSER: "浏览器",
-  API: "API",
-  SSH: "SSH",
-  CUA: "桌面",
-  MANUAL: "人工",
-  NATIVE: "本机",
-};
 
 export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): ReactElement {
   const [vendors, setVendors] = useState<VendorState[]>([]);
@@ -594,64 +570,27 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
             </div>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-            <Panel title="差异速查" description="Agent 动手前读的就是这份规则；你不需要记住任何一条。">
-              <FactSheet
-                columns={2}
-                rows={[
-                  { label: "控制台", value: current.descriptor.console.home, copy: current.descriptor.console.home, mono: true },
-                  { label: "子账号", value: current.descriptor.console.identity, copy: current.descriptor.console.identity, mono: true },
-                  { label: "API 密钥", value: current.descriptor.console.api_keys, copy: current.descriptor.console.api_keys, mono: true },
-                  {
-                    label: "计费口径",
-                    value: `${current.descriptor.billing.postpaid_label} → ${current.descriptor.billing.postpaid_enum}`,
-                  },
-                  {
-                    label: "包年包月",
-                    value: `${current.descriptor.billing.prepaid_label} → ${current.descriptor.billing.prepaid_enum}（${current.descriptor.billing.term_min}–${current.descriptor.billing.term_max} 个月）`,
-                  },
-                ]}
-              />
-              {current.descriptor.billing.renew_note ? (
-                <Callout tone="warning" className="mt-3">
-                  {current.descriptor.billing.renew_note}
-                </Callout>
-              ) : null}
-              {current.descriptor.notes?.length ? (
-                <ul className="mt-3 space-y-1">
-                  {current.descriptor.notes.map((note) => (
-                    <li key={note} className="flex gap-1.5 text-[11px] leading-relaxed text-foreground-subtle">
-                      <span className="mt-1.5 size-1 shrink-0 rounded-full bg-foreground-subtle/50" />
-                      {note}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </Panel>
-
-            <Panel title="操作权限" description="通道只是实现细节：有密钥走 API，没有就走已登录的浏览器。">
-              <div className="divide-y divide-border/60">
-                {current.capabilities.map((capability) => (
-                  <div key={capability.capability} className="flex items-center gap-2 py-1.5">
-                    <span className="min-w-0 flex-1 truncate text-[11px] text-foreground">
-                      {CAPABILITY_LABELS[capability.capability] || capability.capability}
-                    </span>
-                    <span className="rounded border border-border px-1.5 py-px font-mono text-[9px] uppercase tracking-wide text-foreground-subtle">
-                      {CHANNEL_LABEL[capability.channel || capability.channels?.[0] || ""] || capability.channel || "—"}
-                    </span>
-                    <StatusPill tone={capability.available ? "success" : "warning"} dot>
-                      {capability.available ? "可用" : capability.reason || "待授权"}
-                    </StatusPill>
-                  </div>
-                ))}
-              </div>
-              <Callout tone="info" className="mt-3">
-                密钥不落在页面状态或配置文件：Agent 创建（或你已有密钥时在对话里交给它）后直接写入保险箱（0600），
-                这里只显示"是否可用"。
-              </Callout>
-            </Panel>
-          </div>
-
+          {current.status !== "READY" ? (
+            <Callout
+              tone="warning"
+              title="询价与购买需要可用的 API 密钥"
+              action={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    props.onAsk?.(
+                      `为 ${current.display_name} 准备可用的 API 密钥：如果控制台已登录，直接创建最小权限子账号并写入保险箱；如果需要我登录，先打开控制台。完成后调用 /api/v2/cloud/verify 自检。`,
+                    )
+                  }
+                >
+                  让 Agent 处理
+                </Button>
+              }
+            >
+              没有密钥时只能走浏览器兜底；报价与采购仍可用，但无法自动校验。
+            </Callout>
+          ) : null}
           <Section
             title="购买云服务器"
             description="先读可售清单，再点选；报价与审批各一张卡，不填任何参数。"
@@ -900,6 +839,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
             )}
           </Section>
 
+          <CloudVendorReference vendor={current} />
           {/* 控制台任务排在功能之后：它是过程信息，不该抢占"买机器/收编"的首屏。 */}
           <CloudTaskList tasks={tasks} busy={busy} onAdvance={advance} />
 
