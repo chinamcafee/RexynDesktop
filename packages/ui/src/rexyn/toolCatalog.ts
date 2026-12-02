@@ -34,6 +34,11 @@ export const REXYN_TOOL_CATALOG: readonly RexynToolEntry[] = [
   { name: "rexyn_deploy_approve", group: "mcp", description: "审批部署计划" },
   { name: "rexyn_deploy_apply", group: "mcp", description: "执行部署（可断点续跑）" },
   { name: "rexyn_deploy_status", group: "mcp", description: "查看部署进度与步骤证据" },
+  // ---- MCP：项目依赖 ----
+  { name: "rexyn_project_dependencies", group: "mcp", description: "查看项目依赖：上游、下游、已发布服务" },
+  { name: "rexyn_project_providers", group: "mcp", description: "列出某个能力的候选提供方项目" },
+  { name: "rexyn_project_bind_dependency", group: "mcp", description: "把项目绑定到选定的提供方" },
+  { name: "rexyn_project_publish_service", group: "mcp", description: "发布项目已部署的能力与凭据引用" },
   { name: "rexyn_vault_import", group: "mcp", description: "把本机密钥/文件收进凭据保险箱" },
   { name: "rexyn_vault_record", group: "mcp", description: "把登录凭据记录到凭据保险箱" },
   // ---- 内置：Agent 自带 ----

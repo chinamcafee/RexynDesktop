@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { Notice } from "../ui.js";
+import { ProjectDependenciesPanel } from "./ProjectDependenciesPanel.js";
 import {
   Callout,
   ChoiceChips,
@@ -613,6 +614,8 @@ export function ProjectDashboardPanel(props: {
           </div>
         </Section>
       </div>
+
+      <ProjectDependenciesPanel projectId={data.project.id} projectName={props.projectName} onAsk={onAsk} />
 
       <Section title="项目事实" description="这些值决定部署形态；修改走对话，不在这里编辑。">
         <FactSheet
