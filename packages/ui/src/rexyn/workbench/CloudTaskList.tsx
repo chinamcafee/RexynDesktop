@@ -1,5 +1,5 @@
-import type { ReactElement } from "react";
-import { KeyRound, Terminal } from "lucide-react";
+import { useMemo, useState, type ReactElement } from "react";
+import { ChevronDown, ChevronUp, KeyRound, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { formatTime } from "../bridge.js";
@@ -8,8 +8,8 @@ import { Section, StatusPill, type Tone } from "./cards.js";
 /**
  * 控制台任务列表：浏览器里发生的事，进度在这里。
  *
- * 拆成独立组件有两个原因：RexynCloudPanel 已经太长；任务卡是纯展示 + 一个
- * "我已完成"，不该和采购状态机混在一个文件里。
+ * 它是"过程信息"，不是主功能：默认只显示 3 条，且需要你动手的任务排在最前。
+ * 购买/收编这类功能区永远在它上面，避免一屏都是历史登录任务。
  */
 
 export interface ConsoleTaskStep {
@@ -43,6 +43,9 @@ const STATUS_LABEL: Record<string, string> = {
   CLAIMED: "已领取",
   RUNNING: "执行中",
   AWAITING_OPERATOR: "等你确认",
+  EXPIRED: "已过期",
+  CANCELLED: "已取消",
+  CANCELED: "已取消",
 };
 
 const STATUS_TONE: Record<string, Tone> = {
@@ -53,24 +56,64 @@ const STATUS_TONE: Record<string, Tone> = {
   CLAIMED: "primary",
   RUNNING: "primary",
   AWAITING_OPERATOR: "warning",
+  EXPIRED: "neutral",
+  CANCELLED: "neutral",
+  CANCELED: "neutral",
 };
+
+/** 需要人动手的排最前，其余按时间倒序；历史任务不抢注意力。 */
+const STATUS_WEIGHT: Record<string, number> = {
+  AWAITING_OPERATOR: 0,
+  RUNNING: 1,
+  CLAIMED: 2,
+  PENDING: 3,
+};
+
+const ACTIVE_STATUSES = new Set(["AWAITING_OPERATOR", "RUNNING", "CLAIMED", "PENDING"]);
 
 export function CloudTaskList(props: {
   tasks: ConsoleTask[];
   busy: string;
   onAdvance: (task: ConsoleTask) => void;
 }): ReactElement | null {
-  if (!props.tasks.length) return null;
+  const [expanded, setExpanded] = useState(false);
+
+  const sorted = useMemo(
+    () =>
+      [...props.tasks].sort((left, right) => {
+        const weight = (STATUS_WEIGHT[left.status] ?? 9) - (STATUS_WEIGHT[right.status] ?? 9);
+        if (weight !== 0) return weight;
+        return (right.created_at ?? "").localeCompare(left.created_at ?? "");
+      }),
+    [props.tasks],
+  );
+
+  if (!sorted.length) return null;
+
+  const activeCount = sorted.filter((task) => ACTIVE_STATUSES.has(task.status)).length;
+  const visible = expanded ? sorted : sorted.slice(0, 3);
+
   return (
-    <Section title="控制台任务" description="浏览器里发生的事，进度在这里；需要你动手的步骤会标出来。">
+    <Section
+      title="控制台任务"
+      description={
+        activeCount
+          ? `${activeCount} 个任务需要你确认；其余是历史记录。`
+          : "历史记录；需要你动手的任务会排在最前。"
+      }
+      actions={<StatusPill tone={activeCount ? "warning" : "neutral"}>{activeCount ? `${activeCount} 待处理` : `${sorted.length} 条`}</StatusPill>}
+    >
       <div className="grid gap-2">
-        {props.tasks.slice(0, 6).map((task) => {
+        {visible.map((task) => {
           const steps = task.steps ?? [];
           const done = task.progress?.filter((item) => item.status === "DONE").length ?? task.current_step;
+          const fatal = task.status === "FAILED";
+          // 旧任务会把状态前缀写进 error（如 "AWAITING_OPERATOR: …"）；去掉前缀再展示。
+          const note = (task.result?.error ?? "").replace(/^[A-Z_]{3,}:\s*/, "");
           return (
             <div key={task.id} className="rounded-xl border border-border bg-background p-3">
               <div className="flex flex-wrap items-center gap-2">
-                <StatusPill tone={STATUS_TONE[task.status] ?? "neutral"} dot>
+                <StatusPill tone={STATUS_TONE[task.status] ?? "neutral"} dot={task.status !== "DONE" && task.status !== "SUCCEEDED"}>
                   {STATUS_LABEL[task.status] ?? task.status}
                 </StatusPill>
                 <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{task.title}</span>
@@ -103,11 +146,26 @@ export function CloudTaskList(props: {
                   })}
                 </div>
               ) : null}
-              {task.result?.error ? <p className="mt-2 text-[10px] text-destructive">{task.result.error}</p> : null}
+              {note ? (
+                <p className={cn("mt-2 text-[10px] leading-relaxed", fatal ? "text-destructive" : "text-amber-600")}>
+                  {note}
+                </p>
+              ) : null}
             </div>
           );
         })}
       </div>
+
+      {sorted.length > 3 ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="mt-2 inline-flex items-center gap-1 text-[10px] text-foreground-subtle transition-colors hover:text-foreground"
+        >
+          {expanded ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
+          {expanded ? "收起历史任务" : `展开全部（${sorted.length}）`}
+        </button>
+      ) : null}
     </Section>
   );
 }

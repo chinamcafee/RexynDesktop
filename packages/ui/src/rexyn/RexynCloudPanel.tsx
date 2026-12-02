@@ -652,8 +652,6 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
             </Panel>
           </div>
 
-          <CloudTaskList tasks={tasks} busy={busy} onAdvance={advance} />
-
           <Section
             title="购买云服务器"
             description="先读可售清单，再点选；报价与审批各一张卡，不填任何参数。"
@@ -901,6 +899,9 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
               </>
             )}
           </Section>
+
+          {/* 控制台任务排在功能之后：它是过程信息，不该抢占"买机器/收编"的首屏。 */}
+          <CloudTaskList tasks={tasks} busy={busy} onAdvance={advance} />
 
           <AskDock
             title="让 Agent 处理云上的事"
