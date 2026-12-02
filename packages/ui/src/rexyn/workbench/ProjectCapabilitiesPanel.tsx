@@ -18,15 +18,15 @@ import {
   Callout,
   EmptyAsk,
   FactSheet,
-  MetricStrip,
   Section,
   StatusPill,
   type Tone,
 } from "./cards.js";
 
 /**
- * 项目能力面板：一个项目"拥有的一套 RexynOps"。
+ * 项目资源面板：一个项目"拥有的一套 RexynOps"的明细。
  *
+ * 仪表盘回答"健康吗、花多少、该做什么"；这里回答"具体是哪些资源"。
  * 它不复制账号与机器：云账号、机器池是设备级事实，这里只按归属过滤，
  * 并把"共享进来"的资源单独标出来。所有权永远只有一个项目。
  */
@@ -146,28 +146,9 @@ export function ProjectCapabilitiesPanel(props: {
 
   return (
     <div className="space-y-5">
-      <MetricStrip
-        items={[
-          { label: "资源", value: String(view.summary.resources), hint: "本项目拥有" },
-          {
-            label: "共享进来",
-            value: String(view.summary.shared),
-            hint: view.summary.shared ? "只读或可 attach" : "没有跨项目共享",
-            tone: view.summary.shared ? "primary" : "neutral",
-          },
-          {
-            label: "机器",
-            value: String(view.summary.machines),
-            hint: view.summary.machines ? "SSH 目标" : "还没有机器",
-            tone: view.summary.machines ? "success" : "warning",
-          },
-          { label: "月成本", value: `¥${(view.summary.monthlyCents / 100).toFixed(0)}`, hint: "按资源记录汇总" },
-        ]}
-      />
-
       <Section
-        title="本项目资源"
-        description="云账号与机器池是设备级的；这里的每一行都带着本项目的归属。"
+        title="本项目拥有"
+        description="每一行都带着本项目的归属；云账号与机器池仍是设备级的一份事实。"
         actions={
           <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => void load()} disabled={busy === "load"}>
             <RefreshCw className={cn("size-3.5", busy === "load" && "animate-spin")} /> 刷新

@@ -16,11 +16,12 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "../ui.js";
-import { CreateEnvironmentDialog, PROFILE_LABEL } from "./WorkbenchDialogs.js";
+import { CreateEnvironmentDialog } from "./WorkbenchDialogs.js";
 import { RexynDeployWizard } from "./RexynDeployWizard.js";
 import { AskDock } from "./cards.js";
 import { CapabilityConsole } from "./CapabilityConsole.js";
 import { ProjectCapabilitiesPanel } from "./ProjectCapabilitiesPanel.js";
+import { ProjectDashboardPanel } from "./ProjectDashboardPanel.js";
 import { ProjectOpsPanel } from "./ProjectOpsPanel.js";
 import { ProjectRelayPanel } from "./ProjectRelayPanel.js";
 import { ProjectTeamPanel } from "./ProjectTeamPanel.js";
@@ -460,22 +461,7 @@ function ProjectWorkbench(props: {
   onOpenWizard: () => void;
   onAsk?: (prompt: string) => void;
 }): ReactElement {
-  const [tab, setTab] = useState<"overview" | "capability" | "ops" | "team" | "relay">("overview");
-  const latest = props.runs[0];
-  const nextStep = (() => {
-    if (props.environments.length === 0) return "先创建一个环境（建议从 dev 开始）。";
-    if (!latest) return "环境已就绪；P1 起可在这里评估形态并生成部署计划。";
-    switch (latest.state) {
-      case "failed":
-        return `最近一次运行失败（${latest.steps?.find((step) => step.state === "failed")?.stepId ?? "未知步骤"}）；P1 起可单步重试。`;
-      case "running":
-        return "当前有运行在执行；完成后这里会显示验收结果与访问地址。";
-      case "succeeded":
-        return "最近一次运行成功；下一步可验收、配置监控或发起变更。";
-      default:
-        return `最近一次运行状态：${RUN_STATE[latest.state]?.label ?? latest.state}。`;
-    }
-  })();
+  const [tab, setTab] = useState<"dashboard" | "capability" | "ops" | "team" | "relay">("dashboard");
 
   return (
     <div className="space-y-3">
@@ -523,10 +509,6 @@ function ProjectWorkbench(props: {
         </div>
       </div>
 
-      <Panel title="下一步" description="这里永远只给一个动作，避免新手在多个入口之间犹豫。">
-        <p className="text-xs leading-relaxed text-foreground">{nextStep}</p>
-      </Panel>
-
       {/* 一个项目一个会话入口。各能力页不再各放一个输入框：那会把一次部署
           拆成十几个互不相干的会话。 */}
       <AskDock
@@ -544,8 +526,8 @@ function ProjectWorkbench(props: {
       <nav className="flex flex-wrap gap-1 rounded-lg border border-border bg-surface p-1">
         {(
           [
-            ["overview", "概览"],
-            ["capability", "能力"],
+            ["dashboard", "仪表盘"],
+            ["capability", "资源"],
             ["ops", "运维"],
             ["team", "团队"],
             ["relay", "中继"],
@@ -568,6 +550,14 @@ function ProjectWorkbench(props: {
         ))}
       </nav>
 
+      {tab === "dashboard" ? (
+        <ProjectDashboardPanel
+          projectId={props.project.id}
+          projectName={props.project.name}
+          onAsk={props.onAsk}
+          onCreateEnvironment={props.onCreateEnvironment}
+        />
+      ) : null}
       {tab === "capability" ? (
         <ProjectCapabilitiesPanel
           projectId={props.project.id}
@@ -589,74 +579,6 @@ function ProjectWorkbench(props: {
         />
       ) : null}
 
-      {tab === "overview" ? (
-      <Panel
-        title="环境"
-        description="每个环境有独立的形态、资源与运行历史；dev 与 prod 不再是两个项目。"
-        actions={
-          <Badge variant="outline" className="text-[10px]">
-            {props.environments.length} 个
-          </Badge>
-        }
-      >
-        {props.environments.length === 0 ? (
-          <Empty>还没有环境。建议先建 dev，验证通过后再建 prod。</Empty>
-        ) : (
-          <div className="grid gap-2 md:grid-cols-2">
-            {props.environments.map((env) => (
-              <div key={env.id} className="rounded-lg border border-border bg-background px-3 py-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-foreground">{env.name}</span>
-                  <Badge variant="outline" className="text-[10px]">
-                    {PROFILE_LABEL[env.profile] ?? env.profile}
-                  </Badge>
-                </div>
-                <div className="mt-1 text-[11px] text-foreground-subtle">
-                  {env.provider || "未选云厂商"}
-                  {env.region ? ` · ${env.region}` : ""} · {env.status || "未部署"}
-                </div>
-                <div className="mt-1 text-[11px] text-foreground-subtle">
-                  部署入口：右上角「评估并部署」；评估器会给出形态与成本。
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Panel>
-      ) : null}
-
-      {tab === "overview" ? (
-      <Panel title="最近运行" description="一次运行对应一张计划与一次审批。">
-        {props.runs.length === 0 ? (
-          <Empty>还没有运行。P1 起可以从这里发起第一次部署。</Empty>
-        ) : (
-          <table className="w-full border-collapse">
-            <thead>
-              <tr>
-                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>运行</th>
-                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>环境</th>
-                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>状态</th>
-                <th className={cn(TABLE_HEAD, "px-2 py-1.5")}>开始</th>
-              </tr>
-            </thead>
-            <tbody>
-              {props.runs.slice(0, 8).map((run) => (
-                <tr key={run.id}>
-                  <td className={cn(TABLE_CELL, "px-2 py-1 font-mono text-[11px]")}>{run.id}</td>
-                  <td className={cn(TABLE_CELL, "px-2 py-1")}>{run.environmentId}</td>
-                  <td className={cn(TABLE_CELL, "px-2 py-1")}>
-                    <Badge variant="outline" className={cn("text-[10px]", RUN_STATE[run.state]?.className)}>
-                      {RUN_STATE[run.state]?.label ?? run.state}
-                    </Badge>
-                  </td>
-                  <td className={cn(TABLE_CELL, "px-2 py-1 text-[11px]")}>{formatTime(run.startedAt ?? run.createdAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Panel>
-      ) : null}
     </div>
   );
 }

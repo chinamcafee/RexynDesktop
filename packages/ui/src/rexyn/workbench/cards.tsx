@@ -179,7 +179,7 @@ export interface Fact {
   tone?: Tone;
 }
 
-export function FactSheet(props: { rows: Fact[]; columns?: 1 | 2 | 3; className?: string }): ReactElement {
+export function FactSheet(props: { rows: Fact[]; columns?: 1 | 2 | 3 | 4; className?: string }): ReactElement {
   const [copied, setCopied] = useState("");
   const columns = props.columns ?? 2;
   async function copy(key: string, value: string): Promise<void> {
@@ -198,6 +198,7 @@ export function FactSheet(props: { rows: Fact[]; columns?: 1 | 2 | 3; className?
         columns === 1 && "grid-cols-1",
         columns === 2 && "sm:grid-cols-2",
         columns === 3 && "sm:grid-cols-2 lg:grid-cols-3",
+        columns === 4 && "grid-cols-2 lg:grid-cols-4",
         props.className,
       )}
     >
@@ -263,6 +264,153 @@ export function MetricStrip(props: {
           ) : null}
         </div>
       ))}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * 仪表盘原语
+ * ------------------------------------------------------------------ */
+
+/**
+ * 健康分环：数字大、说明小，颜色只表达状态。
+ *
+ * 环本身不是装饰：它把"100 分里丢了多少"变成一眼可见的长度，比分数的
+ * 小数点更容易读。低于 60 时用 danger，60–85 用 warning。
+ */
+export function ScoreRing(props: {
+  value: number;
+  max?: number;
+  caption?: string;
+  tone?: Tone;
+  size?: number;
+  className?: string;
+}): ReactElement {
+  const max = props.max && props.max > 0 ? props.max : 100;
+  const ratio = Math.max(0, Math.min(1, props.value / max));
+  const size = props.size ?? 108;
+  const stroke = 9;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const tone = props.tone ?? (ratio >= 0.85 ? "success" : ratio >= 0.6 ? "warning" : "danger");
+  return (
+    <div className={cn("relative shrink-0", props.className)} style={{ width: size, height: size }}>
+      <svg
+        viewBox={`0 0 ${size} ${size}`}
+        className={cn("size-full -rotate-90", TONE_TEXT[tone])}
+        role="img"
+        aria-label={`健康分 ${Math.round(props.value)} / ${max}`}
+      >
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={stroke} className="stroke-border" />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          stroke="currentColor"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - ratio)}
+          className="transition-[stroke-dashoffset] duration-700 ease-out"
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-[26px] font-semibold leading-none tabular-nums text-foreground">
+          {Math.round(props.value)}
+        </span>
+        {props.caption ? (
+          <span className="mt-1 text-[9px] uppercase tracking-[0.12em] text-foreground-subtle">{props.caption}</span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 趋势图：只画一条线和一个面积，不加坐标轴网格。
+ *
+ * 仪表盘里的趋势是用来判断"在涨还是在降"的，不是用来读精确值的：
+ * 精确值放在标题旁与每个点的 title 里。因此这里刻意保持极简——
+ * 三条极淡的水平参考线 + 一条主线 + 末点标记。
+ */
+export function TrendChart(props: {
+  points: { label: string; value: number }[];
+  formatValue?: (value: number) => string;
+  tone?: Tone;
+  height?: number;
+  className?: string;
+}): ReactElement {
+  const gradientId = useId().replace(/[:]/g, "");
+  const tone = props.tone ?? "primary";
+  const height = props.height ?? 132;
+  const format = props.formatValue ?? ((value: number) => String(value));
+  const points = props.points;
+  const max = Math.max(1, ...points.map((point) => point.value));
+  // Round the ceiling so a flat line does not hug the top edge.
+  const ceiling = max * 1.15;
+  const plot = (value: number): number => 8 + (1 - value / ceiling) * 84;
+
+  if (points.length === 0) {
+    return <div className={cn("flex items-center justify-center text-[11px] text-foreground-subtle", props.className)} style={{ height }}>还没有成本数据</div>;
+  }
+
+  const coordinates = points.map((point, index) => {
+    const x = points.length === 1 ? 50 : (index / (points.length - 1)) * 100;
+    return { x, y: plot(point.value), point };
+  });
+  const line = coordinates.map((entry, index) => `${index === 0 ? "M" : "L"}${entry.x.toFixed(2)},${entry.y.toFixed(2)}`).join(" ");
+  const area = `${line} L100,100 L0,100 Z`;
+  const last = coordinates[coordinates.length - 1];
+  const firstPoint = points[0];
+  const lastPoint = points[points.length - 1];
+
+  return (
+    <div className={cn("relative", props.className)} style={{ height }}>
+      <div className={cn("absolute inset-0", TONE_TEXT[tone])}>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="size-full" aria-hidden="true">
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.26" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {[8, 50, 92].map((y) => (
+            <line key={y} x1="0" y1={y} x2="100" y2={y} stroke="currentColor" strokeOpacity="0.08" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+          ))}
+          <path d={area} fill={`url(#${gradientId})`} />
+          <path
+            d={line}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+          {coordinates.map((entry) => (
+            <rect key={entry.point.label} x={entry.x - 0.6} y="0" width="1.2" height="100" fill="transparent">
+              <title>{`${entry.point.label} · ${format(entry.point.value)}`}</title>
+            </rect>
+          ))}
+        </svg>
+      </div>
+      {points.length > 1 && last ? (
+        <span
+          className={cn(
+            "pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-current",
+            TONE_TEXT[tone],
+          )}
+          style={{ left: `${last.x}%`, top: `${last.y}%` }}
+        />
+      ) : null}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between text-[10px] text-foreground-subtle">
+        <span>{firstPoint?.label ?? ""}</span>
+        <span>{lastPoint?.label ?? ""}</span>
+      </div>
+      <div className="pointer-events-none absolute left-0 top-0 rounded bg-background/70 px-1 text-[10px] text-foreground-subtle">
+        {format(max)}
+      </div>
     </div>
   );
 }
