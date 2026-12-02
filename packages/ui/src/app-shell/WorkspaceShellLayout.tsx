@@ -1960,7 +1960,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
         >
           {(
             [
-              { mode: "k3s" as const, label: "K3s 集群项目", icon: Server, hint: "standard 部署项目：采购/接入 → K3s → 应用" },
+              { mode: "k3s" as const, label: "K3s 项目", icon: Server, hint: "standard 部署项目：采购/接入 → K3s → 应用" },
               { mode: "kkrepo" as const, label: "kkRepo 项目", icon: Package, hint: "standard 部署项目：kkRepo 安装与仓库登记" },
               { mode: "demo" as const, label: "本地 Demo", icon: FlaskConical, hint: "scratch 独立会话：本机/临时验证，不进入部署项目" },
             ]
