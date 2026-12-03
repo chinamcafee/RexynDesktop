@@ -353,20 +353,56 @@ export async function requestRexynCuaPermission(
       // 失败时退回打开设置面板。
     }
   } else {
-    // 屏幕录制没有等价的 request API：macOS 只在这个 app **真正尝试捕获屏幕**时，
-    // 才把它登记进「屏幕录制」列表。这里发起一次最小捕获（1×1 缩略图），
-    // 让系统弹出授权引导；未授权时抛错或返回空都是预期结果。
-    try {
-      await desktopCapturer.getSources({
-        types: ["screen"],
-        thumbnailSize: { width: 1, height: 1 },
-        fetchWindowIcons: false,
-      });
-    } catch {
-      // 不影响随后的系统引导。
+    // 屏幕录制没有等价的 JS API。Electron 的 desktopCapturer.getSources 只枚举源，
+    // 不会把 app 登记进「录屏与系统录音」列表——这也是之前点了没反应的原因。
+    // CGRequestScreenCaptureAccess() 是系统唯一入口：由随包分发的助手调用，
+    // 责任链归属 RexynDesktop，登记的就是主 app。
+    const triggered = await requestScreenCaptureViaHelper();
+    if (!triggered) {
+      try {
+        await desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: { width: 1, height: 1 },
+          fetchWindowIcons: false,
+        });
+      } catch {
+        // 不影响随后的系统引导。
+      }
     }
   }
   return openRexynCuaPermissionSettings(kind);
+}
+
+/**
+ * 调用 Resources/rexyn-screen-permission（CGRequestScreenCaptureAccess）。
+ *
+ * 返回 true 表示助手已执行（无论当前是否已授权），false 表示未打包/助手缺失，
+ * 调用方需退回 desktopCapturer 兜底。
+ */
+function requestScreenCaptureViaHelper(): Promise<boolean> {
+  const helper = join(process.resourcesPath ?? "", "rexyn-screen-permission");
+  if (!existsSync(helper)) return Promise.resolve(false);
+  return new Promise<boolean>((resolveTriggered) => {
+    let settled = false;
+    const finish = (triggered: boolean): void => {
+      if (settled) return;
+      settled = true;
+      resolveTriggered(triggered);
+    };
+    const child = spawn(helper, [], { stdio: "ignore" });
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(true);
+    }, 4_000);
+    child.on("error", () => {
+      clearTimeout(timer);
+      finish(false);
+    });
+    child.on("exit", () => {
+      clearTimeout(timer);
+      finish(true);
+    });
+  });
 }
 
 function resolveAppIcon(): Electron.NativeImage {

@@ -126,4 +126,13 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
   驱动自带的英文 SwiftUI 窗口（标题 `Set up …`）。该窗口在任何场景下都不允许出现：
   启动自检卡、设置页「电脑控制」、深链三条入口必须全部指向 `RexynCuaGrantDialog`；
   改完要在构建产物里确认 `permissions grant` 调用为 0。
+- **屏幕录制授权必须走系统 API**：`resources/rexyn-screen-permission`
+  （源码 `packages/desktop/scripts/rexyn-screen-permission.c`，调用
+  `CGRequestScreenCaptureAccess()`）。**不要用 `desktopCapturer.getSources` 当作授权请求**——
+  它只枚举源，不会把 app 写进「录屏与系统录音」列表，用户点了不会有任何反应。
+  助手由主进程 spawn，责任链归属 RexynDesktop，登记的就是主 app。
+- **本地打包必须用固定签名证书**：先跑 `scripts/rexyn-cua/setup-signing-cert.sh`
+  （生成 `Rexyn Local Development` 自签名证书）。ad-hoc 签名的指定需求是 cdhash，
+  每打包一次就变，已授予的辅助功能 / 屏幕录制会立刻失效，且列表里残留「已开」的假记录。
+  `afterPack` 会在追加 Bridge / 引擎 / 授权助手之后自动重签，无证书时退回 ad-hoc 并告警。
 - 详细设计见 `docs/RexynOps-DevDocs/30-vibeops-architecture/README.md`。

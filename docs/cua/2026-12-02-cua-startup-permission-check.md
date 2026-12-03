@@ -33,6 +33,27 @@
 
 仓库里的 `packages/zcode-cua` 是开源占位包，不参与 Rexyn 的实际桌面操作。
 
+### 两类权限的登记方式不同
+
+| 权限 | 触发方式 | 结果 |
+| --- | --- | --- |
+| 辅助功能 | `systemPreferences.isTrustedAccessibilityClient(true)`（内部 `AXIsProcessTrustedWithOptions(prompt)`） | 系统弹窗，并把 RexynDesktop 写入列表 |
+| 屏幕录制 | 随包助手 `Resources/rexyn-screen-permission` 调 `CGRequestScreenCaptureAccess()` | 系统弹窗，并把 RexynDesktop 写入列表 |
+
+**屏幕录制不能用 `desktopCapturer.getSources` 代替**：它只枚举可捕获的源，不会调用 TCC，
+用户点了「去授权」后系统列表里什么都不会出现（实测连 `kTCCServiceScreenCapture` 记录都不会创建）。
+助手由主进程 spawn，是 RexynDesktop 的子进程，责任链归属主 app，因此登记的是 RexynDesktop
+而不是引擎。
+
+### 本地打包必须用固定证书
+
+`afterPack` 会在追加 Bridge / 引擎 / 授权助手之后重签。**必须先用
+`scripts/rexyn-cua/setup-signing-cert.sh` 安装 `Rexyn Local Development` 自签名证书**：
+ad-hoc 签名的指定需求是 `cdhash`，每次打包都会变，已授予的辅助功能 / 屏幕录制立即失效，
+且系统设置里还残留「已开启」的假记录，极易误判为授权成功。
+证书签名的指定需求是 `identifier "com.rexynops.desktop" and certificate root = H"…"`，
+跨构建稳定，重新打包不影响已有授权。
+
 ## 1. 第一性原理
 
 1. **能力缺口必须在撞墙之前暴露。** 用户第一次触发电脑控制（接管云控制台、过验证码、点审批）时才

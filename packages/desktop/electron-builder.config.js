@@ -1,7 +1,8 @@
 /* eslint-disable max-lines -- Electron Builder config keeps related packaging hooks together so build order stays explicit. */
+import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { readdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { HELPER_APP_NAME } from "@zcode/zcode-cua/broker/helperConstants";
@@ -394,6 +395,74 @@ function copyRexynCuaEngineIntoFrameworks(resourcesDir) {
   cpSync(source, target, { recursive: true });
   chmodSync(resolve(target, "Contents", "MacOS", "cua-driver-local"), 0o755);
   console.log(`[builder] 电脑控制引擎已打入 Frameworks: ${target}`);
+}
+
+/**
+ * 编译屏幕录制授权助手并放进 Resources。
+ *
+ * macOS 没有 JS 层的「请求屏幕录制权限」API：Electron 的 desktopCapturer.getSources
+ * 只枚举源，不会把 app 登记进「录屏与系统录音」列表。CGRequestScreenCaptureAccess()
+ * 是系统唯一入口。助手由主进程 spawn，责任链归属 RexynDesktop，所以 TCC 登记的是主 app。
+ */
+function buildRexynScreenPermissionHelper(resourcesDir) {
+  if (process.platform !== "darwin") return;
+  const source = resolve(desktopPackageRoot, "scripts", "rexyn-screen-permission.c");
+  if (!existsSync(source)) {
+    console.warn("[builder] 缺少 rexyn-screen-permission.c，屏幕录制授权将无法登记。");
+    return;
+  }
+  const target = resolve(resourcesDir, "rexyn-screen-permission");
+  execFileSync("clang", ["-O2", "-framework", "CoreGraphics", "-o", target, source], {
+    stdio: "inherit",
+  });
+  chmodSync(target, 0o755);
+  console.log(`[builder] 屏幕录制授权助手已打入 Resources: ${target}`);
+}
+
+/**
+ * 打包期往 bundle 里追加 Resources / Frameworks 会让 Electron 自带的签名失效
+ * （codesign 报 "code has no resources but signature indicates they must be present"），
+ * LaunchServices 会因此拒绝启动，所以必须在追加完成后重签。
+ *
+ * 优先用本机自签名证书（scripts/rexyn-cua/setup-signing-cert.sh 创建）：
+ * ad-hoc 签名的指定需求是 cdhash，每打包一次就变，已授予的辅助功能 / 屏幕录制
+ * 会全部失效；证书签名的指定需求是 identifier + 证书根哈希，跨构建稳定。
+ */
+const LOCAL_SIGNING_IDENTITY = "Rexyn Local Development";
+const LOCAL_SIGNING_KEYCHAIN = resolve(homedir(), "Library", "Keychains", "rexyn-signing.keychain-db");
+
+function resolveLocalSigningIdentity() {
+  const configured = process.env.REXYN_CODE_SIGN_IDENTITY?.trim();
+  if (configured) return configured;
+  try {
+    if (!existsSync(LOCAL_SIGNING_KEYCHAIN)) return undefined;
+    // 钥匙串锁定会导致 codesign 静默失败，先解锁（密码只在本地开发证书上使用）。
+    execFileSync("security", ["unlock-keychain", "-p", "rexynbuild", LOCAL_SIGNING_KEYCHAIN], {
+      stdio: "ignore",
+    });
+    const identities = execFileSync("security", ["find-identity", "-p", "codesigning"], {
+      encoding: "utf8",
+    });
+    return identities.includes(LOCAL_SIGNING_IDENTITY) ? LOCAL_SIGNING_IDENTITY : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function signPackagedApp(context) {
+  if (context.electronPlatformName !== "darwin") return;
+  if (process.env.CSC_LINK || process.env.CSC_NAME) return;
+  const appName = `${context.packager?.appInfo?.productFilename ?? "RexynDesktop"}.app`;
+  const appPath = resolve(context.appOutDir, appName);
+  if (!existsSync(appPath)) return;
+  const identity = resolveLocalSigningIdentity();
+  execFileSync("codesign", ["--deep", "--force", "--sign", identity ?? "-", appPath], {
+    stdio: "inherit",
+  });
+  console.log(
+    `[builder] 已重签（${identity ?? "ad-hoc"}）: ${appPath}` +
+      (identity ? "" : "；ad-hoc 签名每次打包都会让系统授权失效，建议先跑 scripts/rexyn-cua/setup-signing-cert.sh"),
+  );
 }
 
 function copyRexynBridgeIntoResources(resourcesDir) {
@@ -845,6 +914,10 @@ export default {
     runTimedSync("afterPack:copyRexynCuaEngine", () =>
       copyRexynCuaEngineIntoFrameworks(resolvePackagedResourcesDir(context)),
     );
+    // 屏幕录制授权必须走系统 API，助手随包分发（附加在签名之后，故需重签）。
+    runTimedSync("afterPack:buildRexynScreenPermissionHelper", () =>
+      buildRexynScreenPermissionHelper(resolvePackagedResourcesDir(context)),
+    );
     if (actualWindowsTarget && shouldPackageComputerUseHelper) {
       await runTimedAsync("afterPack:finalizePackagedWindowsCuaHelper", () =>
         finalizePackagedWindowsCuaHelper({
@@ -881,6 +954,8 @@ export default {
         signWindowsHelper(context, PREINSTALLED_ENTRY_SHIM),
       );
     }
+    // 所有追加内容完成后再重签一次，否则 bundle 签名不完整、系统会拒绝启动。
+    runTimedSync("afterPack:signPackagedApp", () => signPackagedApp(context));
   },
   afterSign: async (context) => {
     if (context.electronPlatformName === "win32") {
