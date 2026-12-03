@@ -26,7 +26,7 @@
     "prepare:preinstalled-entry-shim": "node scripts/build-windows-preinstalled-entry-shim.mjs",
     "prepare:macos-window-bounds": "node scripts/build-macos-window-bounds.mjs",
     "build:no-runtime-assets": "pnpm prepare:build-meta && node scripts/run-production-build.mjs",
-    "build": "pnpm prepare:runtime-assets && pnpm run build:no-runtime-assets",
+    "build": "pnpm prepare:rexyn-bridge && pnpm prepare:runtime-assets && pnpm run build:no-runtime-assets",
     "test:installer-nsh-smoke": "node scripts/test-installer-nsh-smoke.mjs",
     "test:auto-update-install-reentry-smoke": "node scripts/auto-update-install-reentry-smoke.mjs",
     "test:auto-update-ca-constraints-smoke": "node scripts/auto-update-ca-constraints-smoke.mjs",
@@ -57,7 +57,8 @@
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "test:agent-crash-diagnostic": "tsx --test test/agent-crash-diagnostic.node.test.ts",
-    "test:e2e:retention": "tsx --test test/e2e/conversation-session/runtime/manual-review/pending/conversation-session-snapshot-retention.test.ts"
+    "test:e2e:retention": "tsx --test test/e2e/conversation-session/runtime/manual-review/pending/conversation-session-snapshot-retention.test.ts",
+    "prepare:rexyn-bridge": "node scripts/prepare-rexyn-bridge.mjs"
   },
   "dependencies": {
     "@arms/rum-electron": "^0.0.3",

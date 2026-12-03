@@ -504,29 +504,19 @@ export function RexynOpsPage({
             prompt:
               "盘点当前云账号与机器池：列出未归属资源、重复资源与可回收项，给出收编或回收建议。",
           },
-        ].map((action, index) => {
+        ].map((action) => {
           const Icon = action.icon;
-          const primary = index === 0;
+          // 三个动作是并列的可选入口，没有主次：任何一张卡单独高亮都会被读成
+          // 「已选中」或「推荐」，反而让人以为必须先点第一个。统一中性底色，
+          // 只在 hover / focus 时给反馈。
           return (
             <button
               key={action.id}
               type="button"
               onClick={() => onStartVibe?.(action.prompt)}
-              className={cn(
-                "group flex items-start gap-3 rounded-xl border p-3 text-left transition-colors",
-                primary
-                  ? "border-primary/40 bg-primary/[0.06] hover:bg-primary/[0.1]"
-                  : "border-border bg-surface hover:border-foreground/20 hover:bg-surface-hover",
-              )}
+              className="group flex items-start gap-3 rounded-xl border border-border bg-surface p-3 text-left transition-colors hover:border-foreground/20 hover:bg-surface-hover"
             >
-              <span
-                className={cn(
-                  "flex size-9 shrink-0 items-center justify-center rounded-lg border",
-                  primary
-                    ? "border-primary/30 bg-primary/10 text-primary"
-                    : "border-border bg-background text-foreground-subtle",
-                )}
-              >
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground-subtle transition-colors group-hover:text-foreground">
                 <Icon className="size-4" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1">

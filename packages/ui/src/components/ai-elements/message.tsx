@@ -79,6 +79,7 @@ import {
 import { STREAMDOWN_CONTROLS } from "@/components/ai-elements/streamdown-controls.js";
 import { resolveMessageLinkOpenTarget } from "@/embeddedBrowserHelpers.js";
 import { buildFileLinkLineFocus, type CodeViewerSource } from "@/lib/codeViewer.js";
+import { RexynToolChip, rexynToolMetaFor } from "@/rexyn/workbench/toolChips.js";
 import { persistLastSelectedEditorId } from "@/lib/editorPreference.js";
 import {
   FileDisplayIcon,
@@ -2201,6 +2202,19 @@ export const MessageResponse = memo(
           const isBlockCode = "data-block" in codeProps;
 
           if (!isBlockCode) {
+            // 工具名走 chip：让「会弹提问卡 / 会弹审批卡」在文本里就能被认出来，
+            // 而不是和普通行内代码混在一起。白名单之外一律保持原样。
+            const inlineText = extractCodeText(children).trim();
+            const toolMeta = rexynToolMetaFor(inlineText);
+            if (toolMeta) {
+              return (
+                <RexynToolChip
+                  name={inlineText}
+                  tone={toolMeta.tone}
+                  hint={toolMeta.hint}
+                />
+              );
+            }
             return (
               <code
                 className={cn(

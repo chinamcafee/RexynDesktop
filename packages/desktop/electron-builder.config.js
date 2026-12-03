@@ -16,6 +16,7 @@ import {
   restoreTargetNodePtyPrebuild,
 } from "./scripts/node-pty-package-assets.mjs";
 import { cleanupPackagedSourcemaps } from "./scripts/packaged-sourcemap-cleanup.mjs";
+import { buildRexynBridge } from "./scripts/prepare-rexyn-bridge.mjs";
 import { pruneIncompatiblePlatformPackages } from "./scripts/packaged-platform-dependency-prune.mjs";
 import { getTargetPlatform } from "./scripts/target-platform.mjs";
 import {
@@ -724,6 +725,9 @@ export default {
     `node_modules/node-pty/prebuilds/${targetPlatform.key}/**`,
   ],
   beforePack: async (context) => {
+    // 每次打包都重新编译 Bridge，保证安装包里的后端与源码同版本。
+    // 放在 beforePack 而不是 npm prepare：直接跑 electron-builder 时也能覆盖到。
+    runTimedSync("beforePack:buildRexynBridge", () => buildRexynBridge());
     runTimedSync("beforePack:restoreTargetNodePtyPrebuild", () =>
       restoreTargetNodePtyPrebuild({ desktopPackageRoot, targetPlatform }),
     );
