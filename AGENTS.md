@@ -105,6 +105,12 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
   `CuaDriverLocal`（14 字节）编译进了路径判定，本仓库靠等长字节替换打品牌包
   （`scripts/rexyn-cua/install-branded-driver.sh`）。改名/改长会直接让驱动拒绝启动，
   不是可随手重构的字符串。embedded 模式下这个 bundle 不应出现在隐私列表里。
+- **dev 版没有独立 TCC 身份，不要用它验证授权**：dev 由终端/WorkBuddy 的 shell 拉起，
+  macOS 把授权责任归给那个宿主，所以 `check_permissions` 永远读到宿主的权限（看起来
+  「已授权」）。要验证或使用真实授权，必须用打包版 `/Applications/RexynDesktop.app`
+  （bundle id `com.rexynops.desktop`），由 LaunchServices 启动；只有它会以自己的名字
+  出现在「隐私与安全性」里。重置授权用 `scripts/rexyn-cua/reset-permissions.sh`，
+  该脚本只动 RexynDesktop 的记录，不碰宿主。
 - **启动期系统权限自检只有一处**：`packages/ui/src/rexyn/StartupPermissionGuide.tsx` +
   `packages/ui/src/hooks/useRexynCuaPermissions.ts`（规则见
   `docs/cua/2026-12-02-cua-startup-permission-check.md`）。只在 macOS 桌面端、引擎可用且
