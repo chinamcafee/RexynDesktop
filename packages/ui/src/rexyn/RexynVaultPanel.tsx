@@ -10,6 +10,7 @@ import {
   RefreshCw,
   ScanLine,
   Search,
+  Upload,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
@@ -127,7 +128,23 @@ interface Anomalies {
   };
 }
 
+interface BundleImportResult {
+  mode: string;
+  entries: Array<{
+    relPath: string;
+    kind: string;
+    consumer: string;
+    storage: string;
+    action: string;
+    target: string;
+  }>;
+  applied: number;
+  skipped: number;
+  backupDir?: string;
+}
+
 interface ExportResult {
+  skipped?: string[];
   path: string;
   origin: string;
   entries: number;
@@ -385,6 +402,7 @@ export function RexynVaultPage(): ReactElement {
   const [detail, setDetail] = useState<VaultEntry | null>(null);
   const [promoteTarget, setPromoteTarget] = useState<PromoteTarget | null>(null);
   const [exportTarget, setExportTarget] = useState<ExportSelection | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   // 多选跨归属保留；切换分区时清空，避免把上一个分区的条目带进导出。
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [purgeOpen, setPurgeOpen] = useState(false);
@@ -812,6 +830,10 @@ export function RexynVaultPage(): ReactElement {
             <Download className="size-3.5" />
             导出
           </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setImportOpen(true)}>
+            <Upload className="size-3.5" />
+            导入
+          </Button>
           <Button type="button" variant="ghost" size="sm" onClick={() => setPurgeOpen(true)}>
             <Trash2 className="size-3.5" />
             清理
@@ -1140,6 +1162,17 @@ export function RexynVaultPage(): ReactElement {
         }}
         onError={setError}
       />
+
+      <ImportDialog
+        open={importOpen}
+        platform={platform}
+        onClose={() => setImportOpen(false)}
+        onDone={(message) => {
+          setImportOpen(false);
+          setNotice(message);
+          void reload();
+        }}
+      />
     </div>
   );
 }
@@ -1293,6 +1326,172 @@ function OverviewSection(props: {
         </Panel>
       </div>
     </>
+  );
+}
+
+/** 导入加密包：选目录 → 预检（不写盘）→ 执行。 */
+function ImportDialog(props: {
+  open: boolean;
+  platform: ReturnType<typeof useOptionalPlatform>;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}): ReactElement {
+  const [dir, setDir] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [deviceKey, setDeviceKey] = useState("");
+  const [plan, setPlan] = useState<BundleImportResult | null>(null);
+  const [result, setResult] = useState<BundleImportResult | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!props.open) return;
+    setPlan(null);
+    setResult(null);
+    setError("");
+    setPassphrase("");
+    setDeviceKey("");
+    setDir("");
+  }, [props.open]);
+
+  if (!props.open) return <></>;
+
+  const run = async (apply: boolean) => {
+    if (!dir) {
+      setError("先选择加密包目录");
+      return;
+    }
+    setBusy(apply ? "apply" : "plan");
+    setError("");
+    try {
+      const payload = await bridge<BundleImportResult>("/local/vault/import-bundle", "POST", {
+        from: dir,
+        passphrase,
+        device_private_key: deviceKey.trim(),
+        apply,
+        actor: "desktop",
+      });
+      if (apply) {
+        setResult(payload);
+        // 导入云密钥后立刻探活：状态直接回到 READY，不要求用户再去点一次。
+        const cloud = payload.entries.find((entry) => entry.kind.startsWith("credential.cloud."));
+        let suffix = "";
+        if (cloud) {
+          const vendor = cloud.kind.split(".")[2] || "tencent";
+          try {
+            const probe = await bridge<{ ok: boolean; error?: string }>("/api/cloud/verify", "POST", {
+              vendor_id: vendor,
+            });
+            suffix = probe.ok ? "；云账号探活通过" : `；云账号探活失败：${probe.error || "未知原因"}`;
+          } catch (cause) {
+            suffix = `；云账号探活失败：${errorText(cause)}`;
+          }
+        }
+        props.onDone(`已导入 ${payload.applied} 条（备份在 ${payload.backupDir || "quarantine"}）${suffix}`);
+      } else {
+        setPlan(payload);
+      }
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>导入凭据包</DialogTitle>
+          <DialogDescription>
+            预检不会写盘；执行前会把被覆盖的文件备份到 quarantine。Bridge 凭据只合并对应节点。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3 text-xs">
+          <div>
+            <div className="text-foreground-subtle">包目录</div>
+            <div className="mt-0.5 flex items-center gap-2">
+              <span className="min-w-0 flex-1 break-all font-mono text-[11px]">
+                {dir || "（未选择）"}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={Boolean(busy)}
+                onClick={async () => {
+                  const picked = await props.platform?.selectDirectory();
+                  if (picked) setDir(picked);
+                }}
+              >
+                <FolderOpen className="size-3.5" />
+                选择
+              </Button>
+            </div>
+          </div>
+          <Input
+            type="password"
+            autoComplete="new-password"
+            placeholder="口令（口令模式必填）"
+            value={passphrase}
+            onChange={(event) => setPassphrase(event.target.value)}
+          />
+          <Input
+            placeholder="设备私钥（设备模式，base64；可留空）"
+            value={deviceKey}
+            onChange={(event) => setDeviceKey(event.target.value)}
+          />
+          {plan ? (
+            <div className="rounded-lg border border-border bg-background p-2">
+              <div className="text-[11px] font-medium text-foreground">
+                预检：{plan.entries.length} 条（跳过 {plan.skipped}）
+              </div>
+              <div className="mt-1 max-h-40 space-y-1 overflow-auto">
+                {plan.entries.map((entry) => (
+                  <div key={entry.relPath} className="flex items-center gap-2 text-[10px]">
+                    <Badge variant="outline" className="text-[10px]">
+                      {entry.action === "overwrite" ? "覆盖" : entry.action}
+                    </Badge>
+                    <span className="min-w-0 flex-1 truncate font-mono">{entry.relPath}</span>
+                    <span className="text-foreground-subtle">{entry.target}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {result ? (
+            <Notice tone="ok">
+              已导入 {result.applied} 条；备份目录 {result.backupDir || "—"}
+            </Notice>
+          ) : null}
+          {error ? <Notice tone="error">{error}</Notice> : null}
+        </div>
+
+        <div className="flex items-center justify-end gap-1.5">
+          <Button type="button" variant="outline" size="sm" onClick={props.onClose}>
+            关闭
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={Boolean(busy) || Boolean(result)}
+            onClick={() => void run(false)}
+          >
+            {busy === "plan" ? "预检中…" : "预检"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={Boolean(busy) || !plan || Boolean(result)}
+            onClick={() => void run(true)}
+          >
+            {busy === "apply" ? "导入中…" : "执行导入"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1858,12 +2057,18 @@ function ExportDialog(props: {
   const [result, setResult] = useState<ExportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [mode, setMode] = useState<"passphrase" | "device">("passphrase");
+  const [passphrase, setPassphrase] = useState("");
+  const [recipient, setRecipient] = useState("");
 
   useEffect(() => {
     if (props.open) {
       setDir(props.backupDir);
       setResult(null);
       setError("");
+      setPassphrase("");
+      setMode("passphrase");
+      setRecipient("");
     }
   }, [props.open, props.backupDir]);
 
@@ -1895,14 +2100,21 @@ function ExportDialog(props: {
     }
     const request = props.request;
     if (!request) return;
+    if (mode === "passphrase" && passphrase.trim().length < 8) {
+      setError("口令至少 8 位；它只用于加密这个包，不会保存");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const payload = await bridge<ExportResult>("/local/vault/export", "POST", {
+      const payload = await bridge<ExportResult>("/local/vault/export-bundle", "POST", {
         ...(request.entries?.length
           ? { entries: request.entries }
           : { origin: request.origin ?? "all" }),
         to: dir,
+        mode,
+        passphrase: mode === "passphrase" ? passphrase : "",
+        recipient_public_key: mode === "device" ? recipient.trim() : "",
         actor: "desktop",
       });
       setResult(payload);
@@ -1949,9 +2161,43 @@ function ExportDialog(props: {
               </Button>
             </div>
           </div>
+          <div>
+            <div className="text-foreground-subtle">加密方式</div>
+            <ChoiceChips
+              value={mode}
+              onSelect={(next) => setMode(next as "passphrase" | "device")}
+              options={[
+                { id: "passphrase", label: "口令", hint: "换机 / 交接" },
+                { id: "device", label: "目标设备公钥", hint: "已配对设备" },
+              ]}
+            />
+            <div className="mt-2">
+              {mode === "passphrase" ? (
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="口令（至少 8 位，仅用于本次导出）"
+                  value={passphrase}
+                  onChange={(event) => setPassphrase(event.target.value)}
+                />
+              ) : (
+                <Input
+                  placeholder="目标设备 X25519 公钥（base64）"
+                  value={recipient}
+                  onChange={(event) => setRecipient(event.target.value)}
+                />
+              )}
+            </div>
+            <p className="mt-1 text-[10px] text-foreground-subtle">
+              {mode === "passphrase"
+                ? "包内每条凭据独立加密；口令不落盘。"
+                : "只有持有对应私钥的设备能解开；服务端无法解密。"}
+            </p>
+          </div>
           {result ? (
             <Notice tone="ok">
-              已导出 {result.entries} 条（{formatBytes(result.bytes)}）到 {result.path}
+              已导出 {result.entries} 条（{formatBytes(result.bytes)}）
+              {result.skipped?.length ? `，跳过 ${result.skipped.length} 条禁止导出项` : ""}到 {result.path}
             </Notice>
           ) : null}
           {error ? <Notice tone="error">{error}</Notice> : null}
