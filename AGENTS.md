@@ -111,5 +111,8 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
   某项未授权时出现。非模态、可稍后处理，拒绝后必须保留
   `设置 → 基础设置 → 电脑控制` 的直达入口。不要在设置页之外再造第二套权限状态或授权入口。
 - **授权只用 RexynDesktop 自己的弹窗**：`packages/ui/src/rexyn/RexynCuaGrantDialog.tsx`，
-  文案走 i18n 跟随设置语言；禁止调用上游 `cua-driver permissions grant`（会弹英文原生窗口）。
+  文案走 i18n 跟随设置语言；**禁止调用上游 `cua-driver permissions grant`**——它会拉起
+  驱动自带的英文 SwiftUI 窗口（标题 `Set up …`）。该窗口在任何场景下都不允许出现：
+  启动自检卡、设置页「电脑控制」、深链三条入口必须全部指向 `RexynCuaGrantDialog`；
+  改完要在构建产物里确认 `permissions grant` 调用为 0。
 - 详细设计见 `docs/RexynOps-DevDocs/30-vibeops-architecture/README.md`。

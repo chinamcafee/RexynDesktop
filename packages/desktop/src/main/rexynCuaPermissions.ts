@@ -43,7 +43,6 @@ const LEGACY_APP_PATHS = [
   "/Applications/CuaDriverLocal.app",
 ] as const;
 
-const STATUS_TIMEOUT_MS = 8_000;
 const PROBE_TIMEOUT_MS = 6_000;
 const DAEMON_WAIT_MS = 6_000;
 
@@ -207,9 +206,18 @@ let daemonReady: Promise<boolean> | null = null;
  * 关键：如果已有 daemon 是「独立身份」启动的（历史版本、或 `permissions grant`
  * 拉起的），它会把授权记到引擎自己名下——那正是用户在隐私列表里看到陌生条目的原因。
  * 这里先停掉它、清掉 stale socket，再以 embedded 模式重启，保证授权始终归 RexynDesktop。
+ *
+ * 注意：**绝不调用 `permissions grant`**。那条路径会拉起驱动自带的英文引导窗口
+ * （"Set up …"），RexynDesktop 的授权引导一律走 `RexynCuaGrantDialog`。
  */
 export function ensureRexynCuaDaemon(logger?: DriverLogger): Promise<boolean> {
-  if (daemonReady) return daemonReady;
+  if (daemonReady) {
+    return daemonReady.then((ready) => {
+      // 上一次失败就别再缓存，下一次查询要能重新拉起。
+      if (!ready) daemonReady = null;
+      return ready;
+    });
+  }
   daemonReady = (async () => {
     if (process.platform !== "darwin") return false;
     const driver = resolveDriverCommand();
@@ -258,7 +266,14 @@ export async function readRexynCuaPermissions(): Promise<RexynCuaPermissionStatu
   // 首次查询前确保 daemon 以 embedded 模式运行（授权归属 RexynDesktop）。
   await ensureRexynCuaDaemon();
 
-  const probe = await callCheckPermissions(driver);
+  let probe = await callCheckPermissions(driver);
+  if (!probe.available) {
+    // daemon 可能在运行期退出（崩溃、用户手动 stop、或上一次拉起失败）：
+    // 清掉缓存后重启一次再读，避免界面一直停在「不可用」。
+    daemonReady = null;
+    await ensureRexynCuaDaemon();
+    probe = await callCheckPermissions(driver);
+  }
   if (probe.available) {
     return {
       available: true,
