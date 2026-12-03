@@ -1,5 +1,5 @@
 /* eslint-disable max-lines -- 凭据保险箱是独立一级板块：概览、本机、部署项目、独立会话、未归属五个分区共享同一份索引与弹窗状态；拆文件会把这套状态机拆散。 */
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -67,6 +67,9 @@ interface VaultEntry {
   purpose: string;
   sensitivity: string;
   aiAccess: string;
+  consumer?: string;
+  storage?: string;
+  exportPolicy?: string;
   regenerable: boolean;
   checksum?: string;
   sizeBytes: number;
@@ -200,6 +203,45 @@ const ACCESS_LABEL: Record<string, string> = {
   "metadata-only": "仅元数据",
   deny: "完全禁止",
 };
+
+const CONSUMER_LABEL: Record<string, string> = {
+  desktop: "RexynDesktop 凭据",
+  bridge: "Bridge 凭据",
+  shared: "共用凭据",
+};
+
+const STORAGE_LABEL: Record<string, string> = {
+  vault: "保险箱",
+  bridge: "Bridge 凭据库",
+};
+
+const EXPORT_LABEL: Record<string, string> = {
+  open: "可明文导出",
+  sealed: "需加密导出",
+  forbidden: "禁止导出",
+};
+
+const EXPORT_TONE: Record<string, string> = {
+  open: "text-foreground-subtle",
+  sealed: "text-foreground-subtle",
+  forbidden: "text-destructive",
+};
+
+/** 消费者徽章：Bridge 与 Desktop 的凭据必须一眼可分。 */
+function ConsumerBadge(props: { consumer?: string }): ReactElement {
+  const consumer = props.consumer || "desktop";
+  const tone =
+    consumer === "bridge"
+      ? "border-info/40 text-info"
+      : consumer === "shared"
+        ? "border-border text-foreground-subtle"
+        : "border-primary/30 text-primary";
+  return (
+    <Badge variant="outline" className={cn("text-[10px]", tone)}>
+      {CONSUMER_LABEL[consumer] ?? consumer}
+    </Badge>
+  );
+}
 
 const SENSITIVITY_LABEL: Record<string, string> = {
   public: "公开",
@@ -664,6 +706,20 @@ export function RexynVaultPage(): ReactElement {
     });
   }, []);
 
+  const setEntriesSelected = useCallback((entries: VaultEntry[], selected: boolean) => {
+    setSelection((current) => {
+      const next = new Set(current);
+      for (const entry of entries) {
+        const key = entryRefKey(entry);
+        if (selected) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearSelection = useCallback(() => setSelection(new Set()), []);
+
   const toggleEntries = useCallback((entries: VaultEntry[]) => {
     setSelection((current) => {
       const next = new Set(current);
@@ -789,6 +845,20 @@ export function RexynVaultPage(): ReactElement {
       {error ? <Notice tone="error">{error}</Notice> : null}
       {notice ? <Notice tone="ok">{notice}</Notice> : null}
 
+      {selection.size ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background px-3 py-2">
+          <Badge variant="outline" className="text-[10px]">
+            已选 {selection.size} 条
+          </Badge>
+          <span className="text-[11px] text-foreground-subtle">
+            跨分区保留；导出只包含所选条目。
+          </span>
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={clearSelection}>
+            清空
+          </Button>
+        </div>
+      ) : null}
+
       {section === "overview" ? (
         <OverviewSection
           summary={summary}
@@ -820,6 +890,8 @@ export function RexynVaultPage(): ReactElement {
           selectedKeys={selection}
           onToggle={toggleEntry}
           onToggleAll={() => toggleEntries(visibleEntries)}
+          onSelectMany={setEntriesSelected}
+          onClearSelection={clearSelection}
           onExportAll={() => openExport({ origin: "device", label: "本机全部" })}
           onExportSelected={() =>
             openExport({ entries: selectedRefs, label: `已选 ${selectedRefs.length} 条` })
@@ -851,6 +923,8 @@ export function RexynVaultPage(): ReactElement {
           selectedKeys={selection}
           onToggle={toggleEntry}
           onToggleAll={() => toggleEntries(visibleEntries)}
+          onSelectMany={setEntriesSelected}
+          onClearSelection={clearSelection}
           onExportAll={() => openExport({ origin: "session", label: "全部独立会话" })}
           onExportSelected={() =>
             openExport({ entries: selectedRefs, label: `已选 ${selectedRefs.length} 条` })
@@ -903,6 +977,8 @@ export function RexynVaultPage(): ReactElement {
           selectedKeys={selection}
           onToggle={toggleEntry}
           onToggleAll={() => toggleEntries(visibleEntries)}
+          onSelectMany={setEntriesSelected}
+          onClearSelection={clearSelection}
           onExportAll={() => openExport({ origin: "project", label: "全部部署项目" })}
           onExportSelected={() =>
             openExport({ entries: selectedRefs, label: `已选 ${selectedRefs.length} 条` })
@@ -935,6 +1011,8 @@ export function RexynVaultPage(): ReactElement {
           selectedKeys={selection}
           onToggle={toggleEntry}
           onToggleAll={() => toggleEntries(visibleEntries)}
+          onSelectMany={setEntriesSelected}
+          onClearSelection={clearSelection}
           onExportAll={() => openExport({ origin: "unassigned", label: "全部未归属" })}
           onExportSelected={() =>
             openExport({ entries: selectedRefs, label: `已选 ${selectedRefs.length} 条` })
@@ -1234,6 +1312,8 @@ function ScopedSection(props: {
   selectedKeys: Set<string>;
   onToggle: (entry: VaultEntry) => void;
   onToggleAll: () => void;
+  onSelectMany: (entries: VaultEntry[], selected: boolean) => void;
+  onClearSelection: () => void;
   onExportAll: () => void;
   onExportSelected: () => void;
   onExportOne: (entry: VaultEntry) => void;
@@ -1350,6 +1430,8 @@ function ScopedSection(props: {
                     selectedKeys={props.selectedKeys}
                     onToggle={props.onToggle}
                     onToggleAll={props.onToggleAll}
+                    onSelectMany={props.onSelectMany}
+                    onClearSelection={props.onClearSelection}
                     onExportOne={props.onExportOne}
                     onReveal={props.onReveal}
                     onSelect={props.onEntry}
@@ -1400,23 +1482,39 @@ function EntryTable(props: {
   selectedKeys: Set<string>;
   onToggle: (entry: VaultEntry) => void;
   onToggleAll: () => void;
+  onSelectMany: (entries: VaultEntry[], selected: boolean) => void;
+  onClearSelection: () => void;
   onExportOne: (entry: VaultEntry) => void;
   onReveal: (target: string) => void;
   onSelect: (entry: VaultEntry) => void;
 }): ReactElement {
+  const lastIndex = useRef<number | null>(null);
   const allSelected =
     props.entries.length > 0 &&
     props.entries.every((entry) => props.selectedKeys.has(entryRefKey(entry)));
+  const someSelected = props.entries.some((entry) => props.selectedKeys.has(entryRefKey(entry)));
   return (
-    <div className="max-h-[440px] overflow-auto rounded-lg border border-border">
+    <div
+      className="max-h-[440px] overflow-auto rounded-lg border border-border"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          props.onClearSelection();
+        }
+      }}
+    >
       <table className="w-full border-collapse">
         <thead className="sticky top-0 bg-surface">
           <tr>
             <th className={cn(TABLE_HEAD, "w-8 px-2 py-1.5 text-left")}>
               <input
+                ref={(node) => {
+                  if (node) node.indeterminate = someSelected && !allSelected;
+                }}
                 type="checkbox"
                 className="size-3.5 accent-primary"
                 aria-label="全选当前列表"
+                aria-checked={someSelected && !allSelected ? "mixed" : allSelected}
                 checked={allSelected}
                 onChange={props.onToggleAll}
               />
@@ -1425,16 +1523,51 @@ function EntryTable(props: {
             <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>类型</th>
             <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>敏感度</th>
             <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-left")}>时间</th>
-            <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-right")}>位置</th>
+            <th className={cn(TABLE_HEAD, "px-2 py-1.5 text-right")}>操作</th>
           </tr>
         </thead>
         <tbody>
-          {props.entries.map((entry) => (
+          {props.entries.map((entry, index) => {
+            const key = entryRefKey(entry);
+            const selected = props.selectedKeys.has(key);
+            return (
             <tr
               key={entry.id}
-              className="cursor-pointer border-t border-border/60 hover:bg-muted/40"
+              tabIndex={0}
+              aria-selected={selected}
+              className="cursor-pointer border-t border-border/60 hover:bg-muted/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               onClick={() => props.onSelect(entry)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  props.onSelect(entry);
+                }
+                if (event.key === " ") {
+                  event.preventDefault();
+                  props.onToggle(entry);
+                }
+              }}
             >
+              <td className={cn(TABLE_CELL, "w-8 px-2 py-1.5")}>
+                <input
+                  type="checkbox"
+                  className="size-3.5 accent-primary"
+                  aria-label={`选择 ${entry.relPath}`}
+                  checked={selected}
+                  onChange={() => undefined}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (event.shiftKey && lastIndex.current !== null) {
+                      const from = Math.min(lastIndex.current, index);
+                      const to = Math.max(lastIndex.current, index);
+                      props.onSelectMany(props.entries.slice(from, to + 1), !selected);
+                    } else {
+                      props.onToggle(entry);
+                    }
+                    lastIndex.current = index;
+                  }}
+                />
+              </td>
               <td className={cn(TABLE_CELL, "px-2 py-1.5")}>
                 <div className="break-all font-mono text-[11px] text-foreground">
                   {entry.relPath}
@@ -1444,7 +1577,10 @@ function EntryTable(props: {
                 </div>
               </td>
               <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
-                {kindLabel(entry.kind)}
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-[11px] text-foreground">{kindLabel(entry.kind)}</span>
+                  <ConsumerBadge consumer={entry.consumer} />
+                </span>
               </td>
               <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
                 <SensitivityBadge entry={entry} />
@@ -1482,7 +1618,8 @@ function EntryTable(props: {
                 </button>
               </td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -1502,7 +1639,11 @@ function SensitivityBadge(props: { entry: VaultEntry }): ReactElement {
       <Badge variant="outline" className={cn("text-[10px]", tone)}>
         {label}
       </Badge>
+      <span className={cn("text-[10px]", EXPORT_TONE[props.entry.exportPolicy ?? "sealed"])}>
+        {EXPORT_LABEL[props.entry.exportPolicy ?? "sealed"]}
+      </span>
       <span className="text-[10px] text-foreground-subtle">
+        {STORAGE_LABEL[props.entry.storage ?? "vault"]} ·{" "}
         {ACCESS_LABEL[props.entry.aiAccess] ?? props.entry.aiAccess}
       </span>
     </span>
