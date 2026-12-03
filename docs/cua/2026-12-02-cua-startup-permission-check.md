@@ -6,19 +6,32 @@
 
 ## 0. 先厘清权限主体
 
-本仓库有两条 Computer Use 路径，**TCC 主体不同，不能互相代表**：
-
-电脑控制是 **RexynDesktop 的内置能力**，对外只有一个主体：**RexynDesktop-CUA**。
+电脑控制是 **RexynDesktop 的内置能力**，授权主体只有一个：**RexynDesktop 自己**。
+用户不需要（也不应该）在隐私列表里看到任何「驱动」条目。
 
 | 层 | 实现 | 说明 |
 | --- | --- | --- |
-| 引擎 | `@rexynops/cua` + `vendor/cua-driver` | `REXYN_CUA_MODE` 默认 `driver`，Rexyn 的部署/接管云/验证码都走它 |
-| 授权主体 | `/Applications/CuaDriverLocal.app`（显示名 **RexynDesktop-CUA**、Rexyn 图标、ad-hoc 签名） | bundle 目录名保留上游 local 变体，是为了复用其稳定 TCC 身份；用户在系统设置里只看到 RexynDesktop-CUA |
-| 设置入口 | `设置 → 基础设置 → 电脑控制` | 只有一组权限行；不再出现"两套独立授权"的边界 |
+| 引擎 | `@rexynops/cua` + `vendor/cua-driver` | `REXYN_CUA_MODE` 默认 `driver` |
+| 运行模式 | **embedded**（`CUA_DRIVER_EMBEDDED=1`） | 驱动不申请自己的 TCC 身份，作为子进程继承 RexynDesktop 的授权 |
+| 引擎容器 | `/Applications/RexynDesktopCU.app` | 仅承载二进制；embedded 模式下 **不出现** 在隐私列表里 |
+| 授权主体 | RexynDesktop | 系统设置里只有它一条；`AXIsProcessTrustedWithOptions` 由它发起 |
+| 设置入口 | `设置 → 基础设置 → 电脑控制` | 只有一组权限行 |
 
-仓库里的 `packages/zcode-cua` 是开源占位包，不参与 Rexyn 的实际桌面操作，也不出现在设置页的权限区。
-启动自检与设置页都读 **RexynDesktop-CUA 自己的真值**（`permissions status` + `check_permissions`
-的 pending 判定），否则会出现"设置页说已授权、实际桌面操作仍被 TCC 拦住"的假阴性。
+`check_permissions` 在 embedded 模式下的自述即可验证：
+
+```json
+{"source": {"embedded": true, "attribution": "host",
+            "note": "No separate driver grant exists or is needed.
+                     The driver never raises its own prompt."}}
+```
+
+**为什么 bundle 名是 `RexynDesktopCU` 而不是 `RexynDesktop-CUA`**：驱动二进制把
+`CuaDriverLocal`（14 字节）编译进了路径判定（`bundle.rs` 的 `LOCAL_APP_NAME` /
+`path_is_local` / `is_executable_inside_cuadriver_app`），上游没有可配置入口。
+本仓库用 **等长字节替换** 打成品牌二进制（`scripts/rexyn-cua/install-branded-driver.sh`），
+14 字符是硬约束：短于或长于都会破坏 Mach-O 里的字符串布局。
+
+仓库里的 `packages/zcode-cua` 是开源占位包，不参与 Rexyn 的实际桌面操作。
 
 ## 1. 第一性原理
 

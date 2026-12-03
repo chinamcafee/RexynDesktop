@@ -97,9 +97,14 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 - 改 UI 后验证：`npx tsc --noEmit -p packages/ui` + `npx oxlint packages/ui/src/rexyn`。
 - **人机验证只维护一份**：`resources/rexyn-skills/human-verification`。提示词里只引用、不复述阶梯；
   每个 Rexyn 会话由 `handleStartRexynVibe` 统一补对话约定与技能。
-- **电脑控制是内置能力，只有一个品牌主体**：RexynDesktop-CUA（由 `@rexynops/cua` +
-  `vendor/cua-driver` 提供，安装为 `/Applications/CuaDriverLocal.app`、显示名与图标均为
-  RexynDesktop）。用户可见处禁止出现 ZCode / CuaDriver 的命名与"两套独立授权"的边界说明。
+- **电脑控制的授权主体只有一个：RexynDesktop 自己**。引擎（`@rexynops/cua` +
+  `vendor/cua-driver`）以 **embedded 模式**（`CUA_DRIVER_EMBEDDED=1`）运行，不申请
+  自己的 TCC 身份，权限继承宿主；系统设置里只应出现 RexynDesktop 一条。用户可见处禁止
+  出现 ZCode / CuaDriver 命名，也禁止再引入「驱动单独授权」的表述。
+- **引擎容器 `/Applications/RexynDesktopCU.app` 的名字是硬约束**：驱动二进制把
+  `CuaDriverLocal`（14 字节）编译进了路径判定，本仓库靠等长字节替换打品牌包
+  （`scripts/rexyn-cua/install-branded-driver.sh`）。改名/改长会直接让驱动拒绝启动，
+  不是可随手重构的字符串。embedded 模式下这个 bundle 不应出现在隐私列表里。
 - **启动期系统权限自检只有一处**：`packages/ui/src/rexyn/StartupPermissionGuide.tsx` +
   `packages/ui/src/hooks/useRexynCuaPermissions.ts`（规则见
   `docs/cua/2026-12-02-cua-startup-permission-check.md`）。只在 macOS 桌面端、引擎可用且

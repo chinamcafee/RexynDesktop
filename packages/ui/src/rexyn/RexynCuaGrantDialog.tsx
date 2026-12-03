@@ -10,7 +10,7 @@
  * - 两项都授权后自动关闭。
  */
 import { useCallback, useEffect, type ReactElement } from "react";
-import { Accessibility, Check, ExternalLink, GripVertical, ScreenShare } from "lucide-react";
+import { Accessibility, Check, ExternalLink, ScreenShare } from "lucide-react";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useRexynCuaPermissions } from "@/hooks/useRexynCuaPermissions.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -103,10 +103,6 @@ export function RexynCuaGrantDialog({
     [platform],
   );
 
-  const startDrag = useCallback((): void => {
-    platform.startRexynCuaAppDrag?.();
-  }, [platform]);
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[560px] gap-0 overflow-hidden p-0">
@@ -138,29 +134,9 @@ export function RexynCuaGrantDialog({
                     : "border-border bg-background hover:border-foreground/20",
                 )}
               >
-                {/* 未授权时整块可拖：把 app 直接拖进系统设置列表，比"点 + 找路径"自然。 */}
-                <div
-                  draggable={!ok}
-                  onDragStart={(event) => {
-                    if (ok) {
-                      event.preventDefault();
-                      return;
-                    }
-                    startDrag();
-                  }}
-                  className={cn(
-                    "flex items-center gap-2.5 rounded-lg",
-                    ok ? "cursor-default" : "cursor-grab active:cursor-grabbing",
-                  )}
-                  title={ok ? undefined : intl.formatMessage({ id: "rexyn.cuaGrant.dragHint" })}
-                >
+                {/* 授权主体是 RexynDesktop 本身：系统会把它加入列表，无需拖拽任何驱动。 */}
+                <div className="flex items-center">
                   <RexynMark size={32} />
-                  {!ok ? (
-                    <GripVertical
-                      className="size-4 text-foreground-subtle/50"
-                      aria-hidden="true"
-                    />
-                  ) : null}
                 </div>
 
                 <div className="min-w-0 flex-1">

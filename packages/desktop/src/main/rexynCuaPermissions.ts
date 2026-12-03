@@ -1,34 +1,51 @@
 /**
  * RexynDesktop 内置电脑控制引擎（RexynDesktop-CUA）的 macOS 权限查询与授权辅助。
  *
- * 产品定位：cua-driver 是 RexynDesktop 的内置组件，不是独立产品。对外只暴露
- * 「RexynDesktop-CUA」这一个名字与 Rexyn 图标，授权也按它来记录。仓库里的
- * `@zcode/zcode-cua` 是开源占位包，Rexyn 的桌面操作由品牌化后的内置引擎提供。
+ * 产品定位：cua-driver 是 RexynDesktop 的内置组件，不是独立产品。对外只有一个主体：
+ * **RexynDesktop**。用户在「系统设置 → 隐私与安全性」里只应看到 RexynDesktop 这一条，
+ * 不需要（也不应该）为驱动单独授权。
  *
- * 为什么仍以独立 app bundle 存在：macOS TCC 按「负责进程」记录授权，独立 bundle
- * 才能获得稳定的授权主体；把它做成 RexynDesktop 的 helper app（RexynDesktop-CUA.app）
- * 既满足系统要求，又不让用户在授权列表里看到上游名称。
+ * 实现机制：引擎以 **embedded 模式** 运行（`CUA_DRIVER_EMBEDDED=1`）。此时驱动不申请
+ * 自己的 TCC 身份，而是作为宿主进程的子进程，权限直接继承 RexynDesktop：
  *
- * 约定：
- * - 只读查询，从不触发系统弹窗；
- * - `permissions status` 在未授权时返回 unknown，此时再用 `check_permissions`
- *   区分「等待授权」与「真的不可用」，让启动卡能进入缺权引导而不是静默；
- * - 授权引导由 RexynDesktop 自己的中文弹窗完成，不调用上游的英文 grant 流程。
+ *   "Embedded mode: these booleans reflect the HOST app's TCC grant (the driver is a
+ *    child in the host's responsibility chain). No separate driver grant exists."
+ *
+ * 因此：
+ * - 系统设置里只有 RexynDesktop 一条授权；
+ * - 权限状态由 `check_permissions` 读宿主真值（分项 accessibility / screen_recording）；
+ * - 缺权时由 RexynDesktop 自己发起系统授权请求（`AXIsProcessTrustedWithOptions`），
+ *   驱动永远不会弹自己的窗口。
  */
-import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
-import { ipcMain, nativeImage, shell } from "electron";
+import { ipcMain, nativeImage, shell, systemPreferences } from "electron";
 import { PlatformChannels, type RexynCuaPermissionStatus } from "@zcode/shared";
 
 const execFileAsync = promisify(execFile);
 
-/** 品牌化运行时：显示名 RexynDesktop-CUA，bundle 路径保持上游 local 变体以复用其稳定身份。 */
-const BRANDED_APP_PATH = "/Applications/CuaDriverLocal.app";
-const BRANDED_DRIVER_PATH = `${BRANDED_APP_PATH}/Contents/MacOS/cua-driver`;
+/**
+ * 内置引擎的 app bundle。
+ *
+ * 目录名固定为 `RexynDesktopCU`：它是 14 字符，与驱动里编译期常量等长
+ * （`bundle.rs` 的 `LOCAL_APP_NAME`，构建时做过等长品牌替换），所以不能被随意改名。
+ * 该 bundle 只是引擎的容器；embedded 模式下它 **不** 出现在隐私授权列表里。
+ */
+const BRANDED_APP_PATH = "/Applications/RexynDesktopCU.app";
+const BRANDED_DRIVER_PATH = `${BRANDED_APP_PATH}/Contents/MacOS/cua-driver-local`;
+
+/** 历史品牌化路径，仅作已安装环境兜底。 */
+const LEGACY_APP_PATHS = [
+  "/Applications/RexynDesktop-CUA.app",
+  "/Applications/CuaDriverLocal.app",
+] as const;
 
 const STATUS_TIMEOUT_MS = 8_000;
-const PROBE_TIMEOUT_MS = 5_000;
+const PROBE_TIMEOUT_MS = 6_000;
+const DAEMON_WAIT_MS = 6_000;
 
 const PERMISSION_SETTINGS_URLS = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
@@ -44,19 +61,20 @@ interface DriverLogger {
  * 解析内置引擎的可执行文件：
  * 1. 显式 env（开发/测试注入）；
  * 2. 品牌化后的内置 app；
- * 3. PATH 中的 cua-driver（兼容用户已有安装）。
+ * 3. 历史品牌路径；
+ * 4. PATH 中的 cua-driver（兼容用户已有安装）。
  */
 function resolveDriverCommand(): string {
   const configured = process.env.REXYN_CUA_DRIVER?.trim();
   if (configured) return configured;
   if (existsSync(BRANDED_DRIVER_PATH)) return BRANDED_DRIVER_PATH;
+  for (const appPath of LEGACY_APP_PATHS) {
+    const candidate = `${appPath}/Contents/MacOS/cua-driver`;
+    if (existsSync(candidate)) return candidate;
+    const localCandidate = `${appPath}/Contents/MacOS/cua-driver-local`;
+    if (existsSync(localCandidate)) return localCandidate;
+  }
   return "cua-driver";
-}
-
-function brandedAppPath(driver: string): string | undefined {
-  if (driver === BRANDED_DRIVER_PATH) return BRANDED_APP_PATH;
-  const match = /^(.+\.app)\/Contents\/MacOS\//u.exec(driver);
-  return match?.[1];
 }
 
 function unavailable(
@@ -74,54 +92,153 @@ function unavailable(
   };
 }
 
-function parseDriverStatus(stdout: string, driver: string): RexynCuaPermissionStatus {
-  let parsed: unknown;
+function driverStateDir(): string {
+  return join(homedir(), "Library", "Caches", "cua-driver-local");
+}
+
+function driverSocketPath(): string {
+  return join(driverStateDir(), "cua-driver-local.sock");
+}
+
+/** 从混合输出里取出第一个完整 JSON 对象（驱动可能把提示写在同一行）。 */
+function extractJsonObject(text: string): Record<string, unknown> | null {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
   try {
-    parsed = JSON.parse(stdout);
+    const parsed: unknown = JSON.parse(text.slice(start, end + 1));
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
   } catch {
-    return unavailable(driver, "driver-status-unparsable");
+    return null;
   }
-  if (!parsed || typeof parsed !== "object") {
-    return unavailable(driver, "driver-status-unparsable");
-  }
-  const record = parsed as Record<string, unknown>;
-  const accessibility = record.accessibility;
-  const screenRecording = record.screen_recording ?? record.screenRecording;
-  if (typeof accessibility === "boolean" && typeof screenRecording === "boolean") {
-    return { available: true, driver, accessibility, screenRecording };
-  }
-  return unavailable(
-    driver,
-    typeof record.reason === "string" ? record.reason : "driver-status-unknown",
-    typeof record.next_step === "string"
-      ? record.next_step
-      : typeof record.nextStep === "string"
-        ? record.nextStep
-        : undefined,
-  );
+}
+
+function isEmbeddedSource(record: Record<string, unknown>): boolean {
+  const source = record.source;
+  if (!source || typeof source !== "object") return false;
+  return (source as Record<string, unknown>).embedded === true;
 }
 
 /**
- * `permissions status` 在「引擎已就位但还没授权」时只给 unknown。用一次只读的
- * `check_permissions` 区分 pending：pending 代表确实缺权，应引导用户授权。
+ * 调一次 `check_permissions`。
  *
- * 注意：driver 把 `permissions_pending` 写到 stderr 并以非零码退出，必须同时检查两者。
+ * 已授权时返回分项 JSON；缺权时驱动以非零码退出并把 `permissions_pending`
+ * 写到 stderr。两种情况都算「引擎可用」，只是权限结果不同。
  */
-async function probePermissionsPending(driver: string): Promise<boolean> {
+async function callCheckPermissions(driver: string): Promise<{
+  available: boolean;
+  accessibility: boolean;
+  screenRecording: boolean;
+  embedded: boolean;
+  reason?: string;
+}> {
+  const args = ["call", "check_permissions", '{"prompt":false}'];
+  const options = {
+    encoding: "utf8" as const,
+    timeout: PROBE_TIMEOUT_MS,
+    maxBuffer: 4 * 1024 * 1024,
+  };
   try {
-    const { stdout, stderr } = await execFileAsync(
-      driver,
-      ["call", "check_permissions", '{"prompt":false}'],
-      { encoding: "utf8", timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
-    );
-    return `${stdout}${stderr}`.includes("permissions_pending");
+    const { stdout, stderr } = await execFileAsync(driver, args, options);
+    const combined = `${stdout}${stderr}`;
+    const json = extractJsonObject(combined);
+    if (json && typeof json.accessibility === "boolean") {
+      return {
+        available: true,
+        accessibility: json.accessibility,
+        screenRecording:
+          typeof json.screen_recording === "boolean"
+            ? json.screen_recording
+            : typeof json.screenRecording === "boolean"
+              ? json.screenRecording
+              : false,
+        embedded: isEmbeddedSource(json),
+      };
+    }
+    if (combined.includes("permissions_pending")) {
+      return { available: true, accessibility: false, screenRecording: false, embedded: false };
+    }
+    return { available: false, accessibility: false, screenRecording: false, embedded: false };
   } catch (error) {
-    const stderr =
-      typeof error === "object" && error !== null && "stderr" in error
-        ? String((error as { stderr?: unknown }).stderr ?? "")
-        : "";
-    return stderr.includes("permissions_pending");
+    const record = error as { stdout?: unknown; stderr?: unknown; code?: unknown };
+    const combined = `${String(record.stdout ?? "")}${String(record.stderr ?? "")}`;
+    if (combined.includes("permissions_pending")) {
+      return { available: true, accessibility: false, screenRecording: false, embedded: false };
+    }
+    const json = extractJsonObject(combined);
+    if (json && typeof json.accessibility === "boolean") {
+      return {
+        available: true,
+        accessibility: json.accessibility,
+        screenRecording:
+          typeof json.screen_recording === "boolean" ? json.screen_recording : false,
+        embedded: isEmbeddedSource(json),
+      };
+    }
+    if (String(record.code ?? "") === "ENOENT") {
+      return {
+        available: false,
+        accessibility: false,
+        screenRecording: false,
+        embedded: false,
+        reason: "driver-missing",
+      };
+    }
+    return { available: false, accessibility: false, screenRecording: false, embedded: false };
   }
+}
+
+/** 等 daemon socket 就绪（embedded 启动是异步的）。 */
+async function waitForDaemon(driver: string): Promise<boolean> {
+  const deadline = Date.now() + DAEMON_WAIT_MS;
+  while (Date.now() < deadline) {
+    const probe = await callCheckPermissions(driver);
+    if (probe.available) return true;
+    await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
+}
+
+let daemonReady: Promise<boolean> | null = null;
+
+/**
+ * 确保引擎以 embedded 模式运行。
+ *
+ * 关键：如果已有 daemon 是「独立身份」启动的（历史版本、或 `permissions grant`
+ * 拉起的），它会把授权记到引擎自己名下——那正是用户在隐私列表里看到陌生条目的原因。
+ * 这里先停掉它、清掉 stale socket，再以 embedded 模式重启，保证授权始终归 RexynDesktop。
+ */
+export function ensureRexynCuaDaemon(logger?: DriverLogger): Promise<boolean> {
+  if (daemonReady) return daemonReady;
+  daemonReady = (async () => {
+    if (process.platform !== "darwin") return false;
+    const driver = resolveDriverCommand();
+    if (!existsSync(driver) && !driver.includes("/")) {
+      // 依赖 PATH；由调用方的 ENOENT 分支处理。
+      return false;
+    }
+
+    const existing = await callCheckPermissions(driver);
+    if (existing.available && existing.embedded) return true;
+
+    // 停掉可能存在的独立身份 daemon（幂等，失败不阻塞）。
+    await execFileAsync(driver, ["stop"], { encoding: "utf8", timeout: 5_000 }).catch(() => {});
+    rmSync(driverSocketPath(), { force: true });
+
+    try {
+      const child = spawn(driver, ["serve"], {
+        env: { ...process.env, CUA_DRIVER_EMBEDDED: "1" },
+        detached: true,
+        stdio: "ignore",
+      });
+      child.unref();
+    } catch (error) {
+      logger?.warn("[rexyn-cua] embedded daemon 启动失败", error);
+      return false;
+    }
+    return waitForDaemon(driver);
+  })();
+  return daemonReady;
 }
 
 /** 只读查询。任何失败都折叠成 available:false，不抛给渲染层。 */
@@ -130,41 +247,41 @@ export async function readRexynCuaPermissions(): Promise<RexynCuaPermissionStatu
   if (process.platform !== "darwin") {
     return unavailable(driver, "not-macos");
   }
-  try {
-    const { stdout } = await execFileAsync(driver, ["permissions", "status", "--json"], {
-      encoding: "utf8",
-      timeout: STATUS_TIMEOUT_MS,
-      maxBuffer: 1024 * 1024,
-    });
-    const parsed = parseDriverStatus(stdout, driver);
-    if (parsed.available) return parsed;
-    // 引擎在，但读取被「尚未授权」挡住：这是确定的缺权，不是不可用。
-    if (await probePermissionsPending(driver)) {
-      return { available: true, driver, accessibility: false, screenRecording: false };
-    }
-    return parsed;
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? String((error as { code?: unknown }).code ?? "")
-        : "";
-    if (code === "ENOENT") {
-      return unavailable(
-        driver,
-        "driver-missing",
-        "内置电脑控制引擎未就绪；请重新安装 RexynDesktop，或回到设置 → 基础设置 → 电脑控制重新检查。",
-      );
-    }
-    if (code === "ETIMEDOUT") {
-      return unavailable(driver, "driver-status-timeout");
-    }
-    return unavailable(driver, "driver-status-failed");
+  if (!existsSync(driver) && driver.includes("/")) {
+    return unavailable(
+      driver,
+      "driver-missing",
+      "内置电脑控制引擎未就绪；请重新安装 RexynDesktop，或回到设置 → 基础设置 → 电脑控制重新检查。",
+    );
   }
+
+  // 首次查询前确保 daemon 以 embedded 模式运行（授权归属 RexynDesktop）。
+  await ensureRexynCuaDaemon();
+
+  const probe = await callCheckPermissions(driver);
+  if (probe.available) {
+    return {
+      available: true,
+      driver,
+      accessibility: probe.accessibility,
+      screenRecording: probe.screenRecording,
+    };
+  }
+  if (probe.reason === "driver-missing") {
+    return unavailable(
+      driver,
+      "driver-missing",
+      "内置电脑控制引擎未就绪；请重新安装 RexynDesktop，或回到设置 → 基础设置 → 电脑控制重新检查。",
+    );
+  }
+  return unavailable(driver, "driver-status-failed");
 }
 
 /**
- * 打开 macOS 隐私与安全性面板。授权引导由 RexynDesktop 的中文弹窗承担，
- * 这里只负责把用户送到正确的系统页面。
+ * 打开 macOS 隐私与安全性面板。
+ *
+ * 授权主体是 RexynDesktop 本身：用户可以在这里给 RexynDesktop 打开开关，
+ * 不需要添加任何「驱动」条目。
  */
 export async function openRexynCuaPermissionSettings(
   kind: "accessibility" | "screen_recording",
@@ -178,10 +295,31 @@ export async function openRexynCuaPermissionSettings(
   }
 }
 
+/**
+ * 由 RexynDesktop 自己发起系统授权请求。
+ *
+ * 辅助功能：`AXIsProcessTrustedWithOptions(prompt)` 会让 macOS 弹出
+ * 「RexynDesktop 想要控制这台电脑」，授权后无需重启。
+ * 屏幕录制：系统没有等价的 API，只能把用户送到对应面板。
+ */
+export async function requestRexynCuaPermission(
+  kind: "accessibility" | "screen_recording",
+): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  if (kind === "accessibility") {
+    try {
+      systemPreferences.isTrustedAccessibilityClient(true);
+    } catch {
+      // 失败时退回打开设置面板。
+    }
+  }
+  return openRexynCuaPermissionSettings(kind);
+}
+
 function resolveAppIcon(): Electron.NativeImage {
   const candidates = [
     "/Applications/RexynDesktop.app/Contents/Resources/icon.png",
-    "/Applications/CuaDriverLocal.app/Contents/Resources/icon.icns",
+    `${BRANDED_APP_PATH}/Contents/Resources/icon.icns`,
   ];
   for (const candidate of candidates) {
     if (!existsSync(candidate)) continue;
@@ -192,30 +330,25 @@ function resolveAppIcon(): Electron.NativeImage {
 }
 
 /**
- * 从授权弹窗把内置引擎拖进系统设置列表。
- *
- * Electron 的原生拖拽必须在 dragstart 事件链路里同步发起，因此走 send（不是 invoke）。
- * 目标文件是 app bundle 本身，macOS 辅助功能列表接受 .app 拖入。
+ * 保留拖拽通道：embedded 模式下不再需要它，但旧版渲染层可能仍会触发，
+ * 这里只把 app bundle 交出去，不产生副作用。
  */
 function startRexynCuaAppDrag(sender: Electron.WebContents): void {
-  const driver = resolveDriverCommand();
-  const appPath = brandedAppPath(driver);
-  if (!appPath || !existsSync(appPath)) return;
+  if (!existsSync(BRANDED_APP_PATH)) return;
   try {
-    sender.startDrag({ file: appPath, icon: resolveAppIcon() });
+    sender.startDrag({ file: BRANDED_APP_PATH, icon: resolveAppIcon() });
   } catch {
-    // 拖拽失败不阻塞：弹窗同时提供「打开系统设置」与手动添加说明。
+    // 拖拽失败不阻塞。
   }
 }
 
 export function registerRexynCuaPermissionIpcHandlers(logger: DriverLogger): void {
   ipcMain.handle(PlatformChannels.RexynCuaPermissions, () => readRexynCuaPermissions());
-  // 兼容旧调用：返回当前真值，真正的授权引导在渲染层弹窗完成。
+  // 兼容旧调用：返回当前真值，授权引导由渲染层弹窗 + 本文件的 request 完成。
   ipcMain.handle(PlatformChannels.GrantRexynCuaPermissions, () => readRexynCuaPermissions());
   ipcMain.handle(
     PlatformChannels.RexynCuaOpenPermissionSettings,
-    (_event, kind: "accessibility" | "screen_recording") =>
-      openRexynCuaPermissionSettings(kind),
+    (_event, kind: "accessibility" | "screen_recording") => requestRexynCuaPermission(kind),
   );
   ipcMain.on(PlatformChannels.RexynCuaStartAppDrag, (event) => {
     startRexynCuaAppDrag(event.sender);
@@ -223,5 +356,9 @@ export function registerRexynCuaPermissionIpcHandlers(logger: DriverLogger): voi
   logger.info("[rexyn-cua] 权限通道已注册", {
     driver: resolveDriverCommand(),
     platform: process.platform,
+  });
+  // 启动即把引擎拉到 embedded 模式，避免历史独立身份残留在隐私列表里。
+  void ensureRexynCuaDaemon(logger).then((ready) => {
+    if (!ready) logger.warn("[rexyn-cua] embedded daemon 未就绪，将在首次查询时重试");
   });
 }
