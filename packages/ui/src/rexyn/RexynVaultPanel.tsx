@@ -178,7 +178,7 @@ interface PromoteTarget {
   originPath?: string;
 }
 
-type VaultSection = "overview" | "device" | "sessions" | "projects" | "unassigned";
+type VaultSection = "overview" | "device" | "sessions" | "projects" | "unassigned" | "sync";
 
 const SECTIONS: { id: VaultSection; label: string }[] = [
   { id: "overview", label: "概览" },
@@ -186,10 +186,11 @@ const SECTIONS: { id: VaultSection; label: string }[] = [
   { id: "sessions", label: "独立会话" },
   { id: "projects", label: "部署项目" },
   { id: "unassigned", label: "未归属" },
+  { id: "sync", label: "同步" },
 ];
 
 const SECTION_COPY: Record<
-  Exclude<VaultSection, "overview">,
+  Exclude<VaultSection, "overview" | "sync">,
   { title: string; description: string; empty: string }
 > = {
   device: {
@@ -766,6 +767,7 @@ export function RexynVaultPage(): ReactElement {
     sessions: totals.sessions,
     projects: totals.projects,
     unassigned: totals.unassigned,
+    sync: 0,
   };
 
   return (
@@ -857,9 +859,12 @@ export function RexynVaultPage(): ReactElement {
             onClick={() => switchSection(item.id)}
           >
             {item.label}
-            <span className="ml-1 text-[10px] tabular-nums text-foreground-subtle">
-              {sectionCounts[item.id]}
-            </span>
+            {/* 「同步」不是条目分区，挂个 0 会被误读成"没有可同步的东西"。 */}
+            {item.id === "sync" ? null : (
+              <span className="ml-1 text-[10px] tabular-nums text-foreground-subtle">
+                {sectionCounts[item.id]}
+              </span>
+            )}
           </Button>
         ))}
       </div>
@@ -1086,6 +1091,10 @@ export function RexynVaultPage(): ReactElement {
             </Button>
           }
         />
+      ) : null}
+
+      {section === "sync" ? (
+        <SyncSection platform={platform} onNotice={setNotice} onError={setError} />
       ) : null}
 
       <EntryDialog
@@ -1492,6 +1501,233 @@ function ImportDialog(props: {
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * 同步：把凭据推给另一台设备，或从另一台设备拉取。
+ *
+ * 这里只做三件事——看本机身份、按 scope 打包/接收、执行服务端下发的删除与重推
+ * 指令。密钥本身从不出现在界面上：包在对象存储里是密文，只有目标设备的私钥能开。
+ */
+function SyncSection(props: {
+  platform: ReturnType<typeof useOptionalPlatform>;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}): ReactElement {
+  const [identity, setIdentity] = useState<{ deviceId: string; publicKey: string } | null>(null);
+  const [targetDevice, setTargetDevice] = useState("");
+  const [targetKey, setTargetKey] = useState("");
+  const [scope, setScope] = useState("bridge");
+  const [bundleId, setBundleId] = useState("");
+  const [busy, setBusy] = useState("");
+  const [result, setResult] = useState<string[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const payload = await bridge<{ deviceId: string; publicKey: string }>(
+          "/local/vault/relay/identity",
+          "GET",
+        );
+        if (!cancelled) setIdentity(payload);
+      } catch {
+        // 同步代理未就绪时静默：分区里会显示"未就绪"，不需要报错条。
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const run = async (key: string, action: () => Promise<string[]>) => {
+    setBusy(key);
+    setResult([]);
+    try {
+      setResult(await action());
+    } catch (cause) {
+      props.onError(errorText(cause));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-2">
+      <Panel title="本机身份" description="对方需要这个设备 ID 与公钥才能把包推给本机。">
+        {identity ? (
+          <div className="space-y-2 px-1 text-xs">
+            <div>
+              <div className="text-foreground-subtle">设备 ID</div>
+              <div className="mt-0.5 flex items-center gap-2">
+                <span className="min-w-0 flex-1 break-all font-mono text-[11px]">
+                  {identity.deviceId}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(identity.deviceId);
+                    props.onNotice("设备 ID 已复制。");
+                  }}
+                >
+                  复制
+                </Button>
+              </div>
+            </div>
+            <div>
+              <div className="text-foreground-subtle">公钥（X25519）</div>
+              <div className="mt-0.5 flex items-center gap-2">
+                <span className="min-w-0 flex-1 break-all font-mono text-[10px] text-foreground-subtle">
+                  {identity.publicKey}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(identity.publicKey);
+                    props.onNotice("公钥已复制。");
+                  }}
+                >
+                  复制
+                </Button>
+              </div>
+            </div>
+            <p className="text-[10px] leading-relaxed text-foreground-subtle">
+              私钥只在本机 <span className="font-mono">device-key.json</span>；任何同步通道都拿不到它。
+            </p>
+          </div>
+        ) : (
+          <Empty>同步代理未就绪：需要至少完成一次服务端配置。</Empty>
+        )}
+      </Panel>
+
+      <Panel
+        title="推送给另一台设备"
+        description="按 scope 打包：Bridge 凭据只进 bridge 包，落到对方的凭据库；Desktop/共用落到保险箱。"
+      >
+        <div className="space-y-2 px-1 text-xs">
+          <ChoiceChips
+            value={scope}
+            onSelect={setScope}
+            options={[
+              { id: "bridge", label: "Bridge 凭据" },
+              { id: "desktop", label: "Desktop 凭据" },
+              { id: "shared", label: "共用凭据" },
+            ]}
+          />
+          <Input
+            placeholder="目标设备 ID"
+            value={targetDevice}
+            onChange={(event) => setTargetDevice(event.target.value)}
+          />
+          <Input
+            placeholder="目标设备公钥（base64）"
+            value={targetKey}
+            onChange={(event) => setTargetKey(event.target.value)}
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={Boolean(busy) || !targetDevice || !targetKey}
+              onClick={() =>
+                void run("publish", async () => {
+                  const payload = await bridge<{ bundleId: string; entries: number }>(
+                    "/local/vault/relay/publish",
+                    "POST",
+                    { scope, target_device: targetDevice, target_public_key: targetKey, origin: "device" },
+                  );
+                  setBundleId(payload.bundleId);
+                  props.onNotice(`已打包 ${payload.entries} 条，包 ${payload.bundleId}。`);
+                  return [`包 ${payload.bundleId}：${payload.entries} 条已上传`];
+                })
+              }
+            >
+              {busy === "publish" ? "打包中…" : "打包并上传"}
+            </Button>
+            <span className="text-[10px] text-foreground-subtle">只打包 device 归属的条目</span>
+          </div>
+        </div>
+      </Panel>
+
+      <Panel
+        title="从另一台设备接收"
+        description="填入包 ID 即可拉取；应用后逐条回报结果，冲突时保留较新的本地版本。"
+      >
+        <div className="space-y-2 px-1 text-xs">
+          <Input
+            placeholder="包 ID（vb_…）"
+            value={bundleId}
+            onChange={(event) => setBundleId(event.target.value)}
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={Boolean(busy) || !bundleId || !identity}
+              onClick={() =>
+                void run("pull", async () => {
+                  const payload = await bridge<{
+                    applied: number;
+                    skipped: number;
+                    failed: number;
+                    entries: Array<{ relPath: string; action: string; detail?: string }>;
+                  }>("/local/vault/relay/pull", "POST", {
+                    bundle_id: bundleId,
+                    target_device: identity?.deviceId ?? "",
+                  });
+                  props.onNotice(
+                    `已应用 ${payload.applied} 条，跳过 ${payload.skipped} 条，失败 ${payload.failed} 条。`,
+                  );
+                  return payload.entries.map(
+                    (entry) => `${entry.action} · ${entry.relPath}${entry.detail ? `（${entry.detail}）` : ""}`,
+                  );
+                })
+              }
+            >
+              {busy === "pull" ? "拉取中…" : "拉取并应用"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={Boolean(busy)}
+              onClick={() =>
+                void run("drain", async () => {
+                  const payload = await bridge<{ handled: number }>(
+                    "/local/vault/relay/drain",
+                    "POST",
+                    {},
+                  );
+                  props.onNotice(`已处理 ${payload.handled} 条指令。`);
+                  return [`处理指令 ${payload.handled} 条`];
+                })
+              }
+            >
+              执行待办指令
+            </Button>
+          </div>
+        </div>
+      </Panel>
+
+      <Panel title="本次结果" description="逐条列出应用/跳过原因；旧值留档在 quarantine。">
+        {result.length === 0 ? (
+          <Empty>还没有操作记录。</Empty>
+        ) : (
+          <div className="space-y-1 px-1">
+            {result.map((line) => (
+              <div key={line} className="break-all font-mono text-[10px] text-foreground-subtle">
+                {line}
+              </div>
+            ))}
+          </div>
+        )}
+      </Panel>
+    </div>
   );
 }
 
