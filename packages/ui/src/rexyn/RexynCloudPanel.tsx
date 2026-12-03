@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Boxes, CloudCog, Loader2, MonitorSmartphone, RefreshCw, Server, Sparkles } from "lucide-react";
+import { Boxes, CloudCog, Loader2, MonitorSmartphone, RefreshCw, Server, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText } from "./bridge.js";
@@ -87,6 +87,11 @@ interface VendorState {
   capabilities: CapabilityStatus[];
   next_steps?: string[];
   last_error?: string;
+  /** 最近一次探活结果，跨重启保留。 */
+  probe_ok?: boolean;
+  probe_reason?: string;
+  probe_error?: string;
+  probe_at?: string;
   updated_at?: string;
 }
 
@@ -148,6 +153,31 @@ function sshUserForImage(image: string): string {
   if (value.includes("debian")) return "admin";
   if (value.includes("rocky") || value.includes("alma")) return "root";
   return "root";
+}
+
+/** 账号卡的一句话状态：必须区分"没有密钥""未验证""失效""不可达"。 */
+function credentialCopy(state: VendorState): string {
+  if (state.status === "READY") {
+    return "密钥可用，探活通过。采购、部署与日常操作都不需要你再提供凭据。";
+  }
+  if (state.status === "NEEDS_LOGIN") {
+    return "密钥已被云厂商拒绝（删除 / 禁用 / 轮换）。让 Agent 打开控制台确认子账号是否还在：存在就轮换密钥，丢失就重建子账号。";
+  }
+  if (state.status === "DEGRADED") {
+    if (state.probe_error) {
+      return "厂商 API 暂时不可达，密钥本身未必失效；网络恢复后会自动复核。";
+    }
+    return "密钥已保存，应用重启后还没复核过。点「验证 API」确认它是否仍然有效。";
+  }
+  return "还没有可用的 API 密钥。Agent 会在控制台创建子账号、授予最小策略并写入保险箱。";
+}
+
+function credentialPrompt(state: VendorState): string {
+  const name = state.display_name;
+  if (state.status === "NEEDS_LOGIN") {
+    return `我的${name} API 密钥已被云厂商拒绝。请先调用 POST /api/cloud/credentials/repair（vendor_id=${state.vendor_id}），拿到 api-repair 任务后在右侧浏览器打开控制台；我完成登录与 MFA 后，你按剧本判断子账号是否还在——存在就轮换密钥，丢失就重建子账号并补最小权限与财务策略，最后保存并探活。不要问我要选哪一种。`;
+  }
+  return `用浏览器接管 ${name}：打开控制台让我完成登录，然后由你创建最小权限子账号、开启编程访问，创建 API 密钥并写入保险箱；完成后调用 /api/v2/cloud/verify 自检。`;
 }
 
 export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): ReactElement {
@@ -221,6 +251,23 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
           : "已打开控制台。登录与 MFA 由你完成；之后 Agent 会在同一个标签页里创建子账号与密钥。",
       );
       await refreshTasks();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function verifyKey(): Promise<void> {
+    setBusy("verify");
+    setError("");
+    setNotice("");
+    try {
+      const result = await bridge<{ ok: boolean; error?: string }>("/api/cloud/verify", "POST", {
+        vendor_id: selected,
+      });
+      setNotice(result.ok ? "探活通过，密钥可用。" : result.error || "探活未通过，密钥可能已失效。");
+      await refresh();
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -357,9 +404,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
                     ) : null}
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-foreground-subtle">
-                    {current.status === "READY"
-                      ? "密钥可用，购买、探活与部署都不需要你再提供。"
-                      : "缺 API 密钥。Agent 会在控制台里创建子账号、授予最小策略并写入保险箱。"}
+                    {credentialCopy(current)}
                   </p>
                   {current.last_error ? (
                     // 后端 nextStep 是给 Agent/排查用的长文案；界面只留第一句，
@@ -374,14 +419,33 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant={current.status === "READY" ? "outline" : "default"}
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => props.onAsk?.(`用浏览器接管 ${current.display_name}：打开控制台让我完成登录，然后由你创建最小权限子账号、开启编程访问，创建 API 密钥并写入保险箱；完成后调用 /api/v2/cloud/verify 自检。`)}
-                >
-                  <Sparkles className="size-3.5" /> {current.status === "READY" ? "重新校验密钥" : "让 Agent 创建密钥"}
-                </Button>
+                {current.status === "READY" || current.status === "DEGRADED" ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => void verifyKey()}
+                    disabled={busy === "verify"}
+                  >
+                    {busy === "verify" ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="size-3.5" />
+                    )}
+                    验证 API
+                  </Button>
+                ) : null}
+                {current.status === "READY" ? null : (
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => props.onAsk?.(credentialPrompt(current))}
+                  >
+                    <Sparkles className="size-3.5" />
+                    {current.status === "NEEDS_LOGIN" ? "让 Agent 修复密钥" : "让 Agent 创建密钥"}
+                  </Button>
+                )}
               </div>
             </div>
 

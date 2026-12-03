@@ -205,8 +205,17 @@ const SENSITIVITY_LABEL: Record<string, string> = {
   public: "公开",
   internal: "内部",
   secret: "机密",
-  "secret-non-exportable": "禁止导出",
+  "secret-non-exportable": "机密（禁止导出）",
 };
+
+/** 调用方会按 <domain>.<category>.<detail> 自然命名，逐字查表必然落空。 */
+function kindLabel(kind: string): string {
+  const exact = KIND_LABEL[kind];
+  if (exact) return exact;
+  if (kind.startsWith("credential.cloud.")) return "云 API 密钥";
+  if (kind.startsWith("credential.app.")) return "应用凭据";
+  return kind;
+}
 
 const KIND_LABEL: Record<string, string> = {
   "credential.ssh.private_key": "SSH 私钥",
@@ -1435,7 +1444,7 @@ function EntryTable(props: {
                 </div>
               </td>
               <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
-                {KIND_LABEL[entry.kind] ?? entry.kind}
+                {kindLabel(entry.kind)}
               </td>
               <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
                 <SensitivityBadge entry={entry} />
@@ -1571,7 +1580,7 @@ function EntryDialog(props: {
           <dt className="text-foreground-subtle">路径</dt>
           <dd className="col-span-2 break-all font-mono text-[11px]">{entry.relPath}</dd>
           <dt className="text-foreground-subtle">类型</dt>
-          <dd className="col-span-2">{KIND_LABEL[entry.kind] ?? entry.kind}</dd>
+          <dd className="col-span-2">{kindLabel(entry.kind)}</dd>
           <dt className="text-foreground-subtle">敏感度</dt>
           <dd className="col-span-2">
             {SENSITIVITY_LABEL[entry.sensitivity] ?? entry.sensitivity} ·{" "}

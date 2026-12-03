@@ -44,7 +44,19 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 1. 调 **`RexynProviderStatus`**（只读，不返回任何密钥）。
 2. `configured=true` → 直接用 API，不进控制台。
-3. `configured=false` → 按固定流程走：
+3. `configured=false` → **先看 `status` 与 `probe_error` 判断是哪一种“不可用”，不要一律重走创建流程**：
+
+   | status | 含义 | 动作 |
+   | --- | --- | --- |
+   | `NEEDS_CREDENTIAL` | 从来没有可用密钥 | 走下面的创建流程（第 3.1 步起） |
+   | `NEEDS_LOGIN`（`probe_error` 为鉴权类） | 密钥被云厂商拒绝（删除/禁用/轮换） | 调 `POST /api/cloud/credentials/repair`（`vendor_id`）→ 拿 `api-repair` 任务 → 按剧本分支处理，**不要重建** |
+   | `DEGRADED` 且 `probe_error` 是网络类 | 厂商 API 不可达，密钥未必失效 | 停手，说明网络问题；**不要**让用户重新授权、不要重新签发密钥 |
+
+   `api-repair` 的分支判断由页面事实决定，不要问用户选哪一个：
+   在 CAM 用户列表搜索子账号名（默认 `rexyn-ops`）——**存在（含被禁用）→ 只轮换密钥**；
+   **被删除 / 从未存在 → 重建子账号**并补最小权限与 `finance_policies`。
+
+4. 需要创建时，按固定流程走：
    1. 调 **`rexyn_cloud_attach_console`**（`vendor_id` 用项目已定的 provider）→ 控制台在右侧浏览器面板打开，返回 `task.id`；
    2. **先判断登录态**：返回 `status=DONE` / `result.ok=true` 说明桌面已检测到控制台处于登录态（或标签页 URL 在 `console.cloud.tencent.com` 且不是 `/login`），直接进入第 4 步，**不要弹登录确认**；
    3. 只有返回 `AWAITING_OPERATOR`（页面确实停在登录页/授权页）才用 **`AskUserQuestion`**：header「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」「稍后再说」；
@@ -52,7 +64,8 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
       选「稍后再说」→ 停在本轮，不要重复开页，也不要改用外部浏览器或另开窗口。
 
    注意：`NEEDS_CREDENTIAL` 只表示没有 API 密钥，不代表控制台没登录；不要把“缺密钥”当成“缺登录”。
-4. **接管创建密钥**（不要让我自己点）：
+   反之，`NEEDS_LOGIN` 也不等于要重建子账号——先看 `api-repair` 的诊断结果。
+5. **接管创建密钥**（不要让我自己点）：
    1. 加载 `$control-browser`（Browser Use），用 IAB 接管右侧同一个标签页；优先从 `browser.user.openTabs()` 里认领 URL 含 `console.cloud.tencent.com` 的那一个，保留登录态，不要新开标签；
    2. 打开 `https://console.cloud.tencent.com/cam/capi`，点「新建密钥」；
    3. **API 密钥铁律**：如果弹出「创建主账号 API 密钥」风险提示，必须点「可切换使用子账号密钥」，**绝不勾选**「我已知晓……仍需要创建主账号 API 密钥」，**绝不点**「仍要创建主账号密钥」；
@@ -63,7 +76,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
    8. 页面要求 MFA、短信/邮箱验证码、主账号密码或扫码时，用 **`AskUserQuestion`** 只让用户完成这一步，完成后继续接管，不要把整段流程退回给用户；
    9. **主账号例外**：只有子账号密钥遇到无法通过授权解决的账号级限制（不是普通权限不足）时，才允许考虑主账号密钥；必须先停下来，用 `AskUserQuestion` 说明具体受限项、为什么子账号无法解决，取得用户明确同意后才能创建主账号密钥。能走子账号就绝不走主账号。
 
-5. 确认 `RexynProviderStatus` 变成 `configured=true, source=file`，再继续。
+6. 确认 `RexynProviderStatus` 变成 `configured=true, source=file`，再继续。
 
 兜底（只有 Browser Use 不可用时）：用户已经下载了 CSV，或页面结构变化导致无法自动创建，
 再请用户把 SecretId/SecretKey 发到对话，或用脚本导入：
@@ -77,6 +90,12 @@ bash scripts/import-tencent-credential.sh --csv <csv 路径> --region <region>
 
 **禁止**：把 SecretKey 贴进对话、写进项目文件、写进截图、写进日志；把主账号密钥写在任何地方；
 替用户回答 MFA / 图形验证码。
+
+**云密钥只有一份长期副本**：`rexyn_cloud_save_key` 已经把密钥写进 Bridge 的凭据库
+（`~/.RexynDesktop/bridge/credentials/cloud-vendors.json`，0600），这是唯一事实来源。
+**不要**再用 `rexyn_vault_record` 把 SecretId/SecretKey 复制进保险箱——那会变成两份密钥，
+轮换时必然有一份过期。需要在保险箱留痕时，用 `POST /local/vault/register` 登记**外部引用**
+（`external_path` 指向上面那个文件，`kind=credential.cloud.api_key`），只存元数据不复制内容。
 
 ## 人机验证
 
