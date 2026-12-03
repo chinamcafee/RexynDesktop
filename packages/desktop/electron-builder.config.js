@@ -1,5 +1,5 @@
 /* eslint-disable max-lines -- Electron Builder config keeps related packaging hooks together so build order stays explicit. */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -356,6 +356,35 @@ function resolvePackagedResourcesDir(context) {
   }
 
   return resolve(context.appOutDir, "resources");
+}
+
+/**
+ * 把 Rexyn Bridge 打进 Resources。
+ *
+ * 主进程的 `RexynBridgeSupervisor` 在 managed 模式下会去找
+ * `{process.resourcesPath}/rexyn-bridge` 并自行拉起；缺了这个文件，正式版启动后
+ * 前端所有 `/api/v2` 请求都会 `net::ERR_CONNECTION_REFUSED`（Bridge 页显示「异常」）。
+ * 之前只有 dev 能用，是因为 dev 走的是 `RexynControlPlane/rexyn-bridge` 那份构建产物。
+ */
+function copyRexynBridgeIntoResources(resourcesDir) {
+  const candidates = [
+    resolve(workspaceRoot, "RexynControlPlane", "rexyn-bridge"),
+    // submodule 布局：RexynDesktop 与 RexynControlPlane 同级。
+    resolve(workspaceRoot, "..", "RexynControlPlane", "rexyn-bridge"),
+  ];
+  const source = candidates.find((candidate) => existsSync(candidate));
+  if (!source) {
+    // 不静默跳过：没有 Bridge 的安装包等于不可用，必须在构建期暴露。
+    console.warn(
+      "[builder] 未找到 Rexyn Bridge，安装包将无法托管本地服务。" +
+        "请先在 RexynControlPlane 下执行 `go build -o rexyn-bridge ./cmd/rexyn-bridge`。",
+    );
+    return;
+  }
+  const target = resolve(resourcesDir, "rexyn-bridge");
+  cpSync(source, target);
+  chmodSync(target, 0o755);
+  console.log(`[builder] Rexyn Bridge 已打入 Resources: ${target}`);
 }
 
 function normalizeAsarEntry(entry) {
@@ -774,6 +803,10 @@ export default {
     runTimedSync("afterPack:assertPackagedCuaHelper", () => assertPackagedCuaHelper(context));
     runTimedSync("afterPack:assertPackagedMacElectronLocales", () =>
       assertPackagedMacElectronLocales(context),
+    );
+    // 正式版没有 Bridge 就等于不可用：必须在打包期把它放进 Resources。
+    runTimedSync("afterPack:copyRexynBridge", () =>
+      copyRexynBridgeIntoResources(resolvePackagedResourcesDir(context)),
     );
     if (actualWindowsTarget && shouldPackageComputerUseHelper) {
       await runTimedAsync("afterPack:finalizePackagedWindowsCuaHelper", () =>
