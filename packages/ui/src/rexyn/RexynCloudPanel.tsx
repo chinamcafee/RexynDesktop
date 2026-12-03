@@ -1,36 +1,31 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Boxes, CloudCog, Loader2, MonitorSmartphone, RefreshCw, Server, ShieldCheck, Sparkles, Terminal } from "lucide-react";
+import { Boxes, CloudCog, Loader2, MonitorSmartphone, RefreshCw, Server, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText } from "./bridge.js";
 import { Empty, Notice } from "./ui.js";
 import {
-  ApprovalCard,
-  Callout,
   ChoiceChips,
   ChoiceDeck,
   EmptyAsk,
-  Eyebrow,
-  FactSheet,
   MetricStrip,
   PageHeader,
-  PhaseRail,
   Section,
   StatusPill,
-  Stepper,
   type Tone,
 } from "./workbench/cards.js";
 import { CloudTaskList, type ConsoleTask } from "./workbench/CloudTaskList.js";
 import { CloudVendorReference } from "./workbench/CloudVendorReference.js";
 
 /**
- * 接管云（第 1 + 2 层）。
+ * 接管云：账号状态 + 已有资源盘点。
  *
- * 零表单：密钥、地域、可用区、机型、镜像、计费、数量都不由人输入。
- * - 密钥：Agent 在已登录的控制台创建子账号并写入保险箱；
- * - 地域/可用区/机型/镜像：来自 /api/cloud/discover 的实时结果，人只点选；
- * - 计费/数量/系统盘/带宽：给有限选项，不给人填数字；
- * - 花钱：一张报价审批卡，写明总额与影响面，人只决定"批不批"。
+ * 这里**只做只读事实与本地登记**，不是采购控制台。采购（报价 → 审批 → 购买）由
+ * Vibe 会话驱动：会话里有 `rexyn_cloud_quote` / `rexyn_cloud_approve` /
+ * `rexyn_cloud_buy` 三个工具，审批卡直接弹在会话之上。面板如果再造一套
+ * 采集→报价→审批→购买的状态机，就等于开了第二个操控入口，审批语义、上下文和
+ * 会话记录都会分叉——这也是本面板原来的采购区一直和桥接契约对不上、点了没反应
+ * 的根本原因。面板只保留一句入口，把采购交回会话。
  */
 
 interface ConsoleMap {
@@ -107,28 +102,6 @@ interface CloudInstance {
   os?: string;
 }
 
-interface Discovery {
-  regions?: { id: string; label: string }[];
-  zones?: { id: string; label: string }[];
-  instance_types?: { id: string; label: string }[];
-  images?: { id: string; label: string }[];
-}
-
-interface QuotePayload {
-  quote: {
-    billing?: string;
-    currency?: string;
-    total_cents?: number;
-    monthly_cents?: number;
-    period_months?: number;
-    note?: string;
-    warnings?: string[];
-  };
-  plan_id: string;
-  budget_cents: number;
-  warnings?: string[];
-}
-
 const STATUS_TONE: Record<string, Tone> = {
   READY: "success",
   DONE: "success",
@@ -159,11 +132,6 @@ const STATUS_LABEL: Record<string, string> = {
   AWAITING_OPERATOR: "等你确认",
 };
 
-function money(cents: number, currency: string): string {
-  const symbol = currency === "CNY" || !currency ? "¥" : `${currency} `;
-  return `${symbol}${(cents / 100).toFixed(2)}`;
-}
-
 function toneOf(status: string): Tone {
   return STATUS_TONE[status] ?? "neutral";
 }
@@ -192,21 +160,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const [discovery, setDiscovery] = useState<Discovery | null>(null);
-  const [purchase, setPurchase] = useState({
-    region: "",
-    zone: "",
-    instance_type: "",
-    image_id: "",
-    billing: "POSTPAID",
-    period_months: 1,
-    count: 1,
-    disk_gb: 50,
-    bandwidth_mbps: 5,
-  });
-  const [quote, setQuote] = useState<QuotePayload | null>(null);
-  const [approvalId, setApprovalId] = useState("");
-  const [bought, setBought] = useState<{ id: string; name: string; host: string }[]>([]);
+  const [region, setRegion] = useState("");
 
   const refresh = useCallback(async () => {
     try {
@@ -236,6 +190,10 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
 
   const current = useMemo(() => vendors.find((vendor) => vendor.vendor_id === selected), [vendors, selected]);
 
+  // 地域只用于「读取实例」：厂商描述里带静态地域表，不依赖 discover。
+  const regions = current?.descriptor.regions?.length ? current.descriptor.regions : [];
+  const activeRegion = region && regions.includes(region) ? region : regions[0] || "";
+
   const activeTasks = tasks.filter((task) =>
     ["PENDING", "CLAIMED", "RUNNING", "AWAITING_OPERATOR"].includes(task.status),
   );
@@ -247,57 +205,6 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
     }, 3000);
     return () => window.clearInterval(timer);
   }, [activeTasks.length, refresh, refreshTasks]);
-
-  /* ---------- 发现：地域 → 可用区/规格/镜像 ---------- */
-
-  const loadDiscovery = useCallback(
-    async (region: string) => {
-      setBusy("discover");
-      setError("");
-      try {
-        const params = new URLSearchParams({ vendor_id: selected });
-        if (region) params.set("region", region);
-        const payload = await bridge<{ discovery: Discovery | null }>(`/api/cloud/discover?${params.toString()}`);
-        const next = payload.discovery;
-        setDiscovery((previous) => ({
-          regions: next?.regions?.length ? next.regions : previous?.regions,
-          zones: region ? next?.zones ?? [] : previous?.zones,
-          instance_types: region ? next?.instance_types ?? [] : previous?.instance_types,
-          images: region ? next?.images ?? [] : previous?.images,
-        }));
-        if (!region) {
-          setNotice("已读取地域。选一个地域后，可用区、可售规格与镜像会自动补齐。");
-        }
-      } catch (cause) {
-        setError(errorText(cause));
-      } finally {
-        setBusy("");
-      }
-    },
-    [selected],
-  );
-
-  useEffect(() => {
-    if (!selected) return;
-    setDiscovery(null);
-    setPurchase((value) => ({ ...value, region: "", zone: "", instance_type: "", image_id: "" }));
-    setQuote(null);
-    void loadDiscovery("");
-  }, [selected, loadDiscovery]);
-
-  function pickRegion(region: string): void {
-    setPurchase((value) => ({ ...value, region, zone: "", instance_type: "", image_id: "" }));
-    setQuote(null);
-    setApprovalId("");
-    void loadDiscovery(region);
-  }
-
-  function patchPurchase(patch: Partial<typeof purchase>): void {
-    setPurchase((value) => ({ ...value, ...patch }));
-    // 任何变化都让旧报价失效：拿过期价格去批预算，正是审批要防的事。
-    setQuote(null);
-    setApprovalId("");
-  }
 
   /* ---------- 控制台任务 ---------- */
 
@@ -336,79 +243,6 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
     }
   }
 
-  /* ---------- 采购 ---------- */
-
-  async function requestQuote(): Promise<void> {
-    setBusy("quote");
-    setError("");
-    setNotice("");
-    try {
-      const payload = await bridge<QuotePayload>("/api/cloud/compute/quote", "POST", {
-        vendor_id: selected,
-        ...purchase,
-        name: autoName,
-        budget_cents: 0,
-        actor: "desktop",
-      });
-      setQuote(payload);
-      setApprovalId("");
-      if (payload.quote?.note) setNotice(payload.quote.note);
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function approvePurchase(): Promise<void> {
-    if (!quote) return;
-    setBusy("approve");
-    setError("");
-    try {
-      const payload = await bridge<{ approval_id: string }>("/api/cloud/compute/approve", "POST", {
-        vendor_id: selected,
-        ...purchase,
-        name: autoName,
-        plan_id: quote.plan_id,
-        actor: "desktop",
-      });
-      setApprovalId(payload.approval_id);
-      setNotice("已批准。购买会真实扣费，确认清单无误后再执行。");
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function buyCompute(): Promise<void> {
-    if (!quote || !approvalId) return;
-    setBusy("buy");
-    setError("");
-    try {
-      const payload = await bridge<{ machines?: { id: string; name: string; host: string }[]; warning?: string }>(
-        "/api/cloud/compute/buy",
-        "POST",
-        {
-          vendor_id: selected,
-          ...purchase,
-          name: autoName,
-          plan_id: quote.plan_id,
-          approval_id: approvalId,
-          actor: "desktop",
-        },
-      );
-      setBought(payload.machines || []);
-      setNotice(payload.warning || `已创建 ${payload.machines?.length || 0} 台机器，并自动登记为 SSH 目标。`);
-      setQuote(null);
-      setApprovalId("");
-    } catch (cause) {
-      setError(`${errorText(cause)}（若超时，实例可能已创建；用下方「读取实例」核对）`);
-    } finally {
-      setBusy("");
-    }
-  }
-
   /* ---------- 实例收编 ---------- */
 
   async function browseInstances(): Promise<void> {
@@ -416,7 +250,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
     setError("");
     try {
       const payload = await bridge<{ instances: CloudInstance[] }>(
-        `/api/cloud/instances?vendor_id=${encodeURIComponent(selected)}&region=${encodeURIComponent(purchase.region)}`,
+        `/api/cloud/instances?vendor_id=${encodeURIComponent(selected)}&region=${encodeURIComponent(activeRegion)}`,
       );
       setInstances(payload.instances || []);
       setNotice(payload.instances?.length ? "" : "该账号当前地域没有实例。");
@@ -438,7 +272,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
         "POST",
         {
           vendor_id: selected,
-          region: first?.region || purchase.region,
+          region: first?.region || activeRegion,
           instance_ids: Array.from(picked),
           user: sshUserForImage(first?.os || ""),
         },
@@ -453,31 +287,12 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
     }
   }
 
-  const autoName = useMemo(() => {
-    const vendor = current?.vendor_id || "cloud";
-    return `rexyn-${vendor}-${purchase.region.split("-").slice(-1)[0] || "auto"}-${Date.now().toString(36).slice(-4)}`;
-  }, [current?.vendor_id, purchase.region]);
-
-  const phases = [
-    { id: "collect", label: "采集可售", state: discovery?.regions?.length ? ("done" as const) : ("active" as const) },
-    { id: "quote", label: "报价", state: quote ? ("done" as const) : discovery?.regions?.length ? ("active" as const) : ("todo" as const) },
-    { id: "approve", label: "审批", state: approvalId ? ("done" as const) : quote ? ("active" as const) : ("todo" as const) },
-    { id: "buy", label: "购买", state: bought.length ? ("done" as const) : approvalId ? ("active" as const) : ("todo" as const) },
-  ];
-
-  const billingOptions = current
-    ? [
-        { id: current.descriptor.billing.postpaid_enum || "POSTPAID", label: current.descriptor.billing.postpaid_label || "按量计费", hint: "用多少付多少，随时释放" },
-        { id: current.descriptor.billing.prepaid_enum || "PREPAID", label: current.descriptor.billing.prepaid_label || "包年包月", hint: "一次性承诺，价格更低" },
-      ]
-    : [];
-
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
         eyebrow="接管云"
         title="云账号与计算资源"
-        description="密钥、地域、可用区、机型与镜像都由系统采集；你只在必要处做选择，并在花钱前批准一次。"
+        description="这里只做账号状态与已有资源盘点；采购、审批与部署都在会话里完成。"
         actions={
           <>
             <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => void refresh()} disabled={busy === "refresh"}>
@@ -491,6 +306,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
       />
 
       {notice ? <Notice tone="ok">{notice}</Notice> : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
 
       {vendors.length > 1 ? (
         <ChoiceDeck
@@ -545,14 +361,14 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
                       ? "密钥可用，购买、探活与部署都不需要你再提供。"
                       : "缺 API 密钥。Agent 会在控制台里创建子账号、授予最小策略并写入保险箱。"}
                   </p>
-                  {current.last_error || error ? (
+                  {current.last_error ? (
                     // 后端 nextStep 是给 Agent/排查用的长文案；界面只留第一句，
                     // 完整内容放 title，避免把一段操作手册塞进账号卡。
                     <p
                       className="mt-1 truncate text-[10px] text-foreground-subtle"
-                      title={current.last_error ?? error ?? undefined}
+                      title={current.last_error}
                     >
-                      {(current.last_error ?? error ?? "").split("（")[0]}
+                      {current.last_error.split("（")[0]}
                     </p>
                   ) : null}
                 </div>
@@ -582,188 +398,28 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
 
           <Section
             title="购买云服务器"
-            description="先读可售清单，再点选；报价与审批各一张卡，不填任何参数。"
-            actions={<PhaseRail phases={phases} />}
+            description="采购只在会话里发生：Agent 读实时可售清单、报价，审批卡直接弹在会话之上。"
           >
-            {!discovery?.regions?.length ? (
-              <EmptyAsk
-                icon={<Boxes className="size-4" />}
-                title="还没有读取可售清单"
-                description="可售地域、可用区、规格与镜像都从云 API 实时读取；README 里的机型表可能已经过期。"
-                action={
-                  <Button size="sm" onClick={() => void loadDiscovery("")} disabled={busy === "discover"}>
-                    {busy === "discover" ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <RefreshCw className="mr-1 size-3.5" />}
-                    读取可售清单
-                  </Button>
-                }
-              />
-            ) : (
-              <div className="space-y-4">
-                <div className="space-y-1.5">
-                  <Eyebrow>地域</Eyebrow>
-                  <ChoiceDeck
-                    columns={4}
-                    size="sm"
-                    value={purchase.region}
-                    onSelect={pickRegion}
-                    options={(discovery.regions || []).map((region) => ({ id: region.id, title: region.label || region.id, meta: region.id }))}
-                  />
-                </div>
-
-                {purchase.region ? (
-                  <>
-                    <div className="space-y-1.5">
-                      <Eyebrow>可用区</Eyebrow>
-                      {(discovery.zones || []).length ? (
-                        <ChoiceChips
-                          value={purchase.zone}
-                          onSelect={(zone) => patchPurchase({ zone })}
-                          options={(discovery.zones || []).map((zone) => ({ id: zone.id, label: zone.label || zone.id, hint: zone.id }))}
-                        />
-                      ) : (
-                        <Callout tone="warning">这个地域没有返回可用区；通常表示密钥缺少 DescribeZones 权限。</Callout>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Eyebrow>实例规格</Eyebrow>
-                      {(discovery.instance_types || []).length ? (
-                        <ChoiceDeck
-                          columns={3}
-                          size="sm"
-                          value={purchase.instance_type}
-                          onSelect={(instance_type) => patchPurchase({ instance_type })}
-                          options={(discovery.instance_types || []).slice(0, 12).map((item) => ({ id: item.id, title: item.id, meta: item.label }))}
-                        />
-                      ) : (
-                        <Callout tone="warning">没有可售规格；先确认该可用区是否有库存与配额。</Callout>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Eyebrow>镜像</Eyebrow>
-                      {(discovery.images || []).length ? (
-                        <ChoiceDeck
-                          columns={2}
-                          size="sm"
-                          value={purchase.image_id}
-                          onSelect={(image_id) => patchPurchase({ image_id })}
-                          options={(discovery.images || []).slice(0, 8).map((item) => ({ id: item.id, title: item.label || item.id, meta: item.id, icon: <Terminal className="size-3" /> }))}
-                        />
-                      ) : (
-                        <Callout tone="warning">没有可用镜像。</Callout>
-                      )}
-                    </div>
-
-                    <div className="grid gap-4 rounded-xl border border-border bg-background p-3 sm:grid-cols-2">
-                      <div className="space-y-1.5">
-                        <Eyebrow>计费</Eyebrow>
-                        <ChoiceChips value={purchase.billing} onSelect={(billing) => patchPurchase({ billing })} options={billingOptions} />
-                        {purchase.billing === "PREPAID" ? (
-                          <ChoiceChips
-                            value={String(purchase.period_months)}
-                            onSelect={(months) => patchPurchase({ period_months: Number(months) })}
-                            options={[1, 3, 6, 12].map((months) => ({ id: String(months), label: `${months} 个月` }))}
-                          />
-                        ) : null}
-                      </div>
-                      <div className="space-y-1.5">
-                        <Eyebrow>数量</Eyebrow>
-                        <div className="flex items-center gap-2">
-                          <Stepper value={purchase.count} min={1} max={9} onChange={(count) => patchPurchase({ count })} suffix="台" />
-                          <span className="text-[10px] text-foreground-subtle">HA K3s 建议 3 台起</span>
-                        </div>
-                      </div>
-                      <div className="space-y-1.5">
-                        <Eyebrow>系统盘</Eyebrow>
-                        <ChoiceChips
-                          value={String(purchase.disk_gb)}
-                          onSelect={(disk) => patchPurchase({ disk_gb: Number(disk) })}
-                          options={[40, 50, 100, 200].map((size) => ({ id: String(size), label: `${size} GB` }))}
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Eyebrow>带宽</Eyebrow>
-                        <ChoiceChips
-                          value={String(purchase.bandwidth_mbps)}
-                          onSelect={(bandwidth) => patchPurchase({ bandwidth_mbps: Number(bandwidth) })}
-                          options={[1, 5, 10, 20].map((size) => ({ id: String(size), label: `${size} Mbps` }))}
-                        />
-                      </div>
-                    </div>
-
-                    <FactSheet
-                      columns={3}
-                      rows={[
-                        { label: "实例名", value: autoName, mono: true, hint: "由厂商/地域自动生成，可读即可" },
-                        { label: "登录用户", value: sshUserForImage(purchase.image_id || discovery.images?.[0]?.id || ""), mono: true, hint: "按镜像推导，不需要你填" },
-                        { label: "SSH 密钥", value: "项目保险箱", hint: "购买后由保险箱注入，不经过对话" },
-                      ]}
-                    />
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="sm"
-                        onClick={() => void requestQuote()}
-                        disabled={busy === "quote" || !purchase.instance_type || !purchase.image_id}
-                      >
-                        {busy === "quote" ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Server className="mr-1 size-3.5" />}
-                        {quote ? "重新报价" : "生成报价"}
-                      </Button>
-                      {!purchase.zone ? <span className="text-[10px] text-foreground-subtle">还没选可用区，报价会按默认可用区计算。</span> : null}
-                    </div>
-
-                    {quote ? (
-                      <ApprovalCard
-                        title={`购买 ${purchase.count} 台 ${purchase.instance_type}`}
-                        subtitle={quote.quote.note || "价格来自云 API 的实时询价"}
-                        cost={money(quote.quote.total_cents ?? quote.budget_cents, quote.quote.currency || "CNY")}
-                        costHint={quote.quote.billing === "PREPAID" ? `一次性 · ${quote.quote.period_months || purchase.period_months} 个月` : "按量 · 每小时计费"}
-                        approved={Boolean(approvalId)}
-                        busy={busy === "approve" || busy === "buy"}
-                        items={[
-                          { label: "地域 / 可用区", value: `${purchase.region}${purchase.zone ? ` · ${purchase.zone}` : ""}` },
-                          { label: "镜像", value: (discovery.images || []).find((item) => item.id === purchase.image_id)?.label || purchase.image_id },
-                          { label: "规格", value: purchase.instance_type },
-                          { label: "系统盘 / 带宽", value: `${purchase.disk_gb} GB · ${purchase.bandwidth_mbps} Mbps` },
-                          { label: "计费", value: purchase.billing === "PREPAID" ? `包年包月 ${purchase.period_months} 个月` : "按量计费" },
-                          { label: "数量", value: `${purchase.count} 台`, tone: "primary" },
-                        ]}
-                        impacts={[
-                          "购买会真实扣费；按量计费在实例存活期间持续产生费用。",
-                          "实例不会自动释放。验收完成后用回收计划销毁，否则账单继续。",
-                          ...(quote.warnings || []),
-                          ...(quote.quote.warnings || []),
-                        ]}
-                        onApprove={() => void approvePurchase()}
-                        onCommit={() => void buyCompute()}
-                        commitLabel={approvalId ? "执行购买" : "先批准再购买"}
-                        onCancel={() => {
-                          setQuote(null);
-                          setApprovalId("");
-                        }}
-                      />
-                    ) : null}
-
-                    {bought.length ? (
-                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.05] p-3">
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                          <ShieldCheck className="size-3.5" /> 已购买并登记
-                        </div>
-                        <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                          {bought.map((machine) => (
-                            <div key={machine.id} className="flex items-center justify-between rounded-lg border border-border/70 bg-background px-2.5 py-1.5">
-                              <span className="truncate text-[11px] text-foreground">{machine.name}</span>
-                              <span className="font-mono text-[10px] text-foreground-subtle">{machine.host}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                  </>
-                ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-surface/40 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-foreground">需要新机器时，在会话里说一句就行</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-foreground-subtle">
+                  报价 → 审批 → 购买由 Agent 串起来：金额先读给你听，扣费前你在审批卡上点一次；
+                  买完的机器自动登记，出现在下方「接管已有实例」。
+                </p>
               </div>
-            )}
+              <Button
+                size="sm"
+                className="gap-1.5"
+                onClick={() =>
+                  props.onAsk?.(
+                    "我要购买云服务器：先用 API 读取可售地域、可用区、规格与镜像并报给我，再生成报价；金额读给我确认后用审批卡让我批准，批准后再执行购买并自动登记机器。",
+                  )
+                }
+              >
+                <Sparkles className="size-3.5" /> 在会话里购买
+              </Button>
+            </div>
           </Section>
 
           <Section
@@ -775,6 +431,20 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
               </Button>
             }
           >
+            {regions.length ? (
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-foreground-subtle">地域</span>
+                <ChoiceChips
+                  value={activeRegion}
+                  onSelect={(next) => {
+                    setRegion(next);
+                    setInstances([]);
+                    setPicked(new Set());
+                  }}
+                  options={regions.map((id) => ({ id, label: id }))}
+                />
+              </div>
+            ) : null}
             {instances.length === 0 ? (
               <Empty>还没有读取实例。点右上角「读取实例」。</Empty>
             ) : (
