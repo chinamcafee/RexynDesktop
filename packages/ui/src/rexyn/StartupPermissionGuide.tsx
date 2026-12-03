@@ -35,6 +35,13 @@ import {
 const STARTUP_CHECK_DELAY_MS = 1_200;
 
 const SETTINGS_PATH = "设置 → 基础设置 → 电脑控制";
+/**
+ * 开发形态（vite dev）不内置引擎是常态：不要弹"请重新安装"的卡，
+ * 也不要把开发环境配置问题当成用户的安装事故。设置页仍可手动检查。
+ */
+const DEV_RUNTIME = Boolean(import.meta.env.DEV);
+/** 引擎刚被替换/更新时可能瞬时不可用；出现缺卡后自动复检一次。 */
+const DRIVER_MISSING_RECHECK_MS = 5_000;
 /** 引擎未就绪是"能力缺口"而非"缺权"，用独立签名参与同一套 24h 去重。 */
 const DRIVER_MISSING_SIGNATURE = "rexyn-cua-missing";
 
@@ -113,6 +120,11 @@ export function StartupPermissionGuide({
       }
       if (view.kind === "runtime-missing") {
         setLastAttemptWithoutPermission(false);
+        if (DEV_RUNTIME) {
+          // 开发形态缺引擎：静默，只在设置页里体现。
+          setPhase({ kind: "idle" });
+          return;
+        }
         // 未就绪同样按签名去重：否则每次启动都弹同一张卡，用户会当成噪音。
         setPhase(
           options.allowCollapsedEntry &&
@@ -151,6 +163,19 @@ export function StartupPermissionGuide({
     }, STARTUP_CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [supported, refresh]);
+
+  // 引擎缺卡出现后持续复检（最多 6 次 / 30s）：应用被替换或更新时路径会短暂消失，
+  // 只查一次的话，恢复得晚一点卡片就永远挂在那里。
+  useEffect(() => {
+    if (phase.kind !== "runtime-missing" || DEV_RUNTIME) return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      void refresh();
+      if (attempts >= 6) window.clearInterval(timer);
+    }, DRIVER_MISSING_RECHECK_MS);
+    return () => window.clearInterval(timer);
+  }, [phase.kind, refresh]);
 
   // 真值变化 → 界面状态。授权弹窗打开期间的中间值不改变卡片，关闭后统一应用。
   useEffect(() => {

@@ -97,7 +97,7 @@ ad-hoc 签名的指定需求是 `cdhash`，每次打包都会变，已授予的�
 | `gated`         | driver 可用且某项为 false，且未被同签名 dismiss                 | 引导卡（展开）              | 去授权 / 稍后                 |
 | `granting`      | 用户点「去授权」                                                | 引导卡（按钮 loading）      | 轮询到就绪 / 超时 / 失败      |
 | `collapsed`     | 用户点「稍后」，或 24h 内已有同签名 dismiss                     | 一行胶囊                    | 胶囊[查看]/[去设置]/[×]       |
-| `runtime-missing` | driver 不可执行（`reason=driver-missing`）                    | 卡片：运行时未安装          | 关闭（同缺口 24h 内不再弹）/ 打开设置 |
+| `runtime-missing` | driver 不可执行（`reason=driver-missing`，**600ms 重试后**仍不可用） | 卡片：运行时未安装 | 关闭（同签名 24h 内不再弹）/ 打开设置 / **5s 自动复检通过则自动收起** |
 
 ## 4. UI 契约
 
@@ -133,6 +133,11 @@ ad-hoc 签名的指定需求是 `cdhash`，每次打包都会变，已授予的�
 - 状态来自 `cua-driver permissions status --json`；driver 路径解析与 `@rexynops/cua` 一致
   （`REXYN_CUA_DRIVER` 优先，否则 PATH 中的 `cua-driver`）。
 - `available: false` 分两类：`driver-missing` 提示安装；其余静默。
+- **瞬时缺失不算缺失**：路径检查与探针 ENOENT 各重试一次（600ms 后重新解析路径），
+  只有两次都失败才落 `driver-missing`。应用被安装/更新替换时不再留下假告警。
+- **出现后会自愈**：缺卡展示 5s 后自动复检一次，引擎恢复则卡片自动收起，无需用户点关闭。
+- **开发形态（vite dev）静默**：未打包时缺引擎是配置常态，不出卡片；提示文案也改为
+  「开发模式未找到内置电脑控制引擎」，不引导"重新安装"。
 - 启动查询只读，不触发系统弹窗；授权才调用 `permissions grant`。
 - 不请求麦克风、通知等按需权限；这些仍在首次使用时引导。
 - 不在渲染层推断 TCC：状态随时可能被用户在系统设置里撤销，每次 refresh 都是真实查询。

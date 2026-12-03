@@ -22,7 +22,7 @@ import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { desktopCapturer, ipcMain, nativeImage, shell, systemPreferences } from "electron";
+import { app, desktopCapturer, ipcMain, nativeImage, shell, systemPreferences } from "electron";
 import { PlatformChannels, type RexynCuaPermissionStatus } from "@zcode/shared";
 
 const execFileAsync = promisify(execFile);
@@ -70,6 +70,22 @@ const LEGACY_APP_PATHS = [
 
 const PROBE_TIMEOUT_MS = 6_000;
 const DAEMON_WAIT_MS = 6_000;
+/**
+ * 应用正在被替换（安装/更新）时，引擎路径会瞬时不存在。一次 ENOENT 就判"没安装"
+ * 会留下不会自动消失的假告警，所以先等一拍再下结论。
+ */
+const MISSING_RETRY_DELAY_MS = 600;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 未就绪的可执行提示：开发形态不引导"重新安装"，那是误导。 */
+function driverMissingNextStep(): string {
+  return app.isPackaged
+    ? "内置电脑控制引擎未就绪；请重新安装 RexynDesktop，或回到设置 → 基础设置 → 电脑控制重新检查。"
+    : "开发模式未找到内置电脑控制引擎；确认 packages/desktop/resources/rexyn-cua 已解压，或改用打包版本验证。";
+}
 
 const PERMISSION_SETTINGS_URLS = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
@@ -275,16 +291,16 @@ export function ensureRexynCuaDaemon(logger?: DriverLogger): Promise<boolean> {
 
 /** 只读查询。任何失败都折叠成 available:false，不抛给渲染层。 */
 export async function readRexynCuaPermissions(): Promise<RexynCuaPermissionStatus> {
-  const driver = resolveDriverCommand();
+  let driver = resolveDriverCommand();
   if (process.platform !== "darwin") {
     return unavailable(driver, "not-macos");
   }
   if (!existsSync(driver) && driver.includes("/")) {
-    return unavailable(
-      driver,
-      "driver-missing",
-      "内置电脑控制引擎未就绪；请重新安装 RexynDesktop，或回到设置 → 基础设置 → 电脑控制重新检查。",
-    );
+    await sleep(MISSING_RETRY_DELAY_MS);
+    driver = resolveDriverCommand();
+    if (!existsSync(driver) && driver.includes("/")) {
+      return unavailable(driver, "driver-missing", driverMissingNextStep());
+    }
   }
 
   // 首次查询前确保 daemon 以 embedded 模式运行（授权归属 RexynDesktop）。
@@ -307,11 +323,19 @@ export async function readRexynCuaPermissions(): Promise<RexynCuaPermissionStatu
     };
   }
   if (probe.reason === "driver-missing") {
-    return unavailable(
-      driver,
-      "driver-missing",
-      "内置电脑控制引擎未就绪；请重新安装 RexynDesktop，或回到设置 → 基础设置 → 电脑控制重新检查。",
-    );
+    // 与路径检查同理：再等一拍、重解析一次路径后重试探针。
+    await sleep(MISSING_RETRY_DELAY_MS);
+    driver = resolveDriverCommand();
+    probe = await callCheckPermissions(driver);
+    if (probe.available) {
+      return {
+        available: true,
+        driver,
+        accessibility: probe.accessibility,
+        screenRecording: probe.screenRecording,
+      };
+    }
+    return unavailable(driver, "driver-missing", driverMissingNextStep());
   }
   return unavailable(driver, "driver-status-failed");
 }
