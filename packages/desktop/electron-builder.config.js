@@ -367,6 +367,35 @@ function resolvePackagedResourcesDir(context) {
  * 前端所有 `/api/v2` 请求都会 `net::ERR_CONNECTION_REFUSED`（Bridge 页显示「异常」）。
  * 之前只有 dev 能用，是因为 dev 走的是 `RexynControlPlane/rexyn-bridge` 那份构建产物。
  */
+/**
+ * 把电脑控制引擎打进 `Contents/Frameworks`。
+ *
+ * 引擎必须是主 app 的私有组件，不能落在 /Applications：`LSUIElement` 只隐藏
+ * Dock 与 ⌘Tab，Launchpad 仍会列出 /Applications 下所有 .app，用户就会看到一个
+ * 打不开、也不该打开的 RexynDesktopCU。
+ */
+function copyRexynCuaEngineIntoFrameworks(resourcesDir) {
+  const frameworksDir = resolve(resourcesDir, "..", "Frameworks");
+  const candidates = [
+    resolve(desktopPackageRoot, "resources", "rexyn-cua", "RexynDesktopCU.app"),
+    // 兼容：开发机可能已经把它装到了 /Applications。
+    "/Applications/RexynDesktopCU.app",
+  ];
+  const source = candidates.find((candidate) => existsSync(candidate));
+  if (!source) {
+    console.warn(
+      "[builder] 未找到 RexynDesktopCU.app，安装包将缺少电脑控制引擎。" +
+        "请先执行 scripts/rexyn-cua/install-branded-driver.sh。",
+    );
+    return;
+  }
+  const target = resolve(frameworksDir, "RexynDesktopCU.app");
+  rmSync(target, { recursive: true, force: true });
+  cpSync(source, target, { recursive: true });
+  chmodSync(resolve(target, "Contents", "MacOS", "cua-driver-local"), 0o755);
+  console.log(`[builder] 电脑控制引擎已打入 Frameworks: ${target}`);
+}
+
 function copyRexynBridgeIntoResources(resourcesDir) {
   const candidates = [
     resolve(workspaceRoot, "RexynControlPlane", "rexyn-bridge"),
@@ -811,6 +840,10 @@ export default {
     // 正式版没有 Bridge 就等于不可用：必须在打包期把它放进 Resources。
     runTimedSync("afterPack:copyRexynBridge", () =>
       copyRexynBridgeIntoResources(resolvePackagedResourcesDir(context)),
+    );
+    // 引擎属于主 app 的私有组件，必须放在 Frameworks 里，不能出现在 Launchpad。
+    runTimedSync("afterPack:copyRexynCuaEngine", () =>
+      copyRexynCuaEngineIntoFrameworks(resolvePackagedResourcesDir(context)),
     );
     if (actualWindowsTarget && shouldPackageComputerUseHelper) {
       await runTimedAsync("afterPack:finalizePackagedWindowsCuaHelper", () =>

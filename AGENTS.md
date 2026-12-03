@@ -101,10 +101,15 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
   `vendor/cua-driver`）以 **embedded 模式**（`CUA_DRIVER_EMBEDDED=1`）运行，不申请
   自己的 TCC 身份，权限继承宿主；系统设置里只应出现 RexynDesktop 一条。用户可见处禁止
   出现 ZCode / CuaDriver 命名，也禁止再引入「驱动单独授权」的表述。
-- **引擎容器 `/Applications/RexynDesktopCU.app` 的名字是硬约束**：驱动二进制把
-  `CuaDriverLocal`（14 字节）编译进了路径判定，本仓库靠等长字节替换打品牌包
-  （`scripts/rexyn-cua/install-branded-driver.sh`）。改名/改长会直接让驱动拒绝启动，
-  不是可随手重构的字符串。embedded 模式下这个 bundle 不应出现在隐私列表里。
+- **引擎是主 app 的私有组件，不能进 /Applications**：位置为
+  `RexynDesktop.app/Contents/Frameworks/RexynDesktopCU.app`（打包时由
+  `afterPack:copyRexynCuaEngine` 复制）。理由：`LSUIElement` 只隐藏 Dock 与 ⌘Tab，
+  **Launchpad 会列出 /Applications 下所有 .app**，放外面用户就会看到一个不该打开的图标。
+  仓库内构建产物在 `packages/desktop/resources/rexyn-cua/`（gitignore），
+  由 `scripts/rexyn-cua/install-branded-driver.sh` 生成。
+- **引擎目录名 `RexynDesktopCU` 是硬约束**：驱动二进制把 `CuaDriverLocal`（14 字节）
+  编译进了路径判定，本仓库靠等长字节替换打品牌包。改名/改长会直接让驱动拒绝启动，
+  不是可随手重构的字符串。embedded 模式下它也不应出现在隐私列表里。
 - **dev 版没有独立 TCC 身份，不要用它验证授权**：dev 由终端/WorkBuddy 的 shell 拉起，
   macOS 把授权责任归给那个宿主，所以 `check_permissions` 永远读到宿主的权限（看起来
   「已授权」）。要验证或使用真实授权，必须用打包版 `/Applications/RexynDesktop.app`

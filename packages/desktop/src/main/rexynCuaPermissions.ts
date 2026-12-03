@@ -34,8 +34,33 @@ const execFileAsync = promisify(execFile);
  * （`bundle.rs` 的 `LOCAL_APP_NAME`，构建时做过等长品牌替换），所以不能被随意改名。
  * 该 bundle 只是引擎的容器；embedded 模式下它 **不** 出现在隐私授权列表里。
  */
-const BRANDED_APP_PATH = "/Applications/RexynDesktopCU.app";
-const BRANDED_DRIVER_PATH = `${BRANDED_APP_PATH}/Contents/MacOS/cua-driver-local`;
+/**
+ * 内置引擎的 app bundle 位置。
+ *
+ * 用户可见的应用只有 `RexynDesktop` 一个；引擎是它的**私有组件**，随主 app 一起安装，
+ * 放在 `Contents/Frameworks/` 里。这样 Launchpad 不会把它当成独立应用列出来
+ * （`LSUIElement` 只能隐藏 Dock 与 ⌘Tab，Launchpad 会展示 /Applications 下所有 .app）。
+ */
+function bundledEngineAppPath(): string {
+  return join(process.resourcesPath, "..", "Frameworks", "RexynDesktopCU.app");
+}
+
+/**
+ * 引擎的候选路径。
+ *
+ * 顺序：主 app 内的私有组件 → 历史 `/Applications` 安装（旧版本或开发机）。
+ * 我们只调用 `call` / `stop` / `serve`，它们都走 daemon socket，
+ * 不依赖驱动内部的 `app_bundle_path()`（那是 `permissions status/grant` 才用的），
+ * 所以引擎放在 app 内部不会影响权限判定。
+ */
+function engineAppCandidates(): string[] {
+  return [
+    bundledEngineAppPath(),
+    "/Applications/RexynDesktopCU.app",
+    // dev：`pnpm dev:desktop` 的 cwd 是仓库根，引擎在仓库内（打包时才进 Frameworks）。
+    join(process.cwd(), "packages", "desktop", "resources", "rexyn-cua", "RexynDesktopCU.app"),
+  ];
+}
 
 /** 历史品牌化路径，仅作已安装环境兜底。 */
 const LEGACY_APP_PATHS = [
@@ -66,12 +91,11 @@ interface DriverLogger {
 function resolveDriverCommand(): string {
   const configured = process.env.REXYN_CUA_DRIVER?.trim();
   if (configured) return configured;
-  if (existsSync(BRANDED_DRIVER_PATH)) return BRANDED_DRIVER_PATH;
-  for (const appPath of LEGACY_APP_PATHS) {
-    const candidate = `${appPath}/Contents/MacOS/cua-driver`;
-    if (existsSync(candidate)) return candidate;
-    const localCandidate = `${appPath}/Contents/MacOS/cua-driver-local`;
-    if (existsSync(localCandidate)) return localCandidate;
+  for (const appPath of [...engineAppCandidates(), ...LEGACY_APP_PATHS]) {
+    for (const executable of ["cua-driver-local", "cua-driver"]) {
+      const candidate = join(appPath, "Contents", "MacOS", executable);
+      if (existsSync(candidate)) return candidate;
+    }
   }
   return "cua-driver";
 }
@@ -334,7 +358,7 @@ export async function requestRexynCuaPermission(
 function resolveAppIcon(): Electron.NativeImage {
   const candidates = [
     "/Applications/RexynDesktop.app/Contents/Resources/icon.png",
-    `${BRANDED_APP_PATH}/Contents/Resources/icon.icns`,
+    join(bundledEngineAppPath(), "Contents", "Resources", "icon.icns"),
   ];
   for (const candidate of candidates) {
     if (!existsSync(candidate)) continue;
@@ -349,9 +373,10 @@ function resolveAppIcon(): Electron.NativeImage {
  * 这里只把 app bundle 交出去，不产生副作用。
  */
 function startRexynCuaAppDrag(sender: Electron.WebContents): void {
-  if (!existsSync(BRANDED_APP_PATH)) return;
+  const enginePath = bundledEngineAppPath();
+  if (!existsSync(enginePath)) return;
   try {
-    sender.startDrag({ file: BRANDED_APP_PATH, icon: resolveAppIcon() });
+    sender.startDrag({ file: enginePath, icon: resolveAppIcon() });
   } catch {
     // 拖拽失败不阻塞。
   }

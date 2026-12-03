@@ -82,3 +82,6 @@ packages/desktop/build/generated/
 
 # 构建产物备份目录（历史上有 dist.bak/out.bak 被误提交，2026-11-28）
 *.bak/
+
+# 品牌化后的电脑控制引擎（由 scripts/rexyn-cua/install-branded-driver.sh 生成，随包分发）
+packages/desktop/resources/rexyn-cua/

@@ -22,7 +22,9 @@ APP_NAME="RexynDesktopCU"
 BRAND_TOKEN="RexynDesktopCU"
 UPSTREAM_TOKEN="CuaDriverLocal"
 
-APP_PATH="/Applications/${APP_NAME}.app"
+# 引擎是 RexynDesktop 的私有组件，装到仓库内供打包复制；
+# 不能放 /Applications——Launchpad 会把所有 .app 列出来，用户会看到一个不该打开的图标。
+APP_PATH="$(cd "$(dirname "$0")/../.." && pwd)/packages/desktop/resources/rexyn-cua/${APP_NAME}.app"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rexyn-cua-install.XXXXXX")"
 ARCHIVE="${WORK_DIR}/driver.tar.gz"
 URL="https://github.com/trycua/cua/releases/download/cua-driver-rs-v${VERSION}/cua-driver-rs-${VERSION}-darwin-universal.tar.gz"
@@ -107,9 +109,6 @@ if [ -d "$APP_PATH" ]; then
 fi
 ditto "$STAGE" "$APP_PATH"
 
-LSR=/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister
-$LSR -f "$APP_PATH"
-
 echo "==> 完成"
 echo "    ${APP_PATH}"
-echo "    下一步：重启 RexynDesktop，让主进程以 embedded 模式托管引擎。"
+echo "    打包时由 afterPack:copyRexynCuaEngine 复制到 RexynDesktop.app/Contents/Frameworks。"
