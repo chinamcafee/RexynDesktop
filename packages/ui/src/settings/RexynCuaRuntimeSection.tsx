@@ -1,23 +1,24 @@
 /**
- * 设置页「电脑控制」里的 Rexyn 运行时权限卡。
+ * 设置页「电脑控制」里的内置引擎状态卡。
  *
- * 为什么需要单独一张卡：上面的权限行属于 ZCode Computer Use（zcode-cua Helper），
- * 而 Rexyn 的部署与验证码流程实际调用 `@rexynops/cua` + `cua-driver`
- * （`REXYN_CUA_MODE=driver` 默认值）。macOS 按「负责进程」记录 TCC，两者不能互相代表；
- * 启动自检与这里读的是同一份 driver 真值，用户拒绝授权后能在这里重新尝试。
+ * 产品定位：电脑控制是 RexynDesktop 的内置能力（引擎为 RexynDesktop-CUA），
+ * 不再区分「ZCode 的电脑控制」和「Rexyn 的电脑控制」。这张卡是唯一的权限入口：
+ * - 展示引擎是否就绪、两项系统权限是否已授权；
+ * - 「去授权」打开 Rexyn 风格的中文弹窗（应用内 Dialog），不弹上游英文引导；
+ * - 与启动自检读同一份真值。
  */
-import { useCallback, type ReactElement } from "react";
+import { useCallback, useState, type ReactElement } from "react";
+import { Check, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { useRexynCuaPermissions } from "@/hooks/useRexynCuaPermissions.js";
 import { missingRexynCuaPermissions } from "@/rexyn/startupPermission.js";
+import { RexynCuaGrantDialog } from "@/rexyn/RexynCuaGrantDialog.js";
 import { SettingsBadge, SettingsGroupCard, SettingsRow } from "@/settings/SettingsPageParts.js";
 import { StatusDot, type StatusDotTone } from "@/settings/StatusDot.js";
 
-const SETTINGS_PATH = "设置 → 基础设置 → 电脑控制";
-
 interface RexynCuaRuntimeSectionProps {
   isMacDesktop?: boolean;
-  /** 远端 workspace 不展示本机运行时；与 ComputerUseSection 的本地判定保持一致。 */
+  /** 远端 workspace 不展示本机运行时；与父分区的本地判定保持一致。 */
   isLocalWorkspace?: boolean;
 }
 
@@ -26,26 +27,23 @@ export function RexynCuaRuntimeSection({
   isLocalWorkspace = true,
 }: RexynCuaRuntimeSectionProps): ReactElement | null {
   const supported = isMacDesktop && isLocalWorkspace;
-  const { status, checking, granting, refresh, grant } = useRexynCuaPermissions({
-    enabled: supported,
-  });
+  const { status, checking, refresh } = useRexynCuaPermissions({ enabled: supported });
+  const [grantDialogOpen, setGrantDialogOpen] = useState(false);
 
-  const onGrant = useCallback((): void => {
-    void grant();
-  }, [grant]);
+  const handleGranted = useCallback((): void => {
+    void refresh();
+  }, [refresh]);
 
   if (!supported) return null;
 
   const available = status?.available ?? false;
   const missing = status ? missingRexynCuaPermissions(status) : [];
   const ready = available && missing.length === 0;
-  const driverMissing = status?.reason === "driver-missing";
 
   const runtimeBadge = ((): { tone: StatusDotTone; text: string } => {
     if (!status) return { tone: "muted", text: checking ? "检查中…" : "待检查" };
     if (ready) return { tone: "green", text: "已就绪" };
-    if (driverMissing) return { tone: "amber", text: "运行时未安装" };
-    if (!available) return { tone: "muted", text: "无法确认" };
+    if (!available) return { tone: "amber", text: "未就绪" };
     return { tone: "red", text: "缺少系统权限" };
   })();
 
@@ -59,64 +57,67 @@ export function RexynCuaRuntimeSection({
   const renderBadge = (view: { tone: StatusDotTone; text: string }): ReactElement => (
     <SettingsBadge>
       <span className="inline-flex items-center gap-1.5">
-        <StatusDot tone={view.tone} />
+        {view.tone === "green" ? (
+          <Check className="size-3 text-emerald-500" aria-hidden="true" />
+        ) : (
+          <StatusDot tone={view.tone} />
+        )}
         {view.text}
       </span>
     </SettingsBadge>
   );
 
-  const canGrant = available && missing.length > 0;
-
   return (
-    <SettingsGroupCard>
-      <SettingsRow
-        label="Rexyn 电脑控制运行时"
-        description={
-          driverMissing
-            ? (status?.nextStep ??
-              `没有找到 cua-driver；安装后回到「${SETTINGS_PATH}」点重新检查。`)
-            : "部署、接管云与验证码流程实际调用的桌面运行时（cua-driver）。它与上面的 ZCode 电脑控制是两套独立授权，互不代替。"
-        }
-        control={renderBadge(runtimeBadge)}
-        detail={
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="h-auto p-0 text-sky-500 hover:text-sky-600 dark:text-sky-400 dark:hover:text-sky-300"
-              disabled={checking}
-              onClick={() => void refresh()}
-            >
-              {checking ? "检查中…" : "重新检查"}
-            </Button>
-            {canGrant ? (
+    <>
+      <SettingsGroupCard>
+        <SettingsRow
+          label="电脑控制引擎"
+          description="RexynDesktop 内置，负责桌面操作、接管云与验证码识别。两项系统权限在这里统一管理。"
+          control={renderBadge(runtimeBadge)}
+          detail={
+            <div className="mt-1.5 flex flex-wrap items-center gap-3">
               <Button
                 type="button"
                 variant="link"
                 size="sm"
                 className="h-auto p-0 text-sky-500 hover:text-sky-600 dark:text-sky-400 dark:hover:text-sky-300"
-                disabled={granting}
-                onClick={onGrant}
+                disabled={checking}
+                onClick={() => void refresh()}
               >
-                {granting ? "等待系统授权…" : "去授权"}
+                {checking ? "检查中…" : "重新检查"}
               </Button>
-            ) : null}
-          </div>
-        }
+              {!ready ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 gap-1 px-2.5 text-ui-xs"
+                  onClick={() => setGrantDialogOpen(true)}
+                >
+                  <ExternalLink className="size-3" aria-hidden="true" />
+                  去授权
+                </Button>
+              ) : null}
+            </div>
+          }
+        />
+        <SettingsRow
+          controlLayout="wide"
+          label="辅助功能 (Accessibility)"
+          description="读取界面元素并代你点击、输入"
+          control={renderBadge(permissionBadge(status?.accessibility ?? false))}
+        />
+        <SettingsRow
+          controlLayout="wide"
+          label="屏幕录制 (Screen Recording)"
+          description="截取屏幕画面用于识别界面"
+          control={renderBadge(permissionBadge(status?.screenRecording ?? false))}
+        />
+      </SettingsGroupCard>
+      <RexynCuaGrantDialog
+        open={grantDialogOpen}
+        onOpenChange={setGrantDialogOpen}
+        onGranted={handleGranted}
       />
-      <SettingsRow
-        controlLayout="wide"
-        label="辅助功能 (Accessibility)"
-        description="读取界面元素并代你点击、输入"
-        control={renderBadge(permissionBadge(status?.accessibility ?? false))}
-      />
-      <SettingsRow
-        controlLayout="wide"
-        label="屏幕录制 (Screen Recording)"
-        description="截取屏幕画面用于识别界面"
-        control={renderBadge(permissionBadge(status?.screenRecording ?? false))}
-      />
-    </SettingsGroupCard>
+    </>
   );
 }

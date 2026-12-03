@@ -4,10 +4,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 export const DEV_ELECTRON_PROTOCOL_SCHEME = "zcode";
-export const DEV_ELECTRON_APP_NAME = "ZCode Dev";
-export const DEV_ELECTRON_APP_BUNDLE_ID = "dev.zcode.app.development";
+export const DEV_ELECTRON_APP_NAME = "RexynDesktop Dev";
+export const DEV_ELECTRON_APP_BUNDLE_ID = "com.rexynops.desktop.development";
 // 副本布局版本，见 prepareDevElectronAppBundle 中的指纹说明。
-export const DEV_ELECTRON_BUNDLE_FORMAT = 3;
+export const DEV_ELECTRON_BUNDLE_FORMAT = 4;
 const execFileAsync = promisify(execFile);
 
 async function signDevElectronApp(appPath) {

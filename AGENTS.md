@@ -97,10 +97,14 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 - 改 UI 后验证：`npx tsc --noEmit -p packages/ui` + `npx oxlint packages/ui/src/rexyn`。
 - **人机验证只维护一份**：`resources/rexyn-skills/human-verification`。提示词里只引用、不复述阶梯；
   每个 Rexyn 会话由 `handleStartRexynVibe` 统一补对话约定与技能。
+- **电脑控制是内置能力，只有一个品牌主体**：RexynDesktop-CUA（由 `@rexynops/cua` +
+  `vendor/cua-driver` 提供，安装为 `/Applications/CuaDriverLocal.app`、显示名与图标均为
+  RexynDesktop）。用户可见处禁止出现 ZCode / CuaDriver 的命名与"两套独立授权"的边界说明。
 - **启动期系统权限自检只有一处**：`packages/ui/src/rexyn/StartupPermissionGuide.tsx` +
   `packages/ui/src/hooks/useRexynCuaPermissions.ts`（规则见
-  `docs/cua/2026-12-02-cua-startup-permission-check.md`）。权限主体是 cua-driver
-  （`REXYN_CUA_MODE=driver`），不是 zcode-cua 占位包；只在 macOS 桌面端、driver 可用且
+  `docs/cua/2026-12-02-cua-startup-permission-check.md`）。只在 macOS 桌面端、引擎可用且
   某项未授权时出现。非模态、可稍后处理，拒绝后必须保留
   `设置 → 基础设置 → 电脑控制` 的直达入口。不要在设置页之外再造第二套权限状态或授权入口。
+- **授权只用 RexynDesktop 自己的弹窗**：`packages/ui/src/rexyn/RexynCuaGrantDialog.tsx`，
+  文案走 i18n 跟随设置语言；禁止调用上游 `cua-driver permissions grant`（会弹英文原生窗口）。
 - 详细设计见 `docs/RexynOps-DevDocs/30-vibeops-architecture/README.md`。

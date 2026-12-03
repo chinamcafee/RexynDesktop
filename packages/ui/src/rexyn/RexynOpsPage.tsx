@@ -1,5 +1,6 @@
+/* eslint-disable max-lines -- 设备级能力台（云/机器/知识库/流转/设置）与动作卡共用同一页面状态，拆分会让跨页签上下文重复。 */
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Plus } from "lucide-react";
+import { ArrowUpRight, Boxes, CloudCog, Plus, Server } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cloudProviderStatusLabel, getCloudProvider } from "@/rexyn/providers.js";
 import { cn } from "@/components/lib/utils.js";
@@ -476,40 +477,73 @@ export function RexynOpsPage({
       </div>
 
       {/* 页面里不放第二个输入框：会话入口只有一个（底部 composer）。
-          这里只保留"动作"，点一下把一句话投递到那个入口，并切回会话。 */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground-subtle">
-          常用动作
-        </span>
+          三张动作卡用层级本身表达"先做什么"，不靠说明文案。 */}
+      <div className="grid gap-2 sm:grid-cols-3">
         {[
           {
             id: "cloud",
             label: "接管云账号",
-            prompt: "接管我的腾讯云账号：打开控制台让我登录，然后创建最小权限子账号并把密钥写入保险箱。",
+            hint: "登录控制台，Agent 创建最小权限密钥",
+            icon: CloudCog,
+            prompt:
+              "接管我的腾讯云账号：打开控制台让我登录，然后创建最小权限子账号并把密钥写入保险箱。",
           },
           {
             id: "machine",
             label: "接入机器",
-            prompt: "接入一台已有机器：探测可达性、系统与登录方式，登记到机器池并标注可分配给哪个项目。",
+            hint: "探测已有主机并登记到机器池",
+            icon: Server,
+            prompt:
+              "接入一台已有机器：探测可达性、系统与登录方式，登记到机器池并标注可分配给哪个项目。",
           },
           {
             id: "pool",
             label: "盘点资源池",
-            prompt: "盘点当前云账号与机器池：列出未归属资源、重复资源与可回收项，给出收编或回收建议。",
+            hint: "找出未归属与可回收资源",
+            icon: Boxes,
+            prompt:
+              "盘点当前云账号与机器池：列出未归属资源、重复资源与可回收项，给出收编或回收建议。",
           },
-        ].map((action) => (
-          <Button
-            key={action.id}
-            variant="outline"
-            size="sm"
-            onClick={() => onStartVibe?.(action.prompt)}
-          >
-            {action.label}
-          </Button>
-        ))}
-        <span className="text-[10px] text-foreground-subtle">
-          点一下切到左侧会话把这句话交给 Agent；这里不再放第二个输入框。
-        </span>
+        ].map((action, index) => {
+          const Icon = action.icon;
+          const primary = index === 0;
+          return (
+            <button
+              key={action.id}
+              type="button"
+              onClick={() => onStartVibe?.(action.prompt)}
+              className={cn(
+                "group flex items-start gap-3 rounded-xl border p-3 text-left transition-colors",
+                primary
+                  ? "border-primary/40 bg-primary/[0.06] hover:bg-primary/[0.1]"
+                  : "border-border bg-surface hover:border-foreground/20 hover:bg-surface-hover",
+              )}
+            >
+              <span
+                className={cn(
+                  "flex size-9 shrink-0 items-center justify-center rounded-lg border",
+                  primary
+                    ? "border-primary/30 bg-primary/10 text-primary"
+                    : "border-border bg-background text-foreground-subtle",
+                )}
+              >
+                <Icon className="size-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                  {action.label}
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-foreground-subtle">
+                  {action.hint}
+                </span>
+              </span>
+              <ArrowUpRight
+                className="mt-0.5 size-3.5 shrink-0 text-foreground-subtle/60 transition-colors group-hover:text-foreground"
+                aria-hidden="true"
+              />
+            </button>
+          );
+        })}
       </div>
       {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
       {notice ? <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground-subtle">{notice}</div> : null}

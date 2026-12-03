@@ -490,7 +490,6 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
         }
       />
 
-      {error ? <Notice tone="error">{error}</Notice> : null}
       {notice ? <Notice tone="ok">{notice}</Notice> : null}
 
       {vendors.length > 1 ? (
@@ -543,17 +542,29 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-foreground-subtle">
                     {current.status === "READY"
-                      ? "API 通道已可用。购买、探活、部署都不需要你再提供密钥。"
-                      : "还差一步授权：登录控制台后，Agent 会在同一个标签页里创建子账号、授予最小策略并签发密钥。已有密钥也可以直接在对话里交给它。"}
+                      ? "密钥可用，购买、探活与部署都不需要你再提供。"
+                      : "缺 API 密钥。Agent 会在控制台里创建子账号、授予最小策略并写入保险箱。"}
                   </p>
-                  {current.last_error ? (
-                    <p className="mt-1 text-[10px] text-destructive">{current.last_error}</p>
+                  {current.last_error || error ? (
+                    // 后端 nextStep 是给 Agent/排查用的长文案；界面只留第一句，
+                    // 完整内容放 title，避免把一段操作手册塞进账号卡。
+                    <p
+                      className="mt-1 truncate text-[10px] text-foreground-subtle"
+                      title={current.last_error ?? error ?? undefined}
+                    >
+                      {(current.last_error ?? error ?? "").split("（")[0]}
+                    </p>
                   ) : null}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => props.onAsk?.(`用浏览器接管 ${current.display_name}：打开控制台让我完成登录，然后由你创建最小权限子账号、开启编程访问，创建 API 密钥并写入保险箱；完成后调用 /api/v2/cloud/verify 自检。`)}>
-                  <Sparkles className="mr-1 size-3.5" /> 让 Agent 创建密钥
+                <Button
+                  variant={current.status === "READY" ? "outline" : "default"}
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => props.onAsk?.(`用浏览器接管 ${current.display_name}：打开控制台让我完成登录，然后由你创建最小权限子账号、开启编程访问，创建 API 密钥并写入保险箱；完成后调用 /api/v2/cloud/verify 自检。`)}
+                >
+                  <Sparkles className="size-3.5" /> {current.status === "READY" ? "重新校验密钥" : "让 Agent 创建密钥"}
                 </Button>
               </div>
             </div>
@@ -569,27 +580,6 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
             </div>
           </div>
 
-          {current.status !== "READY" ? (
-            <Callout
-              tone="warning"
-              title="询价与购买需要可用的 API 密钥"
-              action={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    props.onAsk?.(
-                      `为 ${current.display_name} 准备可用的 API 密钥：如果控制台已登录，直接创建最小权限子账号并写入保险箱；如果需要我登录，先打开控制台。完成后调用 /api/v2/cloud/verify 自检。`,
-                    )
-                  }
-                >
-                  让 Agent 处理
-                </Button>
-              }
-            >
-              没有密钥时只能走浏览器兜底；报价与采购仍可用，但无法自动校验。
-            </Callout>
-          ) : null}
           <Section
             title="购买云服务器"
             description="先读可售清单，再点选；报价与审批各一张卡，不填任何参数。"

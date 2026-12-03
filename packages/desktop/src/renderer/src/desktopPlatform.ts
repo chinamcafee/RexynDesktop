@@ -87,9 +87,12 @@ export function createDesktopPlatform(options: {
           window.zcode.openCuaPermissionOnboarding?.(permissionOptions) ??
           Promise.resolve({ success: false, error: "not_supported" })
       : undefined,
-    // Rexyn 实际桌面操作走 cua-driver；启动自检与设置页读同一份 driver 真值。
+    // Rexyn 实际桌面操作走内置电脑控制引擎（RexynDesktop-CUA）；启动自检与设置页读同一份真值。
     rexynCuaPermissions: () => window.zcode.rexynCuaPermissions(),
     grantRexynCuaPermissions: () => window.zcode.grantRexynCuaPermissions(),
+    openRexynCuaPermissionSettings: (kind) =>
+      window.zcode.openRexynCuaPermissionSettings(kind),
+    startRexynCuaAppDrag: () => window.zcode.startRexynCuaAppDrag(),
     prepareCuaHelperPermissionDrag: window.zcode.prepareCuaHelperPermissionDrag
       ? () =>
           window.zcode.prepareCuaHelperPermissionDrag?.() ??

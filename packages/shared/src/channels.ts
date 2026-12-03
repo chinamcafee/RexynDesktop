@@ -426,6 +426,10 @@ export const PlatformChannels = {
   RexynCuaPermissions: "zcode:rexyn-cua-permissions",
   /** Renderer → Main：让 cua-driver 拉起自己的授权引导（后台执行，不等用户操作完） */
   GrantRexynCuaPermissions: "zcode:grant-rexyn-cua-permissions",
+  /** Renderer → Main：打开 macOS 隐私面板（辅助功能 / 屏幕录制） */
+  RexynCuaOpenPermissionSettings: "zcode:rexyn-cua-open-permission-settings",
+  /** Renderer → Main：从授权弹窗把内置引擎 app 拖进系统设置列表（dragstart 必须同步） */
+  RexynCuaStartAppDrag: "zcode:rexyn-cua-start-app-drag",
   /** Renderer → Main：上报 OAuth state 用于 deep link 路由 */
   OAuthRegisterState: "zcode:oauth-register-state",
   /** Main → Renderer：转发 deep link URL */
@@ -1199,6 +1203,14 @@ export interface PlatformChannelMap {
   [PlatformChannels.GrantRexynCuaPermissions]: {
     request: undefined;
     response: RexynCuaPermissionStatus;
+  };
+  [PlatformChannels.RexynCuaOpenPermissionSettings]: {
+    request: "accessibility" | "screen_recording";
+    response: boolean;
+  };
+  [PlatformChannels.RexynCuaStartAppDrag]: {
+    request: undefined;
+    response: void;
   };
   [PlatformChannels.CancelCuaPermissionOnboarding]: {
     request: { operationId: string };

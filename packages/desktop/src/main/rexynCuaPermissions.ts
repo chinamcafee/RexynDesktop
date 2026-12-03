@@ -1,34 +1,62 @@
 /**
- * Rexyn 电脑控制运行时（cua-driver）的 macOS 权限查询与授权引导。
+ * RexynDesktop 内置电脑控制引擎（RexynDesktop-CUA）的 macOS 权限查询与授权辅助。
  *
- * 为什么不在渲染层直接读 zcode-cua Helper：仓库里的 `@zcode/zcode-cua` 是开源
- * 占位包，Rexyn 的桌面操作由 `@rexynops/cua` + `vendor/cua-driver` 提供
- * （`REXYN_CUA_MODE=driver` 是默认值）。TCC 授权按「负责进程」记录，只有
- * cua-driver 自己（或它的 daemon）能给出它自己的真实授权，因此这里通过
- * `cua-driver permissions status --json` 查询，而不是复用 Helper 的状态。
+ * 产品定位：cua-driver 是 RexynDesktop 的内置组件，不是独立产品。对外只暴露
+ * 「RexynDesktop-CUA」这一个名字与 Rexyn 图标，授权也按它来记录。仓库里的
+ * `@zcode/zcode-cua` 是开源占位包，Rexyn 的桌面操作由品牌化后的内置引擎提供。
+ *
+ * 为什么仍以独立 app bundle 存在：macOS TCC 按「负责进程」记录授权，独立 bundle
+ * 才能获得稳定的授权主体；把它做成 RexynDesktop 的 helper app（RexynDesktop-CUA.app）
+ * 既满足系统要求，又不让用户在授权列表里看到上游名称。
  *
  * 约定：
- * - 只读查询，从不触发系统弹窗（status 子命令自己也承诺 "Never raises a prompt"）。
- * - driver 不可执行时返回 available:false + reason=driver-missing，绝不推断为"缺权"。
- * - grant 只负责拉起 driver 自己的引导窗口，立即返回；调用方轮询 status 观察结果。
+ * - 只读查询，从不触发系统弹窗；
+ * - `permissions status` 在未授权时返回 unknown，此时再用 `check_permissions`
+ *   区分「等待授权」与「真的不可用」，让启动卡能进入缺权引导而不是静默；
+ * - 授权引导由 RexynDesktop 自己的中文弹窗完成，不调用上游的英文 grant 流程。
  */
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { promisify } from "node:util";
-import { ipcMain } from "electron";
+import { ipcMain, nativeImage, shell } from "electron";
 import { PlatformChannels, type RexynCuaPermissionStatus } from "@zcode/shared";
 
 const execFileAsync = promisify(execFile);
 
-/** 与 @rexynops/cua 的解析口径保持一致：显式 env 优先，否则走 PATH。 */
-function resolveDriverCommand(): string {
-  return process.env.REXYN_CUA_DRIVER?.trim() || "cua-driver";
-}
+/** 品牌化运行时：显示名 RexynDesktop-CUA，bundle 路径保持上游 local 变体以复用其稳定身份。 */
+const BRANDED_APP_PATH = "/Applications/CuaDriverLocal.app";
+const BRANDED_DRIVER_PATH = `${BRANDED_APP_PATH}/Contents/MacOS/cua-driver`;
 
 const STATUS_TIMEOUT_MS = 8_000;
+const PROBE_TIMEOUT_MS = 5_000;
+
+const PERMISSION_SETTINGS_URLS = {
+  accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+  screen_recording: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+} as const;
 
 interface DriverLogger {
   info: (...args: unknown[]) => void;
   warn: (...args: unknown[]) => void;
+}
+
+/**
+ * 解析内置引擎的可执行文件：
+ * 1. 显式 env（开发/测试注入）；
+ * 2. 品牌化后的内置 app；
+ * 3. PATH 中的 cua-driver（兼容用户已有安装）。
+ */
+function resolveDriverCommand(): string {
+  const configured = process.env.REXYN_CUA_DRIVER?.trim();
+  if (configured) return configured;
+  if (existsSync(BRANDED_DRIVER_PATH)) return BRANDED_DRIVER_PATH;
+  return "cua-driver";
+}
+
+function brandedAppPath(driver: string): string | undefined {
+  if (driver === BRANDED_DRIVER_PATH) return BRANDED_APP_PATH;
+  const match = /^(.+\.app)\/Contents\/MacOS\//u.exec(driver);
+  return match?.[1];
 }
 
 function unavailable(
@@ -58,15 +86,9 @@ function parseDriverStatus(stdout: string, driver: string): RexynCuaPermissionSt
   }
   const record = parsed as Record<string, unknown>;
   const accessibility = record.accessibility;
-  // driver 的 JSON 用 snake_case；兼容未来可能的 camelCase，避免字段改名后静默失效。
   const screenRecording = record.screen_recording ?? record.screenRecording;
   if (typeof accessibility === "boolean" && typeof screenRecording === "boolean") {
-    return {
-      available: true,
-      driver,
-      accessibility,
-      screenRecording,
-    };
+    return { available: true, driver, accessibility, screenRecording };
   }
   return unavailable(
     driver,
@@ -77,6 +99,29 @@ function parseDriverStatus(stdout: string, driver: string): RexynCuaPermissionSt
         ? record.nextStep
         : undefined,
   );
+}
+
+/**
+ * `permissions status` 在「引擎已就位但还没授权」时只给 unknown。用一次只读的
+ * `check_permissions` 区分 pending：pending 代表确实缺权，应引导用户授权。
+ *
+ * 注意：driver 把 `permissions_pending` 写到 stderr 并以非零码退出，必须同时检查两者。
+ */
+async function probePermissionsPending(driver: string): Promise<boolean> {
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      driver,
+      ["call", "check_permissions", '{"prompt":false}'],
+      { encoding: "utf8", timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+    );
+    return `${stdout}${stderr}`.includes("permissions_pending");
+  } catch (error) {
+    const stderr =
+      typeof error === "object" && error !== null && "stderr" in error
+        ? String((error as { stderr?: unknown }).stderr ?? "")
+        : "";
+    return stderr.includes("permissions_pending");
+  }
 }
 
 /** 只读查询。任何失败都折叠成 available:false，不抛给渲染层。 */
@@ -91,7 +136,13 @@ export async function readRexynCuaPermissions(): Promise<RexynCuaPermissionStatu
       timeout: STATUS_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
     });
-    return parseDriverStatus(stdout, driver);
+    const parsed = parseDriverStatus(stdout, driver);
+    if (parsed.available) return parsed;
+    // 引擎在，但读取被「尚未授权」挡住：这是确定的缺权，不是不可用。
+    if (await probePermissionsPending(driver)) {
+      return { available: true, driver, accessibility: false, screenRecording: false };
+    }
+    return parsed;
   } catch (error) {
     const code =
       typeof error === "object" && error !== null && "code" in error
@@ -101,7 +152,7 @@ export async function readRexynCuaPermissions(): Promise<RexynCuaPermissionStatu
       return unavailable(
         driver,
         "driver-missing",
-        "Rexyn 电脑控制运行时（cua-driver）未安装；安装后回到设置 → 基础设置 → 电脑控制重新检查。",
+        "内置电脑控制引擎未就绪；请重新安装 RexynDesktop，或回到设置 → 基础设置 → 电脑控制重新检查。",
       );
     }
     if (code === "ETIMEDOUT") {
@@ -112,52 +163,65 @@ export async function readRexynCuaPermissions(): Promise<RexynCuaPermissionStatu
 }
 
 /**
- * 拉起 driver 自己的授权引导。`permissions grant` 会打开 CuaDriver 的引导窗口并
- * 等待用户操作（最长 180s），所以这里 detached 启动、立即返回，由调用方轮询
- * status 观察真实结果；阻塞 main 进程只会让整个窗口失去响应。
+ * 打开 macOS 隐私与安全性面板。授权引导由 RexynDesktop 的中文弹窗承担，
+ * 这里只负责把用户送到正确的系统页面。
  */
-export async function grantRexynCuaPermissions(logger: DriverLogger): Promise<void> {
+export async function openRexynCuaPermissionSettings(
+  kind: "accessibility" | "screen_recording",
+): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  try {
+    await shell.openExternal(PERMISSION_SETTINGS_URLS[kind]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveAppIcon(): Electron.NativeImage {
+  const candidates = [
+    "/Applications/RexynDesktop.app/Contents/Resources/icon.png",
+    "/Applications/CuaDriverLocal.app/Contents/Resources/icon.icns",
+  ];
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    const image = nativeImage.createFromPath(candidate);
+    if (!image.isEmpty()) return image;
+  }
+  return nativeImage.createEmpty();
+}
+
+/**
+ * 从授权弹窗把内置引擎拖进系统设置列表。
+ *
+ * Electron 的原生拖拽必须在 dragstart 事件链路里同步发起，因此走 send（不是 invoke）。
+ * 目标文件是 app bundle 本身，macOS 辅助功能列表接受 .app 拖入。
+ */
+function startRexynCuaAppDrag(sender: Electron.WebContents): void {
   const driver = resolveDriverCommand();
-  if (process.platform !== "darwin") return;
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    const finish = (): void => {
-      if (settled) return;
-      settled = true;
-      resolve();
-    };
-    try {
-      const child = spawn(driver, ["permissions", "grant"], {
-        stdio: "ignore",
-        detached: true,
-      });
-      child.once("error", (error) => {
-        logger.warn("[rexyn-cua] 无法启动权限引导", {
-          driver,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        finish();
-      });
-      child.once("spawn", () => {
-        child.unref();
-        logger.info("[rexyn-cua] 已拉起权限引导", { driver, pid: child.pid });
-        finish();
-      });
-    } catch (error) {
-      logger.warn("[rexyn-cua] 权限引导启动异常", {
-        driver,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      finish();
-    }
-  });
+  const appPath = brandedAppPath(driver);
+  if (!appPath || !existsSync(appPath)) return;
+  try {
+    sender.startDrag({ file: appPath, icon: resolveAppIcon() });
+  } catch {
+    // 拖拽失败不阻塞：弹窗同时提供「打开系统设置」与手动添加说明。
+  }
 }
 
 export function registerRexynCuaPermissionIpcHandlers(logger: DriverLogger): void {
   ipcMain.handle(PlatformChannels.RexynCuaPermissions, () => readRexynCuaPermissions());
-  ipcMain.handle(PlatformChannels.GrantRexynCuaPermissions, async () => {
-    await grantRexynCuaPermissions(logger);
-    // 引导窗口刚拉起时状态通常仍是旧值；渲染层按固定节奏轮询，这里只回当前真值。
-    return readRexynCuaPermissions();
+  // 兼容旧调用：返回当前真值，真正的授权引导在渲染层弹窗完成。
+  ipcMain.handle(PlatformChannels.GrantRexynCuaPermissions, () => readRexynCuaPermissions());
+  ipcMain.handle(
+    PlatformChannels.RexynCuaOpenPermissionSettings,
+    (_event, kind: "accessibility" | "screen_recording") =>
+      openRexynCuaPermissionSettings(kind),
+  );
+  ipcMain.on(PlatformChannels.RexynCuaStartAppDrag, (event) => {
+    startRexynCuaAppDrag(event.sender);
+  });
+  logger.info("[rexyn-cua] 权限通道已注册", {
+    driver: resolveDriverCommand(),
+    platform: process.platform,
   });
 }

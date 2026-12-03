@@ -837,6 +837,11 @@ contextBridge.exposeInMainWorld("zcode", {
   rexynCuaPermissions: () => ipcRenderer.invoke(PlatformChannels.RexynCuaPermissions),
   /** 让 cua-driver 拉起自己的授权引导（后台执行，立即返回） */
   grantRexynCuaPermissions: () => ipcRenderer.invoke(PlatformChannels.GrantRexynCuaPermissions),
+  /** 打开 macOS 隐私面板（辅助功能 / 屏幕录制） */
+  openRexynCuaPermissionSettings: (kind: "accessibility" | "screen_recording") =>
+    ipcRenderer.invoke(PlatformChannels.RexynCuaOpenPermissionSettings, kind),
+  /** 从授权弹窗把内置引擎 app 拖进系统设置列表 */
+  startRexynCuaAppDrag: () => ipcRenderer.send(PlatformChannels.RexynCuaStartAppDrag),
   /** 只取消当前 renderer 以 operationId 发起的 onboarding participant。 */
   cancelCuaPermissionOnboarding: (operationId: string) =>
     ipcRenderer.send(PlatformChannels.CancelCuaPermissionOnboarding, {

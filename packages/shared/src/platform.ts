@@ -1041,6 +1041,10 @@ export interface IPlatformService {
   rexynCuaPermissions?(): Promise<RexynCuaPermissionStatus>;
   /** 让 cua-driver 拉起自己的授权引导（`permissions grant`）。Desktop only。 */
   grantRexynCuaPermissions?(): Promise<RexynCuaPermissionStatus>;
+  /** 打开 macOS 隐私面板（辅助功能 / 屏幕录制）。Desktop only。 */
+  openRexynCuaPermissionSettings?(kind: "accessibility" | "screen_recording"): Promise<boolean>;
+  /** 从授权弹窗把内置引擎 app 拖进系统设置列表；必须在 dragstart 中同步调用。 */
+  startRexynCuaAppDrag?(): void;
   /** 取消本 renderer 以 operationId 发起的 onboarding participant。Desktop only。 */
   cancelCuaPermissionOnboarding?(operationId: string): void;
   /**

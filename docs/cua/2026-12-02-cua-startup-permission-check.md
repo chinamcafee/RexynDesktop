@@ -8,17 +8,17 @@
 
 本仓库有两条 Computer Use 路径，**TCC 主体不同，不能互相代表**：
 
-| 路径                                       | 使用者                              | 权限主体                  | 设置页原版块 |
-| ------------------------------------------ | ----------------------------------- | ------------------------- | ------------ |
-| `@zcode/zcode-cua`（本仓库为开源占位包）   | ZCode 原生电脑控制                  | zcode-cua Helper bundle   | 有           |
-| `@rexynops/cua` + `vendor/cua-driver`      | **Rexyn 的部署/接管云/验证码流程**  | cua-driver / CuaDriver.app | 本 spec 新增 |
+电脑控制是 **RexynDesktop 的内置能力**，对外只有一个主体：**RexynDesktop-CUA**。
 
-`REXYN_CUA_MODE` 默认 `driver`，所以 Rexyn 实际调用的是 cua-driver。启动自检必须读
-**cua-driver 自己的授权**（`cua-driver permissions status --json`），而不是 Helper 的状态，
-否则会出现"设置页说已授权、实际桌面操作仍被 TCC 拦住"的假阴性。
+| 层 | 实现 | 说明 |
+| --- | --- | --- |
+| 引擎 | `@rexynops/cua` + `vendor/cua-driver` | `REXYN_CUA_MODE` 默认 `driver`，Rexyn 的部署/接管云/验证码都走它 |
+| 授权主体 | `/Applications/CuaDriverLocal.app`（显示名 **RexynDesktop-CUA**、Rexyn 图标、ad-hoc 签名） | bundle 目录名保留上游 local 变体，是为了复用其稳定 TCC 身份；用户在系统设置里只看到 RexynDesktop-CUA |
+| 设置入口 | `设置 → 基础设置 → 电脑控制` | 只有一组权限行；不再出现"两套独立授权"的边界 |
 
-上游设置页的授权版块（`设置 → 基础设置 → 电脑控制` 下的辅助功能 / 屏幕录制）fork 后仍然生效，
-但它只覆盖 zcode-cua Helper；本次在同一个分区补一张「Rexyn 电脑控制运行时」卡片，读 driver 真值。
+仓库里的 `packages/zcode-cua` 是开源占位包，不参与 Rexyn 的实际桌面操作，也不出现在设置页的权限区。
+启动自检与设置页都读 **RexynDesktop-CUA 自己的真值**（`permissions status` + `check_permissions`
+的 pending 判定），否则会出现"设置页说已授权、实际桌面操作仍被 TCC 拦住"的假阴性。
 
 ## 1. 第一性原理
 
@@ -70,12 +70,16 @@
 - **展开卡**：右下角 `fixed`，`w-[380px]`，`rounded-xl`，`bg-card`，`border`，`shadow-lg`
   （设计规范「重要浮层」档）。无遮罩、无焦点陷阱，不阻塞主界面；`Esc` 关闭等同「稍后」。
 - **内容**：标题 + 用途说明 + 两项权限行（名称 / 用途 / 状态）+ 路径提示。
-- **动作**：主按钮「去授权」；次按钮「稍后」。不出现表单输入。
-- **收起胶囊**：同一位置的一行，`⚠ 系统权限未授权` + 「查看」+「去设置」+「×」。`×` 只隐藏本次会话。
+- **动作**：主按钮「去授权」打开 `RexynCuaGrantDialog`；次按钮「稍后」。不出现表单输入。
+- **授权弹窗**：应用内 Dialog，文案走 i18n 跟随设置语言；两项权限各自带状态，
+  未授权行可直接拖进系统设置列表（Electron `startDrag` 拖出 app bundle），
+  「打开设置」直达对应隐私面板；两项都授权后自动关闭。**不调用上游 `permissions grant`**，
+  因此不会再出现 CuaDriver 的英文窗口。
+- **收起胶囊**：同一位置的一行，`电脑控制待授权` + 「查看」+「去设置」+「×」。`×` 只隐藏本次会话。
 - **路径文案**（固定）：`设置 → 基础设置 → 电脑控制`。「去设置」通过
   `setPendingSettingsSection("computerUse")` 直达该分区。
-- **设置页**：同一分区新增「Rexyn 电脑控制运行时」卡片，展示 driver 状态、两项权限、
-  「重新检查」与「去授权」；启动卡拒绝后用户在这里重新尝试。
+- **设置页**：同一分区只有一组权限行（「电脑控制引擎」+ 辅助功能 / 屏幕录制），
+  与启动卡共用 `RexynCuaGrantDialog`。
 - **授权返回**：轮询真值，不复用旧快照；成功后清除 dismissal。
 
 ## 5. 与既有引导的关系
