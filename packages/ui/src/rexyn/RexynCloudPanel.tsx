@@ -1,12 +1,30 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Boxes, CloudCog, Loader2, MonitorSmartphone, RefreshCw, Server, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  Boxes,
+  CloudCog,
+  Loader2,
+  MonitorSmartphone,
+  Plus,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { Button } from "@/components/ui/button.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText } from "./bridge.js";
-import { Empty, Notice } from "./ui.js";
+import { Empty, Notice, Stat } from "./ui.js";
+import { CLOUD_PROVIDERS, type CloudProviderStatus } from "./providers.js";
 import {
   ChoiceChips,
-  ChoiceDeck,
+  CollapsibleSection,
   EmptyAsk,
   MetricStrip,
   PageHeader,
@@ -180,6 +198,297 @@ function credentialPrompt(state: VendorState): string {
   return `用浏览器接管 ${name}：打开控制台让我完成登录，然后由你创建最小权限子账号、开启编程访问，创建 API 密钥并写入保险箱；完成后调用 /api/v2/cloud/verify 自检。`;
 }
 
+
+/* ------------------------------------------------------------------ *
+ * 多云预留：聚合条 / 厂商轨 / 跨云对照 / 添加云
+ *
+ * 这一层只认 vendors[] 与描述符里的字段，不含任何厂商分支——新增一朵云不需要
+ * 改这里，注册适配器后自动出现在轨与对照表里。未接入的厂商来自 UI 目录
+ * providers.ts（纯数据），以"待接入"只读呈现，不提供假的接管入口。
+ * ------------------------------------------------------------------ */
+
+const STATUS_DOT: Record<Tone, string> = {
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-destructive",
+  primary: "bg-primary",
+  neutral: "bg-foreground-subtle/60",
+};
+
+/** 需要人处理的状态：密钥失效、未授权、部分可用。 */
+function needsAttention(status: string): boolean {
+  return status === "NEEDS_LOGIN" || status === "NEEDS_CREDENTIAL" || status === "DEGRADED";
+}
+
+/** 多云总览：先回答"我有几朵云、哪朵坏了"，再让人点进具体那朵。 */
+function CloudSummaryBar(props: {
+  vendors: VendorState[];
+  onAdd: () => void;
+}): ReactElement {
+  const ready = props.vendors.filter((vendor) => vendor.status === "READY").length;
+  const attention = props.vendors.filter((vendor) => needsAttention(vendor.status)).length;
+  const capabilities = props.vendors.reduce(
+    (sum, vendor) => sum + vendor.capabilities.filter((item) => item.available).length,
+    0,
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-border bg-surface/50 px-4 py-3">
+      <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+        <Stat label="已接管" value={`${props.vendors.length}`} hint={ready ? `${ready} 朵就绪` : "尚无就绪"} />
+        <Stat
+          label="需处理"
+          value={`${attention}`}
+          hint={attention ? "密钥/网络" : "无异常"}
+          tone={attention ? "warning" : "default"}
+        />
+        <Stat label="可用能力" value={`${capabilities}`} hint="跨云合计" />
+      </div>
+      <Button variant="outline" size="sm" className="ml-auto gap-1.5" onClick={props.onAdd}>
+        <Plus className="size-3.5" /> 添加云
+      </Button>
+    </div>
+  );
+}
+
+/** 厂商轨：5–8 家也不挤占首屏；窄屏自动变成横向筹码。 */
+function VendorRail(props: {
+  vendors: VendorState[];
+  selected: string;
+  onSelect: (vendorId: string) => void;
+  onAdd: () => void;
+}): ReactElement {
+  const move = (delta: number) => {
+    const index = props.vendors.findIndex((vendor) => vendor.vendor_id === props.selected);
+    const next = Math.min(Math.max(index + delta, 0), props.vendors.length - 1);
+    const target = props.vendors[next];
+    if (target) props.onSelect(target.vendor_id);
+  };
+  return (
+    <div
+      role="tablist"
+      aria-label="云厂商"
+      aria-orientation="vertical"
+      className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0"
+      onKeyDown={(event) => {
+        if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+          event.preventDefault();
+          move(1);
+        }
+        if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+          event.preventDefault();
+          move(-1);
+        }
+      }}
+    >
+      {props.vendors.map((vendor) => {
+        const active = vendor.vendor_id === props.selected;
+        return (
+          <button
+            key={vendor.vendor_id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onClick={() => props.onSelect(vendor.vendor_id)}
+            className={cn(
+              "flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors lg:w-full lg:shrink",
+              active
+                ? "border-primary/45 bg-primary/[0.07]"
+                : "border-border bg-background hover:border-primary/25 hover:bg-surface",
+            )}
+          >
+            <span
+              aria-hidden
+              className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[toneOf(vendor.status)])}
+            />
+            <span className="min-w-0 lg:flex-1">
+              <span className={cn("block truncate text-xs", active ? "font-medium text-foreground" : "text-foreground")}>
+                {vendor.display_name}
+              </span>
+              <span className="mt-0.5 hidden truncate text-[10px] text-foreground-subtle lg:block">
+                {labelOf(vendor.status)}
+                {vendor.account?.identity ? ` · ${vendor.account.identity.slice(0, 12)}` : ""}
+              </span>
+            </span>
+            {needsAttention(vendor.status) ? (
+              <span className="ml-auto size-1.5 shrink-0 rounded-full bg-warning" aria-label="需处理" />
+            ) : null}
+          </button>
+        );
+      })}
+
+      <button
+        type="button"
+        onClick={props.onAdd}
+        className="flex shrink-0 items-center gap-1.5 rounded-xl border border-dashed border-border px-3 py-2 text-[11px] text-foreground-subtle transition-colors hover:border-primary/35 hover:text-foreground lg:w-full lg:shrink"
+      >
+        <Plus className="size-3.5" /> 添加云
+      </button>
+    </div>
+  );
+}
+
+/** 跨云能力对照：只有 ≥2 家时才出现，否则是噪音。 */
+function CapabilityMatrix(props: { vendors: VendorState[]; selected: string }): ReactElement | null {
+  const rows = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const vendor of props.vendors) {
+      for (const item of vendor.capabilities) {
+        if (!seen.has(item.capability)) {
+          seen.set(item.capability, item.capability);
+        }
+      }
+    }
+    return [...seen.keys()].sort();
+  }, [props.vendors]);
+
+  if (props.vendors.length < 2) return null;
+
+  return (
+    <CollapsibleSection
+      title="跨云能力对照"
+      description="同一项能力在不同云上的可用性。空表示该厂商未声明或不支持；这不是采购建议。"
+      summary={[`${props.vendors.length} 朵云`, `${rows.length} 项能力`]}
+    >
+      <div className="w-full overflow-x-auto">
+        <table className="w-full table-fixed border-collapse text-[11px]">
+          <colgroup>
+            <col style={{ width: "34%" }} />
+            {props.vendors.map((vendor) => (
+              <col key={vendor.vendor_id} />
+            ))}
+          </colgroup>
+          <thead>
+            <tr>
+              <th className="sticky left-0 z-10 bg-surface px-2 py-1.5 text-left font-medium text-foreground-subtle">
+                能力
+              </th>
+              {props.vendors.map((vendor) => (
+                <th
+                  key={vendor.vendor_id}
+                  className={cn(
+                    "whitespace-nowrap px-2 py-1.5 text-center font-medium",
+                    vendor.vendor_id === props.selected ? "text-foreground" : "text-foreground-subtle",
+                  )}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <span className={cn("size-1.5 rounded-full", STATUS_DOT[toneOf(vendor.status)])} aria-hidden />
+                    {vendor.display_name}
+                  </span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((capability) => {
+              const flags = props.vendors.map(
+                (vendor) => vendor.capabilities.find((item) => item.capability === capability)?.available ?? false,
+              );
+              const anyAvailable = flags.some(Boolean);
+              return (
+                <tr key={capability} className="border-t border-border/60">
+                  <td className="sticky left-0 z-10 bg-surface px-2 py-1.5 font-mono text-[10px] text-foreground">
+                    {capability}
+                  </td>
+                  {flags.map((available, index) => (
+                    <td key={index} className="px-2 py-1.5 text-center">
+                      <span
+                        className={cn(
+                          available ? "text-success" : "text-foreground-subtle/50",
+                          !anyAvailable && "opacity-60",
+                        )}
+                        aria-label={available ? "可用" : "不可用"}
+                      >
+                        {available ? "✓" : "–"}
+                      </span>
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </CollapsibleSection>
+  );
+}
+
+/**
+ * 添加云：已接入的厂商已在轨上，这里只列"还没接管"的目录项。
+ * 目录是纯数据（providers.ts），接入状态决定能不能点——不写任何厂商分支。
+ */
+function AddCloudDialog(props: {
+  open: boolean;
+  vendors: VendorState[];
+  onClose: () => void;
+  onAsk: (prompt: string) => void;
+}): ReactElement | null {
+  if (!props.open) return null;
+  const connected = new Set(props.vendors.map((vendor) => vendor.vendor_id));
+  const candidates = CLOUD_PROVIDERS.filter((provider) => !connected.has(provider.id));
+  const STATUS_COPY: Record<CloudProviderStatus, { label: string; tone: Tone }> = {
+    available: { label: "可接管", tone: "success" },
+    adapting: { label: "接入中", tone: "warning" },
+    planned: { label: "计划中", tone: "neutral" },
+  };
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>添加云</DialogTitle>
+          <DialogDescription>
+            接入一朵新云需要适配器就绪。计划中的厂商先在这里可见，接入后会自动出现在左侧轨道里。
+          </DialogDescription>
+        </DialogHeader>
+
+        {candidates.length === 0 ? (
+          <p className="text-xs text-foreground-subtle">目录里的厂商都已接管。</p>
+        ) : (
+          <ul className="grid gap-2">
+            {candidates.map((provider) => {
+              const status = STATUS_COPY[provider.status];
+              const actionable = provider.status === "available";
+              return (
+                <li
+                  key={provider.id}
+                  className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-background px-3 py-2"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-medium text-foreground">{provider.label}</span>
+                    <span className="mt-0.5 block text-[10px] leading-relaxed text-foreground-subtle">
+                      {provider.note}
+                    </span>
+                  </span>
+                  <StatusPill tone={status.tone}>{status.label}</StatusPill>
+                  <Button
+                    size="sm"
+                    variant={actionable ? "default" : "outline"}
+                    disabled={!actionable}
+                    title={actionable ? undefined : "适配器未就绪，暂不能接管"}
+                    onClick={() =>
+                      props.onAsk(
+                        `接管我的${provider.label}账号：打开控制台让我登录，然后由你创建最小权限子账号、开启编程访问并把密钥写入保险箱。`,
+                      )
+                    }
+                  >
+                    {actionable ? "接管" : "待接入"}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <div className="flex justify-end">
+          <Button variant="outline" size="sm" onClick={props.onClose}>
+            关闭
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): ReactElement {
   const [vendors, setVendors] = useState<VendorState[]>([]);
   const [selected, setSelected] = useState("");
@@ -191,6 +500,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
   const [notice, setNotice] = useState("");
 
   const [region, setRegion] = useState("");
+  const [addOpen, setAddOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -219,6 +529,13 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
   }, [refresh, refreshTasks]);
 
   const current = useMemo(() => vendors.find((vendor) => vendor.vendor_id === selected), [vendors, selected]);
+
+  // 切换云厂商必须隔离上下文：实例列表与勾选属于上一朵云，留着会张冠李戴。
+  useEffect(() => {
+    setInstances([]);
+    setPicked(new Set());
+    setRegion("");
+  }, [selected]);
 
   // 地域只用于「读取实例」：厂商描述里带静态地域表，不依赖 discover。
   const regions = current?.descriptor.regions?.length ? current.descriptor.regions : [];
@@ -355,38 +672,32 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
       {notice ? <Notice tone="ok">{notice}</Notice> : null}
       {error ? <Notice tone="error">{error}</Notice> : null}
 
-      {vendors.length > 1 ? (
-        <ChoiceDeck
-          label="选择云厂商"
-          columns={3}
-          value={selected}
-          onSelect={setSelected}
-          options={vendors.map((vendor) => ({
-            id: vendor.vendor_id,
-            title: vendor.display_name,
-            meta: vendor.account?.identity || vendor.api,
-            badge: vendor.status === "READY" ? "已接管" : undefined,
-            detail: vendor.last_error,
-            icon: <CloudCog className="size-3.5" />,
-          }))}
-        />
+      {vendors.length > 0 ? (
+        <CloudSummaryBar vendors={vendors} onAdd={() => setAddOpen(true)} />
       ) : null}
 
       {!current ? (
         <EmptyAsk
           icon={<CloudCog className="size-4" />}
           title="还没有接管任何云"
-          description="在对话里说一句“接管腾讯云”，Agent 会打开控制台、引导你登录，并自己完成子账号与密钥的创建。"
+          description="选一家云开始：Agent 会打开控制台、引导你登录，并自己完成子账号与密钥的创建。以后接第二家、第三家都走同一个入口。"
           action={
-            <Button size="sm" onClick={() => props.onAsk?.("接管我的腾讯云账号：打开控制台让我登录，然后由你创建最小权限子账号、开启编程访问并把密钥写入保险箱。")}>
-              <Sparkles className="mr-1 size-3.5" /> 接管腾讯云
+            <Button size="sm" className="gap-1.5" onClick={() => setAddOpen(true)}>
+              <Plus className="size-3.5" /> 选择云厂商
             </Button>
           }
         />
       ) : null}
 
       {current ? (
-        <>
+        <div className="grid gap-5 lg:grid-cols-[224px_minmax(0,1fr)]">
+          <VendorRail
+            vendors={vendors}
+            selected={selected}
+            onSelect={setSelected}
+            onAdd={() => setAddOpen(true)}
+          />
+          <div className="grid min-w-0 gap-5">
           <div className="relative overflow-hidden rounded-2xl border border-border bg-gradient-to-br from-primary/[0.06] via-transparent to-transparent p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-3">
@@ -566,9 +877,20 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
           {/* 控制台任务排在功能之后：它是过程信息，不该抢占"买机器/收编"的首屏。 */}
           <CloudTaskList tasks={tasks} busy={busy} onAdvance={advance} />
 
-          
-        </>
+          <CapabilityMatrix vendors={vendors} selected={selected} />
+          </div>
+        </div>
       ) : null}
+
+      <AddCloudDialog
+        open={addOpen}
+        vendors={vendors}
+        onClose={() => setAddOpen(false)}
+        onAsk={(prompt) => {
+          setAddOpen(false);
+          props.onAsk?.(prompt);
+        }}
+      />
     </div>
   );
 }

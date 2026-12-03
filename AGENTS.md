@@ -95,6 +95,10 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 - 计划步骤若带 `input`，专家模式才展开；默认只看阶段/能力/风险/审批。
 - 中继默认关：UI 不主动轮询中继数据；关闭态下不要隐藏入口，要显示"未开启 + 一个开启动作"。
 - 改 UI 后验证：`npx tsc --noEmit -p packages/ui` + `npx oxlint packages/ui/src/rexyn`。
+- **云账号页按多云设计，不许写成腾讯云专用页**：`RexynCloudPanel` 只消费 `/api/cloud/vendors`
+  的 `VendorState[]`——厂商轨、聚合条、跨云能力对照全部由数据驱动，没有厂商分支。
+  新增一朵云 = 注册 adapter，不改这一层。切云必须清空上一朵云的实例与勾选。
+  未接入厂商只在「添加云」里以只读状态出现（数据来自 `providers.ts`），不给假的接管入口。
 - **人机验证只维护一份**：`resources/rexyn-skills/human-verification`。提示词里只引用、不复述阶梯；
   每个 Rexyn 会话由 `handleStartRexynVibe` 统一补对话约定与技能。
 - **电脑控制的授权主体只有一个：RexynDesktop 自己**。引擎（`@rexynops/cua` +
