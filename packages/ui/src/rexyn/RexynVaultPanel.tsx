@@ -1519,6 +1519,8 @@ function SyncSection(props: {
   const [targetDevice, setTargetDevice] = useState("");
   const [targetKey, setTargetKey] = useState("");
   const [scope, setScope] = useState("bridge");
+  // 归属范围：凭据不只在"本机"，项目与会话里的同样需要能推给另一台设备。
+  const [originScope, setOriginScope] = useState("all");
   const [bundleId, setBundleId] = useState("");
   const [busy, setBusy] = useState("");
   const [result, setResult] = useState<string[]>([]);
@@ -1619,6 +1621,16 @@ function SyncSection(props: {
               { id: "shared", label: "共用凭据" },
             ]}
           />
+          <ChoiceChips
+            value={originScope}
+            onSelect={setOriginScope}
+            options={[
+              { id: "all", label: "全部归属" },
+              { id: "device", label: "仅本机" },
+              { id: "project", label: "项目" },
+              { id: "session", label: "会话" },
+            ]}
+          />
           <Input
             placeholder="目标设备 ID"
             value={targetDevice}
@@ -1639,7 +1651,12 @@ function SyncSection(props: {
                   const payload = await bridge<{ bundleId: string; entries: number }>(
                     "/local/vault/relay/publish",
                     "POST",
-                    { scope, target_device: targetDevice, target_public_key: targetKey, origin: "device" },
+                    {
+                      scope,
+                      target_device: targetDevice,
+                      target_public_key: targetKey,
+                      origin: originScope,
+                    },
                   );
                   setBundleId(payload.bundleId);
                   props.onNotice(`已打包 ${payload.entries} 条，包 ${payload.bundleId}。`);
@@ -1649,7 +1666,9 @@ function SyncSection(props: {
             >
               {busy === "publish" ? "打包中…" : "打包并上传"}
             </Button>
-            <span className="text-[10px] text-foreground-subtle">只打包 device 归属的条目</span>
+            <span className="text-[10px] text-foreground-subtle">
+              只打包归属范围内、类别匹配且允许导出的条目
+            </span>
           </div>
         </div>
       </Panel>
