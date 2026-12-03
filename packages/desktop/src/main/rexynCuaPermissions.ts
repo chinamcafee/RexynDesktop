@@ -22,7 +22,7 @@ import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { ipcMain, nativeImage, shell, systemPreferences } from "electron";
+import { desktopCapturer, ipcMain, nativeImage, shell, systemPreferences } from "electron";
 import { PlatformChannels, type RexynCuaPermissionStatus } from "@zcode/shared";
 
 const execFileAsync = promisify(execFile);
@@ -346,10 +346,24 @@ export async function requestRexynCuaPermission(
 ): Promise<boolean> {
   if (process.platform !== "darwin") return false;
   if (kind === "accessibility") {
+    // AXIsProcessTrustedWithOptions(prompt)：系统弹窗 + 把 RexynDesktop 写进列表。
     try {
       systemPreferences.isTrustedAccessibilityClient(true);
     } catch {
       // 失败时退回打开设置面板。
+    }
+  } else {
+    // 屏幕录制没有等价的 request API：macOS 只在这个 app **真正尝试捕获屏幕**时，
+    // 才把它登记进「屏幕录制」列表。这里发起一次最小捕获（1×1 缩略图），
+    // 让系统弹出授权引导；未授权时抛错或返回空都是预期结果。
+    try {
+      await desktopCapturer.getSources({
+        types: ["screen"],
+        thumbnailSize: { width: 1, height: 1 },
+        fetchWindowIcons: false,
+      });
+    } catch {
+      // 不影响随后的系统引导。
     }
   }
   return openRexynCuaPermissionSettings(kind);
