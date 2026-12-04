@@ -95,6 +95,10 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 - 计划步骤若带 `input`，专家模式才展开；默认只看阶段/能力/风险/审批。
 - 中继默认关：UI 不主动轮询中继数据；关闭态下不要隐藏入口，要显示"未开启 + 一个开启动作"。
 - 改 UI 后验证：`npx tsc --noEmit -p packages/ui` + `npx oxlint packages/ui/src/rexyn`。
+- **页面级快捷入口必须带作用范围**：三张卡（接管云账号 / 接入机器 / 盘点资源池）的文案与
+  提示词由 `packages/ui/src/rexyn/quickActions.ts` 的 `buildQuickActions(vendor, count)` 生成，
+  不许在 JSX 里写死某朵云。没有当前云时必须让 Agent 先问，不能替用户挑一朵；
+  「接入机器」与云无关，不加范围芯片。
 - **云账号页按多云设计，不许写成腾讯云专用页**：`RexynCloudPanel` 只消费 `/api/cloud/vendors`
   的 `VendorState[]`——厂商轨、聚合条、跨云能力对照全部由数据驱动，没有厂商分支。
   新增一朵云 = 注册 adapter，不改这一层。切云必须清空上一朵云的实例与勾选。

@@ -489,7 +489,22 @@ function AddCloudDialog(props: {
   );
 }
 
-export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): ReactElement {
+/** 当前云上下文：让页面级快捷入口知道"现在在说哪朵云"。 */
+export interface CloudVendorContext {
+  id: string;
+  name: string;
+  status: string;
+  /** 已接管的云数量；>1 时跨云动作才有意义。 */
+  total: number;
+}
+
+export function RexynCloudPanel(props: {
+  onAsk?: (prompt: string) => void;
+  /** 选中云变化时上报，供页面级动作生成 vendor-aware 的提示词。 */
+  onVendorContext?: (context: CloudVendorContext | null) => void;
+  /** 上次选中的云：离开页面再回来不该跳回第一朵。 */
+  initialVendor?: string;
+}): ReactElement {
   const [vendors, setVendors] = useState<VendorState[]>([]);
   const [selected, setSelected] = useState("");
   const [tasks, setTasks] = useState<ConsoleTask[]>([]);
@@ -508,7 +523,7 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
       setVendors(payload.vendors || []);
       setError("");
       const first = payload.vendors?.[0];
-      setSelected((current) => current || first?.vendor_id || "");
+      setSelected((current) => current || props.initialVendor || first?.vendor_id || "");
     } catch (cause) {
       setError(errorText(cause));
     }
@@ -529,6 +544,16 @@ export function RexynCloudPanel(props: { onAsk?: (prompt: string) => void }): Re
   }, [refresh, refreshTasks]);
 
   const current = useMemo(() => vendors.find((vendor) => vendor.vendor_id === selected), [vendors, selected]);
+
+  // 页面级快捷入口（接管云账号/盘点资源池）要知道"当前是哪朵云"，
+  // 否则它们的提示词只能写死腾讯云，或者退化成让 Agent 反问。
+  useEffect(() => {
+    props.onVendorContext?.(
+      current
+        ? { id: current.vendor_id, name: current.display_name, status: current.status, total: vendors.length }
+        : null,
+    );
+  }, [current, vendors.length, props.onVendorContext]);
 
   // 切换云厂商必须隔离上下文：实例列表与勾选属于上一朵云，留着会张冠李戴。
   useEffect(() => {

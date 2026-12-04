@@ -7,7 +7,8 @@ import { cn } from "@/components/lib/utils.js";
 import { bridge } from "./bridge.js";
 import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
 import { RexynKnowledgePanel } from "./RexynKnowledgePanel.js";
-import { RexynCloudPanel } from "./RexynCloudPanel.js";
+import { RexynCloudPanel, type CloudVendorContext } from "./RexynCloudPanel.js";
+import { buildQuickActions } from "./quickActions.js";
 import { RexynMachinesPanel } from "./RexynMachinesPanel.js";
 import { Panel, Stat } from "./ui.js";
 import { AskDock, ChoiceChips } from "./workbench/cards.js";
@@ -224,6 +225,50 @@ export function RexynOpsPage({
   const [evidence, setEvidence] = useState<Evidence[]>([]);
   const [cost, setCost] = useState<CostData | null>(null);
   const [settings, setSettings] = useState<SettingsData | null>(null);
+  // 页面级快捷动作需要知道"当前在说哪朵云"：多渠道下写死腾讯云会直接错。
+  const [vendorContext, setVendorContext] = useState<CloudVendorContext | null>(null);
+  // 不打开「云账号」页也知道有哪几朵云：否则快捷卡在概览页只能显示"待选择云"。
+  const [vendorList, setVendorList] = useState<Array<{ id: string; name: string; status: string }>>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const payload = await bridge<{
+          vendors: Array<{ vendor_id: string; display_name: string; status: string }>;
+        }>("/api/cloud/vendors");
+        if (cancelled) return;
+        setVendorList(
+          (payload.vendors || []).map((vendor) => ({
+            id: vendor.vendor_id,
+            name: vendor.display_name,
+            status: vendor.status,
+          })),
+        );
+      } catch {
+        // 桥接未就绪时保持空列表，快捷卡走通用提示词
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const [initialVendor] = useState(() => {
+    try {
+      return window.localStorage.getItem("rexyn.cloud.activeVendor") ?? "";
+    } catch {
+      return "";
+    }
+  });
+
+  // 别处页面也能用：有选中就用选中；只有一朵云时它天然是当前云；
+  // 多朵且没选过则为 null——此时提示词让 Agent 先问，而不是替用户挑一朵。
+  const activeVendor =
+    vendorContext ??
+    (vendorList.length === 1
+      ? { id: vendorList[0]!.id, name: vendorList[0]!.name, status: vendorList[0]!.status, total: 1 }
+      : null);
+  const vendorCount = vendorContext?.total ?? vendorList.length;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
@@ -477,35 +522,12 @@ export function RexynOpsPage({
       </div>
 
       {/* 页面里不放第二个输入框：会话入口只有一个（底部 composer）。
-          三张动作卡用层级本身表达"先做什么"，不靠说明文案。 */}
+          三张动作卡用层级本身表达"先做什么"，不靠说明文案。
+          文案与作用范围由 buildQuickActions 生成：多云之后卡片保持稳定，
+          但"接管/盘点"跟着当前云走，"接入机器"与云无关。 */}
       <div className="grid gap-2 sm:grid-cols-3">
-        {[
-          {
-            id: "cloud",
-            label: "接管云账号",
-            hint: "登录控制台，Agent 创建最小权限密钥",
-            icon: CloudCog,
-            prompt:
-              "接管我的腾讯云账号：打开控制台让我登录，然后创建最小权限子账号并把密钥写入保险箱。",
-          },
-          {
-            id: "machine",
-            label: "接入机器",
-            hint: "探测已有主机并登记到机器池",
-            icon: Server,
-            prompt:
-              "接入一台已有机器：探测可达性、系统与登录方式，登记到机器池并标注可分配给哪个项目。",
-          },
-          {
-            id: "pool",
-            label: "盘点资源池",
-            hint: "找出未归属与可回收资源",
-            icon: Boxes,
-            prompt:
-              "盘点当前云账号与机器池：列出未归属资源、重复资源与可回收项，给出收编或回收建议。",
-          },
-        ].map((action) => {
-          const Icon = action.icon;
+        {buildQuickActions(activeVendor, vendorCount).map((action) => {
+          const Icon = action.id === "cloud" ? CloudCog : action.id === "machine" ? Server : Boxes;
           // 三个动作是并列的可选入口，没有主次：任何一张卡单独高亮都会被读成
           // 「已选中」或「推荐」，反而让人以为必须先点第一个。统一中性底色，
           // 只在 hover / focus 时给反馈。
@@ -520,8 +542,13 @@ export function RexynOpsPage({
                 <Icon className="size-4" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-foreground">
                   {action.label}
+                  {action.scope ? (
+                    <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] font-normal text-foreground-subtle">
+                      {action.scope}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="mt-0.5 block text-[11px] leading-relaxed text-foreground-subtle">
                   {action.hint}
@@ -648,7 +675,18 @@ export function RexynOpsPage({
       ) : null}
 
       {tab === "cloud" ? (
-        <RexynCloudPanel onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined} />
+        <RexynCloudPanel
+          initialVendor={initialVendor}
+          onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined}
+          onVendorContext={(context) => {
+            setVendorContext(context);
+            try {
+              if (context) window.localStorage.setItem("rexyn.cloud.activeVendor", context.id);
+            } catch {
+              // 隐私模式写不进去不影响功能
+            }
+          }}
+        />
       ) : null}
       {tab === "machines" ? (
         <RexynMachinesPanel onAsk={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined} />
