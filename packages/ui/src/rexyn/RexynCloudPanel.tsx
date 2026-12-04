@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+/* eslint-disable max-lines -- 云账号页是一个整体状态机：账号、能力、任务、厂商轨、
+   跨云对照、添加云共享同一份 vendors/selected。拆文件会把这套状态拆成多份副本，
+   反而更容易出现"两个地方各自记着当前云"。 */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
   Boxes,
   CloudCog,
@@ -517,13 +520,16 @@ export function RexynCloudPanel(props: {
   const [region, setRegion] = useState("");
   const [addOpen, setAddOpen] = useState(false);
 
+  // initialVendor 只在挂载时有效：用 ref 固定，避免把它塞进 useCallback 依赖后
+  // 每次父组件重渲染都重建 refresh、触发一轮多余拉取。
+  const initialVendorRef = useRef(props.initialVendor ?? "");
   const refresh = useCallback(async () => {
     try {
       const payload = await bridge<{ vendors: VendorState[] }>("/api/cloud/vendors");
       setVendors(payload.vendors || []);
       setError("");
       const first = payload.vendors?.[0];
-      setSelected((current) => current || props.initialVendor || first?.vendor_id || "");
+      setSelected((current) => current || initialVendorRef.current || first?.vendor_id || "");
     } catch (cause) {
       setError(errorText(cause));
     }
@@ -547,13 +553,14 @@ export function RexynCloudPanel(props: {
 
   // 页面级快捷入口（接管云账号/盘点资源池）要知道"当前是哪朵云"，
   // 否则它们的提示词只能写死腾讯云，或者退化成让 Agent 反问。
+  const onVendorContext = props.onVendorContext;
   useEffect(() => {
-    props.onVendorContext?.(
+    onVendorContext?.(
       current
         ? { id: current.vendor_id, name: current.display_name, status: current.status, total: vendors.length }
         : null,
     );
-  }, [current, vendors.length, props.onVendorContext]);
+  }, [current, vendors.length, onVendorContext]);
 
   // 切换云厂商必须隔离上下文：实例列表与勾选属于上一朵云，留着会张冠李戴。
   useEffect(() => {
@@ -566,7 +573,13 @@ export function RexynCloudPanel(props: {
   const regions = current?.descriptor.regions?.length ? current.descriptor.regions : [];
   const activeRegion = region && regions.includes(region) ? region : regions[0] || "";
 
-  const activeTasks = tasks.filter((task) =>
+  // 控制台任务属于具体厂商：在阿里云卡片下显示腾讯云的任务是串云。
+  // 老数据没有 vendor_id 时保留（宁可多显示，也不要凭空藏掉进行中的任务）。
+  const vendorTasks = useMemo(
+    () => tasks.filter((task) => !task.vendor_id || task.vendor_id === selected),
+    [tasks, selected],
+  );
+  const activeTasks = vendorTasks.filter((task) =>
     ["PENDING", "CLAIMED", "RUNNING", "AWAITING_OPERATOR"].includes(task.status),
   );
   useEffect(() => {
@@ -900,7 +913,7 @@ export function RexynCloudPanel(props: {
 
           <CloudVendorReference vendor={current} />
           {/* 控制台任务排在功能之后：它是过程信息，不该抢占"买机器/收编"的首屏。 */}
-          <CloudTaskList tasks={tasks} busy={busy} onAdvance={advance} />
+          <CloudTaskList tasks={vendorTasks} busy={busy} onAdvance={advance} />
 
           <CapabilityMatrix vendors={vendors} selected={selected} />
           </div>

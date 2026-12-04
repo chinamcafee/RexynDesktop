@@ -41,7 +41,13 @@ export function buildQuickActions(vendor: OpsVendorContext | null, count: number
     ? NO_VENDOR_CLOUD
     : vendor.status === "READY"
       ? `核对我的${vendor.name}账号（vendor_id=${vendor.id}）：先调用探活；正常就只报告状态，不要重建；密钥失效则走 api-repair，按控制台事实判断轮换密钥还是重建子账号。只操作这一朵云。`
-      : `接管我的${vendor.name}账号（vendor_id=${vendor.id}，当前状态 ${vendor.status}）：打开该厂商控制台让我登录，然后创建最小权限子账号、开启编程访问并把密钥写入保险箱；完成后探活。只操作这一朵云。`;
+      : vendor.status === "DEGRADED"
+        ? // 降级通常是网络或厂商 API 不可达：这时让用户重新授权是误诊。
+          `复核我的${vendor.name}账号（vendor_id=${vendor.id}，当前状态 DEGRADED）：先重新探活一次；如果只是网络或厂商 API 不可达，说明情况并等待恢复，不要重新授权、不要重建子账号；只有探活明确返回鉴权失败才转 api-repair。只操作这一朵云。`
+        : vendor.status === "NEEDS_LOGIN"
+          ? // 密钥被拒：先判断子账号是否还在，存在就轮换，不存在才重建。
+            `修复我的${vendor.name}账号（vendor_id=${vendor.id}，当前状态 NEEDS_LOGIN）：调用 POST /api/cloud/credentials/repair 拿到 api-repair 任务，在控制台确认子账号是否还在——存在就轮换密钥，丢失才重建并补最小权限与财务策略。不要直接重建。只操作这一朵云。`
+          : `接管我的${vendor.name}账号（vendor_id=${vendor.id}，当前状态 ${vendor.status}）：打开该厂商控制台让我登录，然后创建最小权限子账号、开启编程访问并把密钥写入保险箱；完成后探活。只操作这一朵云。`;
 
   const machinePrompt = vendor
     ? `接入一台已有机器：探测可达性、系统与登录方式，登记到机器池并标注可分配给哪个项目。如果这台机器来自${vendor.name}（vendor_id=${vendor.id}），先用该云账号读取实例信息补全规格与地域；如果它不属于任何云，不要假设云厂商。`
