@@ -1,7 +1,25 @@
 /* eslint-disable max-lines -- 设备级能力台（云/机器/知识库/流转/设置）与动作卡共用同一页面状态，拆分会让跨页签上下文重复。 */
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { ArrowUpRight, Boxes, CloudCog, Plus, Server } from "lucide-react";
+import {
+  ArrowUpRight,
+  Boxes,
+  Check,
+  ChevronDown,
+  CircleDashed,
+  CloudCog,
+  FolderKanban,
+  Plus,
+  Server,
+} from "lucide-react";
 import { Button } from "@/components/ui/button.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu.js";
 import { cloudProviderStatusLabel, getCloudProvider } from "@/rexyn/providers.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge } from "./bridge.js";
@@ -229,6 +247,69 @@ function QuickActionBand(props: {
         );
       })}
     </div>
+  );
+}
+
+/**
+ * 当前上下文芯片：一个控件表达"现在绑在哪个项目"，点开才能切。
+ *
+ * 原来这里是一整句"选择或创建部署项目后启用云控制台"，加上页签下一整条横幅，
+ * 同一件事说了两遍且都要读。芯片只显示状态：独立会话（中性）/ 项目名（主色），
+ * 后果放进 title，不占正文。
+ */
+function ProjectContextChip(props: {
+  project?: DeploymentProject;
+  projects: DeploymentProject[];
+  onSelect?: (project: DeploymentProject) => void;
+  onCreate: () => void;
+}): ReactElement {
+  const current = props.project;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`当前上下文：${current ? `部署项目 ${current.name}` : "独立会话"}，点击切换`}
+          title={
+            current
+              ? "云账号、机器与部署产物默认归属到这个项目"
+              : "云账号、机器与部署产物默认未归属；产物可在凭据保险箱或资源清单里收编到项目"
+          }
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+            current
+              ? "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15"
+              : "border-border text-foreground-subtle hover:border-foreground/25 hover:text-foreground",
+          )}
+        >
+          {current ? (
+            <FolderKanban className="size-3.5" aria-hidden="true" />
+          ) : (
+            <CircleDashed className="size-3.5" aria-hidden="true" />
+          )}
+          <span className="max-w-[10rem] truncate">{current ? current.name : "独立会话"}</span>
+          <ChevronDown className="size-3 opacity-60" aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[14rem]">
+        <DropdownMenuLabel>{current ? "切换项目" : "选择项目"}</DropdownMenuLabel>
+        {props.projects.map((project) => (
+          <DropdownMenuItem
+            key={project.id}
+            onSelect={() => props.onSelect?.(project)}
+            disabled={project.id === current?.id}
+          >
+            <span className="min-w-0 flex-1 truncate">{project.name}</span>
+            {project.id === current?.id ? <Check className="size-3.5" aria-hidden="true" /> : null}
+          </DropdownMenuItem>
+        ))}
+        {props.projects.length > 0 ? <DropdownMenuSeparator /> : null}
+        <DropdownMenuItem onSelect={props.onCreate}>
+          <Plus className="size-3.5" aria-hidden="true" />
+          新建部署项目
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -544,11 +625,20 @@ export function RexynOpsPage({
                 添加计算资源
               </Button>
             </>
-          ) : (
-            <span className="rounded-full border border-border px-2.5 py-1 text-xs text-foreground-subtle">
-              选择或创建部署项目后启用云控制台
-            </span>
-          )}
+          ) : null}
+          {/* 用状态替代说明句：芯片本身就是"现在绑在哪"，点开才能改。
+              没有部署项目时不再写一整句"选择或创建…"，那件事由芯片的动作承担。 */}
+          <ProjectContextChip
+            {...(selectedProject ? { project: selectedProject } : {})}
+            projects={projectList}
+            onCreate={onOpenCreateProject}
+            {...(onSelectProject ? { onSelect: onSelectProject } : {})}
+          />
+          {!selectedProject && onOpenVault ? (
+            <Button variant="ghost" size="sm" onClick={onOpenVault}>
+              查看未归属
+            </Button>
+          ) : null}
           <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>
             {refreshing ? "刷新中…" : "刷新"}
           </Button>
@@ -567,25 +657,6 @@ export function RexynOpsPage({
             {label}
           </Button>
         ))}
-      </div>
-
-      {/* 能力台回答"用哪台机器/哪个账号做什么"；会话回答"和谁一起做"。
-          把会话放成同级页签会让"独立会话"撞上项目门禁，这里改成一行上下文说明。 */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface/50 px-3 py-2 text-[11px] text-foreground-subtle">
-        <span className="font-medium text-foreground">当前上下文</span>
-        <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-foreground">
-          {selectedProject ? `项目 · ${selectedProject.name}` : "独立会话"}
-        </span>
-        <span className="min-w-0 flex-1">
-          {selectedProject
-            ? "云账号、机器与部署产物默认归属到这个项目；计划、审批与运行到工作台查看。"
-            : "云账号、机器与部署产物默认未归属；会话在左侧「独立会话」里继续，产物可在凭据保险箱或资源清单里收编到项目。"}
-        </span>
-        {!selectedProject && onOpenVault ? (
-          <Button variant="outline" size="xs" onClick={onOpenVault}>
-            查看未归属
-          </Button>
-        ) : null}
       </div>
 
       {/* 页面里不放第二个输入框：会话入口只有一个（底部 composer）。
