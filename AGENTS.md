@@ -95,6 +95,10 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 - 计划步骤若带 `input`，专家模式才展开；默认只看阶段/能力/风险/审批。
 - 中继默认关：UI 不主动轮询中继数据；关闭态下不要隐藏入口，要显示"未开启 + 一个开启动作"。
 - 改 UI 后验证：`npx tsc --noEmit -p packages/ui` + `npx oxlint packages/ui/src/rexyn`。
+- **云账号页的动作带属于面板**：三张卡在云页签里渲染为面板容器顶部的分段带（无独立卡片边框、
+  与厂商轨同一左边线、当前云芯片用 primary 与轨道选中项同色），不要在页面上再放一排独立卡片。
+- **跨组件上报用稳定回调**：任何 `onXxx` 传给子组件的 effect 都会进依赖数组，父组件内联箭头会造成
+  setState 死循环（React #185）。用 `useCallback` + 值相等短路。
 - **页面级快捷入口必须带作用范围**：三张卡（接管云账号 / 接入机器 / 盘点资源池）的文案与
   提示词由 `packages/ui/src/rexyn/quickActions.ts` 的 `buildQuickActions(vendor, count)` 生成，
   不许在 JSX 里写死某朵云。没有当前云时必须让 Agent 先问，不能替用户挑一朵；

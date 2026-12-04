@@ -502,6 +502,8 @@ export interface CloudVendorContext {
 }
 
 export function RexynCloudPanel(props: {
+  /** 被外层容器包裹时（快捷动作带 + 面板合成一块），去掉重复的眉标与顶部留白。 */
+  embedded?: boolean;
   onAsk?: (prompt: string) => void;
   /** 选中云变化时上报，供页面级动作生成 vendor-aware 的提示词。 */
   onVendorContext?: (context: CloudVendorContext | null) => void;
@@ -690,9 +692,9 @@ export function RexynCloudPanel(props: {
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className={cn("flex flex-col", props.embedded ? "gap-4" : "gap-5")}>
       <PageHeader
-        eyebrow="接管云"
+        {...(props.embedded ? {} : { eyebrow: "接管云" })}
         title="云账号与计算资源"
         description="这里只做账号状态与已有资源盘点；采购、审批与部署都在会话里完成。"
         actions={
