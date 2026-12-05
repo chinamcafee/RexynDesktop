@@ -520,20 +520,41 @@ export function RexynCloudPanel(props: {
   const [notice, setNotice] = useState("");
 
   const [region, setRegion] = useState("");
+  // 首次拉取是否成功过：Bridge 刚起时请求会失败或返回空，这时不能直接喊"还没有接管任何云"。
+  const [loaded, setLoaded] = useState(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [addOpen, setAddOpen] = useState(false);
 
   // initialVendor 只在挂载时有效：用 ref 固定，避免把它塞进 useCallback 依赖后
   // 每次父组件重渲染都重建 refresh、触发一轮多余拉取。
   const initialVendorRef = useRef(props.initialVendor ?? "");
-  const refresh = useCallback(async () => {
+  // attempt 用于启动竞态下的自动重试：应用冷启动时 Bridge 可能还没监听，
+  // 或适配器还没注册完——这时"空列表"不等于"没有接管任何云"。
+  const refresh = useCallback(async (attempt = 0) => {
+    if (retryTimer.current) {
+      clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+    }
+    const retry = (delayMs: number, nextAttempt: number) => {
+      retryTimer.current = setTimeout(() => void refresh(nextAttempt), delayMs);
+    };
     try {
       const payload = await bridge<{ vendors: VendorState[] }>("/api/cloud/vendors");
-      setVendors(payload.vendors || []);
+      const vendors = payload.vendors || [];
+      setVendors(vendors);
       setError("");
-      const first = payload.vendors?.[0];
+      setLoaded(true);
+      const first = vendors[0];
       setSelected((current) => current || initialVendorRef.current || first?.vendor_id || "");
+      // 空列表可能只是"还没注册完"：前两次快重试，第三次起认账为空。
+      if (vendors.length === 0 && attempt < 2) {
+        retry(600 * (attempt + 1), attempt + 1);
+      }
     } catch (cause) {
       setError(errorText(cause));
+      if (attempt < 4) {
+        retry(400 * (attempt + 1), attempt + 1);
+      }
     }
   }, []);
 
@@ -549,6 +570,9 @@ export function RexynCloudPanel(props: {
   useEffect(() => {
     void refresh();
     void refreshTasks();
+    return () => {
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+    };
   }, [refresh, refreshTasks]);
 
   const current = useMemo(() => vendors.find((vendor) => vendor.vendor_id === selected), [vendors, selected]);
@@ -716,7 +740,13 @@ export function RexynCloudPanel(props: {
         <CloudSummaryBar vendors={vendors} onAdd={() => setAddOpen(true)} />
       ) : null}
 
-      {!current ? (
+      {!current && !loaded ? (
+        <div className="rounded-2xl border border-dashed border-border px-4 py-6 text-xs text-foreground-subtle">
+          正在连接本机 Bridge…
+        </div>
+      ) : null}
+
+      {!current && loaded ? (
         <EmptyAsk
           icon={<CloudCog className="size-4" />}
           title="还没有接管任何云"

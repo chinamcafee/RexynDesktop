@@ -27,7 +27,7 @@ export const CLOUD_PROVIDERS: CloudProvider[] = [
     label: "阿里云",
     consoleUrl: "https://ecs.console.aliyun.com",
     status: "adapting",
-    note: "ECS Provider 已有代码契约；控制台采购流程待接入。",
+    note: "适配器已注册（PREVIEW）；待真实账号跑通探活与 RAM 接管后再转正式。",
   },
   {
     id: "volcano",

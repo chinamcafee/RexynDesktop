@@ -355,23 +355,34 @@ export function RexynOpsPage({
   const [vendorList, setVendorList] = useState<Array<{ id: string; name: string; status: string }>>([]);
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
+    let attempt = 0;
+    const load = async () => {
       try {
         const payload = await bridge<{
           vendors: Array<{ vendor_id: string; display_name: string; status: string }>;
         }>("/api/cloud/vendors");
         if (cancelled) return;
+        // 启动期 Bridge 可能还没起来：前几次失败/空列表都快速重试，避免快捷卡误显示"待选择云"。
+        const vendors = payload.vendors || [];
+        if (vendors.length === 0 && attempt < 2) {
+          attempt += 1;
+          window.setTimeout(() => void load(), 600 * attempt);
+          return;
+        }
         setVendorList(
-          (payload.vendors || []).map((vendor) => ({
+          vendors.map((vendor) => ({
             id: vendor.vendor_id,
             name: vendor.display_name,
             status: vendor.status,
           })),
         );
       } catch {
-        // 桥接未就绪时保持空列表，快捷卡走通用提示词
+        if (cancelled || attempt >= 4) return;
+        attempt += 1;
+        window.setTimeout(() => void load(), 400 * attempt);
       }
-    })();
+    };
+    void load();
     return () => {
       cancelled = true;
     };
