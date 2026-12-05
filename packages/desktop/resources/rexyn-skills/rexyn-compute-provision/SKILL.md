@@ -48,6 +48,11 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 - 目标厂商由项目 `provider` 或用户的话确定；**没有指定时先问是哪个云，不要默认腾讯云**。
 - 厂商状态以 `GET /api/cloud/vendors?id=<vendor>` 为准（含 `status` / `next_steps` / `probe_*`）；
   `RexynProviderStatus` 读的是旧的 `providers.json`，只能回答"有没有一把 key"，不能替代前者。
+- **凭据铁律（跨云，没有例外）**：机器身份只用「角色 + 临时凭证（STS）」。
+  绝不创建带业务权限的永久子账户 / 长期 AccessKey；引导凭据（若该云必须有）只能
+  允许 AssumeRole 到指定角色，不承载任何业务权限，且可一键吊销。
+  腾讯云的 CAM 子账号长期密钥、阿里云的 RAM 用户 AccessKey 都属于"历史遗留"，
+  只在用户已有且明确要求复用时才读，不主动创建。
 - 下表是"腾讯云怎么写"的对照，换成别的云时按右列替换：
 
   | 本文的腾讯云写法 | 换成 |
@@ -90,8 +95,9 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
    2. 打开 `descriptor.console.api_keys`（腾讯云示例：`https://console.cloud.tencent.com/cam/capi`），按 `playbooks[api-access]` 的步骤走；
    3. **API 密钥铁律（跨云通用）**：任何云弹出“创建主账号/根账号密钥”的风险提示，一律选子身份路径，
       **绝不**创建主账号密钥。腾讯云的提示是「可切换使用子账号密钥」；其它云若有同类提示，按同一原则处理；
-   4. 在 `descriptor.console.identity` 创建或选择一个子身份（默认名 `rexyn-ops`；腾讯云是 CAM 用户，阿里云是 RAM 用户），
-      只授予本流程需要的最小权限，按该云 `identity.policy_model` 收窄；普通计算/网络权限不足要补子身份策略，不属于“绝对权限受限”；
+   4. 创建的是**角色**不是用户（默认名 `rexyn-ops`；阿里云 RAM 角色、腾讯云 CAM 角色，`descriptor.identity.temporary_credential`
+      写了该云的入口）：角色本身没有密钥，信任策略只允许 Rexyn 的调用主体（首选 OIDC，退而限定特定 RAM/CAM 用户 + ExternalId），
+      只授予本流程需要的最小权限；普通计算/网络权限不足要补角色策略，不属于“绝对权限受限”；
    5. **同一批操作里必须附加财务预设策略（仅当该云提供）**：腾讯云调 `GET /api/providers/tencent/cam-policy?profile=provision`，
       把返回的 `finance_policies[]` 逐条附加到子账号（`QcloudCVMFinanceAccess`，CVM 维度，不是账号级）。其它云若没有该接口，
       按 `descriptor.identity.console_paths.finance` 在控制台附加对应财务策略；**接口/策略名一律以数据为准，不要写死**；漏了它，权限再全也会在下单时 `UnauthorizedOperation（您没有支付权限）`。**策略名一律以 `finance_policies[].name` 为准，不要写死**——其它云厂商的预设策略名不同，靠这份数据适配；
@@ -120,6 +126,23 @@ bash scripts/import-tencent-credential.sh --csv <csv 路径> --region <region>
 **不要**再用 `rexyn_vault_record` 把 SecretId/SecretKey 复制进保险箱——那会变成两份密钥，
 轮换时必然有一份过期。需要在保险箱留痕时，用 `POST /local/vault/register` 登记**外部引用**
 （`external_path` 指向上面那个文件，`kind=credential.cloud.api_key`），只存元数据不复制内容。
+
+## 短信/邮箱验证码（阿里云 RAM 写操作、腾讯云部分敏感操作）
+
+这类弹窗是**服务端风控**，不是图形验证码：RexynDesktop 的 Browser Use + Computer Use
+都**无法自行通过**，但可以把"需要人参与的一秒钟"压缩到最小。固定流程：
+
+1. **由 Agent 点「发送验证码」**——这一下不需要人，别让用户去找按钮；
+2. 发送后用 `AskUserQuestion` 只问一件事：把收到的 6 位验证码发过来（header 用该厂商名，
+   问题里写清"已发送到你绑定的手机号 136******62"）；
+3. 拿到后填入输入框并点「立即验证」；
+4. 一次不通过就**停手**：不要连点重试（连续失败会触发风控锁定，几分钟内全部操作不可用），
+   把弹窗状态告诉用户，让他决定下一步；
+5. 验证码是敏感信息：**不回显**到总结/日志/截图里，用完即弃，不要写进任何文件；
+6. 用户也可以选择自己在页面上填——这时 Agent 停在这一步等，不要抢着点「立即验证」。
+
+**判定**：弹窗里出现输入框 + 「发送验证码」按钮 = 短信码；出现可拖动的滑块/拼图 = 图形码
+（后者可以尝试自动过，失败同样停手）。
 
 ## 人机验证
 
