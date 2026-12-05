@@ -1207,6 +1207,7 @@ modules:
     managed: true
     requires:
       - desktop
+      - shared
     publicEntrypoints:
       - packages/desktop/src/main/consoleTakeoverPolicy.ts
       - packages/desktop/src/main/consoleStepRunner.ts
