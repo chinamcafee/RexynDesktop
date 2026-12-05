@@ -498,6 +498,21 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
     }
 
     const owner = options.resolveBrowserViewOwner?.(options.guestWebContents.id);
+    options.logger.info(
+      `[browser-pane] popup route owner=${owner ? owner.tabId : "(none)"} url=${url}`,
+    );
+    if (!owner) {
+      // 没有 owner 时渲染层拿不到归属信息，会把消息丢弃——表现就是"点了没反应"。
+      // 既然请求本身合法，就在当前标签里直接导航，宁可少开一个标签页，
+      // 也不能让用户以为链接坏了。
+      void options.guestWebContents.loadURL(url).catch((error: unknown) => {
+        options.logger.warn("[browser-pane] fallback navigate failed", {
+          error: error instanceof Error ? error.message : String(error),
+          url,
+        });
+      });
+      return { action: "deny" };
+    }
     options.hostWebContents.send(PlatformChannels.OpenBrowserUrl, {
       disposition,
       url,

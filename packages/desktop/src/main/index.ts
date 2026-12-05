@@ -40,6 +40,7 @@ import {
 } from "./localMediaPreviewProtocol.js";
 import { createDesktopBrowserScreenshotSurfaceCoordinator } from "./browserView/browserScreenshotSurfaceCoordinatorWiring.js";
 import { EMBEDDED_BROWSER_PARTITION } from "./browserDataManager.js";
+import { installEmbeddedBrowserCookiePersistence } from "./embeddedBrowserCookiePersistence.js";
 import { EmbeddedBrowserJavaScriptDialogController } from "./embeddedBrowserJavaScriptDialog.js";
 import {
   browserOperationResetsResizeBaseline,
@@ -2410,6 +2411,12 @@ app.whenReady().then(async () => {
   installBrowserRestoreBootstrapProtocol(
     session.fromPartition(EMBEDDED_BROWSER_PARTITION).protocol,
   );
+  // 云控制台的登录票据多为会话 Cookie，Chromium 退出即丢，导致"每次重开都要重登"。
+  // 只对控制台域名做持久化，其它站点保持默认行为。
+  installEmbeddedBrowserCookiePersistence(EMBEDDED_BROWSER_PARTITION, {
+    info: (message) => logger.info(message),
+    warn: (message, meta) => logger.warn(message, meta),
+  });
   // Bootstrap: 从设置文件读取自定义数据目录，在所有 host 进程启动前生效
   let loadedBootstrapLocale = false;
   let bootstrapSettings: AppSettings | undefined;
