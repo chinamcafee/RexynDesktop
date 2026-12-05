@@ -387,6 +387,43 @@ function shouldOpenEmbeddedBrowserRequestExternally(input: {
   );
 }
 
+/**
+ * 把 target="_blank" 就地改成当前标签导航。
+ *
+ * 为什么需要兜底：云控制台的"最近访问"等都是 <a target="_blank" href="//...">，
+ * 依赖 window.open 这条路把请求交给宿主开新标签。一旦这条链路没接上（guest 不是
+ * 走 did-attach-webview、或宿主没有 owner），点击就完全无声——请求不到、页面不动。
+ * 在页面里把 target 改成 _self，导航就发生在当前 webview 里，
+ * 不依赖任何宿主侧的弹窗管线，效果是"链接至少是能点开的"。
+ *
+ * 只改 target，不改 href、不 preventDefault、不影响页面自己的点击逻辑。
+ */
+const NEUTRALIZE_TARGET_BLANK_SCRIPT = `(() => {
+  if (window.__rexynTargetBlankNeutralized) return;
+  window.__rexynTargetBlankNeutralized = true;
+  document.addEventListener("click", (event) => {
+    const anchor = event.target && event.target.closest
+      ? event.target.closest('a[target="_blank"]')
+      : null;
+    if (anchor) anchor.target = "_self";
+  }, true);
+})();`;
+
+function installEmbeddedBrowserTargetBlankNeutralizer(
+  guest: WebContents,
+  logger: { warn: (message: string, meta?: unknown) => void },
+): void {
+  const apply = () => {
+    void guest.executeJavaScript(NEUTRALIZE_TARGET_BLANK_SCRIPT, true).catch((error: unknown) => {
+      logger.warn("[browser-pane] target=_blank 兜底脚本注入失败", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  };
+  guest.on("dom-ready", apply);
+  guest.on("did-navigate-in-page", apply);
+}
+
 function attachEmbeddedBrowserWindowOpenHandler(options: {
   hostWebContents: WebContents;
   guestWebContents: WebContents;
@@ -843,6 +880,9 @@ export function createBrowserWindow(options: {
       });
       return;
     }
+    options.logger.info(
+      `[browser-pane] attach webview kind=${guestKind.kind} id=${guestWebContents.id}`,
+    );
     attachEmbeddedBrowserWindowOpenHandler({
       guestWebContents,
       hostWebContents: win.webContents,
@@ -853,6 +893,7 @@ export function createBrowserWindow(options: {
       isRewardsGuest: guestKind.isRewards,
       logger: options.logger,
     });
+    installEmbeddedBrowserTargetBlankNeutralizer(guestWebContents, options.logger);
     // 蓝牙设备选择事件挂在 guest WebContents 上（Session 只覆盖 hid/usb/serial）；
     // 仅内置浏览器 guest 安装守卫，阻断 Electron 未监听时静默授权第一个设备的默认行为。
     if (guestKind.kind === "browser") {
