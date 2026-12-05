@@ -432,6 +432,15 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
 
   options.guestWebContents.setWindowOpenHandler((details): WindowOpenHandlerResponse => {
     const { url, disposition } = details;
+    // 只做记录，不改变任何路由决策：用来定位"点链接没反应"到底是没请求、
+    // 还是请求被 URL 白名单挡了。改行为要单独做，不能和诊断混在一起。
+    try {
+      options.logger.info(
+        `[browser-pane] window-open request url=${url || "(empty)"} disposition=${disposition}`,
+      );
+    } catch {
+      // 日志失败绝不能影响导航。
+    }
     if (!isAllowedEmbeddedBrowserNewWindowUrl(url)) {
       options.logger.warn(`[browser-pane] blocked unsupported webview popup url: ${url}`);
       return { action: "deny" };
