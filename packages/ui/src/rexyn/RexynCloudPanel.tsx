@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { buildTakeoverPrompt } from "./takeoverPrompt.js";
 import { Button } from "@/components/ui/button.js";
 import {
   Dialog,
@@ -190,7 +191,7 @@ function credentialCopy(state: VendorState): string {
     }
     return "密钥已保存，应用重启后还没复核过。点「验证 API」确认它是否仍然有效。";
   }
-  return "还没有可用的 API 密钥。Agent 会在控制台创建子账号、授予最小策略并写入保险箱。";
+  return "还没有可用的凭据。Agent 会在控制台创建角色、绑定最小策略，并用只允许换票的引导凭据换取临时凭证。";
 }
 
 function credentialPrompt(state: VendorState): string {
@@ -198,7 +199,7 @@ function credentialPrompt(state: VendorState): string {
   if (state.status === "NEEDS_LOGIN") {
     return `我的${name} API 密钥已被云厂商拒绝。请先调用 POST /api/cloud/credentials/repair（vendor_id=${state.vendor_id}），拿到 api-repair 任务后在右侧浏览器打开控制台；我完成登录与 MFA 后，你按剧本判断子账号是否还在——存在就轮换密钥，丢失就重建子账号并补最小权限与财务策略，最后保存并探活。不要问我要选哪一种。`;
   }
-  return `用浏览器接管 ${name}：打开控制台让我完成登录，然后由你创建最小权限子账号、开启编程访问，创建 API 密钥并写入保险箱；完成后调用 /api/v2/cloud/verify 自检。`;
+  return buildTakeoverPrompt({ id: state.vendor_id, name, status: state.status });
 }
 
 
@@ -470,7 +471,7 @@ function AddCloudDialog(props: {
                     title={actionable ? undefined : "适配器未就绪，暂不能接管"}
                     onClick={() =>
                       props.onAsk(
-                        `接管我的${provider.label}账号：打开控制台让我登录，然后由你创建最小权限子账号、开启编程访问并把密钥写入保险箱。`,
+                        buildTakeoverPrompt({ id: provider.id, name: provider.label }),
                       )
                     }
                   >
@@ -657,7 +658,7 @@ export function RexynCloudPanel(props: {
       setNotice(
         result.task?.status === "DONE"
           ? "控制台已是登录状态，页面已开在右侧「浏览器」面板。"
-          : "已打开控制台。登录与 MFA 由你完成；之后 Agent 会在同一个标签页里创建子账号与密钥。",
+          : "已打开控制台。登录与 MFA 由你完成；之后 Agent 会在同一个标签页里创建角色与临时凭证。",
       );
       await refreshTasks();
     } catch (cause) {
@@ -748,7 +749,7 @@ export function RexynCloudPanel(props: {
       <PageHeader
         {...(props.embedded ? {} : { eyebrow: "接管云" })}
         title="云账号与计算资源"
-        description="这里只做账号状态与已有资源盘点；采购、审批与部署都在会话里完成。"
+        description="账号状态与已有资源盘点；接管（建角色 + 临时凭证）与采购、部署都在会话里完成。"
         actions={
           <>
             <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => void refresh()} disabled={busy === "refresh"}>
@@ -756,6 +757,18 @@ export function RexynCloudPanel(props: {
             </Button>
             <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void attachConsole()} disabled={busy === "attach"}>
               <MonitorSmartphone className="size-3.5" /> 打开控制台
+            </Button>
+            {/* 主入口：一次点击 = 开一个新会话并预填接管话术。
+                不在这里直接调 attach——先把"谁、用哪朵云、按什么规则"讲清楚，
+                人确认发送后才开始动作，避免误触直接开控制台。 */}
+            <Button
+              size="sm"
+              className="gap-1.5"
+              disabled={!current || !props.onAsk}
+              title={current ? `新建会话接管${current.display_name}账号` : "先选一朵云"}
+              onClick={() => current && props.onAsk?.(buildTakeoverPrompt({ id: current.vendor_id, name: current.display_name, status: current.status }))}
+            >
+              <CloudCog className="size-3.5" /> 接管云
             </Button>
           </>
         }
@@ -778,7 +791,7 @@ export function RexynCloudPanel(props: {
         <EmptyAsk
           icon={<CloudCog className="size-4" />}
           title="还没有接管任何云"
-          description="选一家云开始：Agent 会打开控制台、引导你登录，并自己完成子账号与密钥的创建。以后接第二家、第三家都走同一个入口。"
+          description="选一家云开始：Agent 会打开控制台、引导你登录，然后自己创建角色与只能换票的引导凭据。以后接第二家、第三家都走同一个入口。"
           action={
             <Button size="sm" className="gap-1.5" onClick={() => setAddOpen(true)}>
               <Plus className="size-3.5" /> 选择云厂商

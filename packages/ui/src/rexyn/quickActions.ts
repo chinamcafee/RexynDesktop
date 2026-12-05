@@ -1,3 +1,5 @@
+import { buildTakeoverPrompt } from "./takeoverPrompt.js";
+
 /**
  * 页面级快捷动作的提示词构造。
  *
@@ -21,9 +23,6 @@ export interface OpsQuickAction {
   prompt: string;
 }
 
-const NO_VENDOR_CLOUD =
-  "接管一朵云账号：先读 /api/cloud/vendors 看已有哪些厂商与状态；如果不止一朵，先问我要接管哪一朵并列出厂商名与状态，不要默认任何一朵。选定后再打开对应控制台，创建最小权限子账号并把密钥写入保险箱。";
-
 const NO_VENDOR_MACHINE =
   "接入一台已有机器：探测可达性、系统与登录方式，登记到机器池并标注可分配给哪个项目。不要假设它来自某朵云；需要补全规格时再问我是哪家。";
 
@@ -38,7 +37,7 @@ const NO_VENDOR_POOL =
  */
 export function buildQuickActions(vendor: OpsVendorContext | null, count: number): OpsQuickAction[] {
   const cloudPrompt = !vendor
-    ? NO_VENDOR_CLOUD
+    ? buildTakeoverPrompt(null)
     : vendor.status === "READY"
       ? `核对我的${vendor.name}账号（vendor_id=${vendor.id}）：先调用探活；正常就只报告状态，不要重建；密钥失效则走 api-repair，按控制台事实判断轮换密钥还是重建子账号。只操作这一朵云。`
       : vendor.status === "DEGRADED"
@@ -47,7 +46,7 @@ export function buildQuickActions(vendor: OpsVendorContext | null, count: number
         : vendor.status === "NEEDS_LOGIN"
           ? // 密钥被拒：先判断子账号是否还在，存在就轮换，不存在才重建。
             `修复我的${vendor.name}账号（vendor_id=${vendor.id}，当前状态 NEEDS_LOGIN）：调用 POST /api/cloud/credentials/repair 拿到 api-repair 任务，在控制台确认子账号是否还在——存在就轮换密钥，丢失才重建并补最小权限与财务策略。不要直接重建。只操作这一朵云。`
-          : `接管我的${vendor.name}账号（vendor_id=${vendor.id}，当前状态 ${vendor.status}）：打开该厂商控制台让我登录，然后创建最小权限子账号、开启编程访问并把密钥写入保险箱；完成后探活。只操作这一朵云。`;
+          : buildTakeoverPrompt({ id: vendor.id, name: vendor.name, status: vendor.status });
 
   const machinePrompt = vendor
     ? `接入一台已有机器：探测可达性、系统与登录方式，登记到机器池并标注可分配给哪个项目。如果这台机器来自${vendor.name}（vendor_id=${vendor.id}），先用该云账号读取实例信息补全规格与地域；如果它不属于任何云，不要假设云厂商。`
@@ -66,7 +65,7 @@ export function buildQuickActions(vendor: OpsVendorContext | null, count: number
     {
       id: "cloud",
       label: "接管云账号",
-      hint: vendor ? "登录控制台创建最小权限密钥" : "多朵云时 Agent 会先问你要哪一朵",
+      hint: vendor ? "登录控制台建角色 + 临时凭证" : "多朵云时 Agent 会先问你要哪一朵",
       scope: cloudScope,
       prompt: cloudPrompt,
     },
