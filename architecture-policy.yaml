@@ -1198,12 +1198,14 @@ modules:
   - id: rexyn-console-takeover
     roots:
       - packages/desktop/src/main/consoleTakeoverPolicy.ts
+      - packages/desktop/src/main/consoleStepRunner.ts
       - packages/desktop/src/main/rexyn-console-takeover
     managed: true
     requires:
       - desktop
     publicEntrypoints:
       - packages/desktop/src/main/consoleTakeoverPolicy.ts
+      - packages/desktop/src/main/consoleStepRunner.ts
       - packages/desktop/src/main/rexyn-console-takeover/contract.ts
     layers:
       adapters: .
