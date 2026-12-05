@@ -1194,6 +1194,21 @@ modules:
       app: .
     owner: plugin
 
+  # rexyn-console-takeover：控制台接管的通道策略（路线 1）
+  - id: rexyn-console-takeover
+    roots:
+      - packages/desktop/src/main/consoleTakeoverPolicy.ts
+      - packages/desktop/src/main/rexyn-console-takeover
+    managed: true
+    requires:
+      - desktop
+    publicEntrypoints:
+      - packages/desktop/src/main/consoleTakeoverPolicy.ts
+      - packages/desktop/src/main/rexyn-console-takeover/contract.ts
+    layers:
+      adapters: .
+    owner: desktop
+
   # embedded-browser-permission：由 architecture:adopt 登记
   - id: embedded-browser-permission
     roots:
