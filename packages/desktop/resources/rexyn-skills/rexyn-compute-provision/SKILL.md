@@ -38,6 +38,26 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 ## 凭证开通（固定流程）
 
+**多云执行总则（先读这一条，再看下面的步骤）**
+
+- 本文的步骤以腾讯云写成**示例**。执行任何一朵云时，厂商标识、控制台地址、身份页面、
+  密钥页面、剧本步骤，一律从 `GET /api/cloud/vendors?id=<vendor>` 的 `descriptor` 读取：
+  `console.*`（home/identity/api_keys/compute/purchase）、`identity.console_paths`、
+  `playbooks[]`（`api-access` / `api-repair` 的每一步都有 `url` 与 `expect`）。
+- **不要凭记忆写某个云的控制台路径**；描述符与本文冲突时，以描述符为准。
+- 目标厂商由项目 `provider` 或用户的话确定；**没有指定时先问是哪个云，不要默认腾讯云**。
+- 厂商状态以 `GET /api/cloud/vendors?id=<vendor>` 为准（含 `status` / `next_steps` / `probe_*`）；
+  `RexynProviderStatus` 读的是旧的 `providers.json`，只能回答"有没有一把 key"，不能替代前者。
+- 下表是"腾讯云怎么写"的对照，换成别的云时按右列替换：
+
+  | 本文的腾讯云写法 | 换成 |
+  | --- | --- |
+  | `console.cloud.tencent.com` | `descriptor.console.home` 的域名 |
+  | CAM 用户列表 | `descriptor.console.identity` |
+  | CAM 的「新建密钥」页 | `descriptor.console.api_keys` |
+  | 子账号（CAM 用户） | `descriptor.identity.sub_identity`（阿里云为 RAM 用户） |
+  | SecretId/SecretKey | `descriptor.identity.secret_label`（阿里云为 AccessKey ID/Secret） |
+
 **核心原则**：本机没有可用 API 凭证时，不要让用户去控制台翻菜单，也不要自己开新窗口。
 控制台一律开在 RexynDesktop 右侧的「浏览器」面板里（内置浏览器），用户在面板里完成登录与授权，
 **授权之后由你用 Browser Use 接管同一个标签页**，不再把后续点击退回给用户。
@@ -58,7 +78,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 4. 需要创建时，按固定流程走：
    1. 调 **`rexyn_cloud_attach_console`**（`vendor_id` 用项目已定的 provider）→ 控制台在右侧浏览器面板打开，返回 `task.id`；
-   2. **先判断登录态**：返回 `status=DONE` / `result.ok=true` 说明桌面已检测到控制台处于登录态（或标签页 URL 在 `console.cloud.tencent.com` 且不是 `/login`），直接进入第 4 步，**不要弹登录确认**；
+   2. **先判断登录态**：返回 `status=DONE` / `result.ok=true` 说明桌面已检测到控制台处于登录态（或标签页 URL 在该厂商 `console.home` 域名下且不是 `/login`），直接进入第 4 步，**不要弹登录确认**；
    3. 只有返回 `AWAITING_OPERATOR`（页面确实停在登录页/授权页）才用 **`AskUserQuestion`**：header「腾讯云授权」，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」「稍后再说」；
       用户选「已完成授权」→ 用 `task.id` 调 **`rexyn_cloud_task_advance`**，进入第 4 步；
       选「稍后再说」→ 停在本轮，不要重复开页，也不要改用外部浏览器或另开窗口。
@@ -66,11 +86,15 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
    注意：`NEEDS_CREDENTIAL` 只表示没有 API 密钥，不代表控制台没登录；不要把“缺密钥”当成“缺登录”。
    反之，`NEEDS_LOGIN` 也不等于要重建子账号——先看 `api-repair` 的诊断结果。
 5. **接管创建密钥**（不要让我自己点）：
-   1. 加载 `$control-browser`（Browser Use），用 IAB 接管右侧同一个标签页；优先从 `browser.user.openTabs()` 里认领 URL 含 `console.cloud.tencent.com` 的那一个，保留登录态，不要新开标签；
-   2. 打开 `https://console.cloud.tencent.com/cam/capi`，点「新建密钥」；
-   3. **API 密钥铁律**：如果弹出「创建主账号 API 密钥」风险提示，必须点「可切换使用子账号密钥」，**绝不勾选**「我已知晓……仍需要创建主账号 API 密钥」，**绝不点**「仍要创建主账号密钥」；
-   4. 在 CAM 用户列表创建或选择一个子账号（如 `rexyn-ops`），只授予本流程需要的最小权限（CVM/VPC/安全组等，按项目/资源组收窄），开启编程访问后为它创建 API 密钥；普通 CVM/VPC/安全组权限不足要补子账号策略，不属于“绝对权限受限”；
-   5. **同一批操作里必须附加财务预设策略**：先调 `GET /api/providers/<vendor>/cam-policy?profile=provision`，把返回的 `finance_policies[]` 逐条附加到该子账号（腾讯云为 `QcloudCVMFinanceAccess`，CVM 维度，不是账号级 `QCloudFinanceFullAccess`）。漏了它，权限再全也会在下单时 `UnauthorizedOperation（您没有支付权限）`。**策略名一律以 `finance_policies[].name` 为准，不要写死**——其它云厂商的预设策略名不同，靠这份数据适配；
+   1. 加载 `$control-browser`（Browser Use），用 IAB 接管右侧同一个标签页；优先从 `browser.user.openTabs()` 里认领 URL 落在该厂商 `console.home` 域名下的那一个，保留登录态，不要新开标签；
+   2. 打开 `descriptor.console.api_keys`（腾讯云示例：`https://console.cloud.tencent.com/cam/capi`），按 `playbooks[api-access]` 的步骤走；
+   3. **API 密钥铁律（跨云通用）**：任何云弹出“创建主账号/根账号密钥”的风险提示，一律选子身份路径，
+      **绝不**创建主账号密钥。腾讯云的提示是「可切换使用子账号密钥」；其它云若有同类提示，按同一原则处理；
+   4. 在 `descriptor.console.identity` 创建或选择一个子身份（默认名 `rexyn-ops`；腾讯云是 CAM 用户，阿里云是 RAM 用户），
+      只授予本流程需要的最小权限，按该云 `identity.policy_model` 收窄；普通计算/网络权限不足要补子身份策略，不属于“绝对权限受限”；
+   5. **同一批操作里必须附加财务预设策略（仅当该云提供）**：腾讯云调 `GET /api/providers/tencent/cam-policy?profile=provision`，
+      把返回的 `finance_policies[]` 逐条附加到子账号（`QcloudCVMFinanceAccess`，CVM 维度，不是账号级）。其它云若没有该接口，
+      按 `descriptor.identity.console_paths.finance` 在控制台附加对应财务策略；**接口/策略名一律以数据为准，不要写死**；漏了它，权限再全也会在下单时 `UnauthorizedOperation（您没有支付权限）`。**策略名一律以 `finance_policies[].name` 为准，不要写死**——其它云厂商的预设策略名不同，靠这份数据适配；
    6. 读取子账号密钥的 SecretId 与 SecretKey（SecretKey 只显示一次），**立刻**用 **`rexyn_cloud_save_key`** 落盘并探活；
    7. SecretKey 只用于保存：不在对话、思考摘要、总结、截图或文件里回显，也不要求用户再粘贴一次；
    8. 页面要求 MFA、短信/邮箱验证码、主账号密码或扫码时，用 **`AskUserQuestion`** 只让用户完成这一步，完成后继续接管，不要把整段流程退回给用户；
@@ -207,7 +231,7 @@ NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.
 - 审批由桌面弹窗里的**操作员**完成：Agent 提交请求（创建者），桌面以 `operator@desktop` 身份批准。两个身份必须不同——这正是“创建者 ≠ 审批者”的落地方式，既不用换页面，也不是 Agent 自己批自己。
 - `rexyn_cloud_approve` 会先等 20 秒（MCP 默认工具超时是 30 秒，不能等更久）：返回 `APPROVED` 就继续 `buy`；`PENDING` 就用 `rexyn_cloud_approval_status`（`wait_seconds=20`）继续等；`REJECTED` 就停下询问要改什么；`EXPIRED` 才重新报价。**不要重复提交审批请求。**
 - 决定会写入 Bridge 审计日志（actor、时间、金额、审批单号），可以在事故复盘里引用。
-- 需要浏览器兜底下单时，用报价返回的 `purchase_url`（`https://buy.cloud.tencent.com/cvm?tab=lite`）；不要自己拼 `console.cloud.tencent.com/cvm/buy`，那个地址是 404。
+- 需要浏览器兜底下单时，用报价返回的 `purchase_url`；报价没给就用 `descriptor.console.purchase`。**不要自己拼购买地址**（腾讯云的 `console.cloud.tencent.com/cvm/buy` 是 404，购买页在 `buy.cloud.tencent.com`）。
 - 用户说“其它我都同意”之类的话**只覆盖它所在的那一段**，不能扩大解释为“同意采购”。
 - 执行后必须核对返回值：`result.status`、每台实例的 `labels.public_ip/private_ip`、以及回读的 `vpc_id/subnet_id/instance_charge_type`。
 - **buy 必须带网络三件套**：`vpc_id`、`subnet_id`、`security_group_ids`（以及启动时要装的 `key_ids`）。quote 可以先不带（只算价），buy 缺任何一项都会被 422 拒绝并列出 `missing`，不要试图绕过——直接补参数重试，不要改走裸调 `RunInstances`。
@@ -270,7 +294,10 @@ bash scripts/headlamp-install.sh --ssh-host <server1> --ssh-key <key> --ssh-user
 
 1. 先加载 `control-browser` 文档。
 2. 复用可见的内置标签页；出现登录页就停下请用户完成登录/MFA，等明确确认。
-3. 腾讯云 CVM 入口：`https://console.cloud.tencent.com/cvm/instance/index`；采购页 `https://buy.cloud.tencent.com/cvm`。旧的 `/cvm/cvm/create` 已废弃。不要点通用的“立即选购”卡片——空实例页上相邻的轻量应用服务器卡片同名，会买错产品。
+3. 入口一律取 `descriptor.console.compute` 与 `descriptor.console.purchase`（腾讯云示例：实例列表
+   `https://console.cloud.tencent.com/cvm/instance/index`、采购页 `https://buy.cloud.tencent.com/cvm`）。
+   腾讯云不要点空实例页上的「立即选购」卡片——相邻的轻量应用服务器卡片同名，会买错产品；其它云同理，
+   先认准产品线再点。
 4. 自定义配置：按量付费、区域/可用区、机型、Ubuntu 镜像、系统盘、公网带宽、VPC/子网、安全组、密钥。
 5. 提交前把数量、机型、计费方式、区域、预估价格念给用户，等明确确认。
 6. 缺 DOM 可见性的控件 → 立刻按下面的 CUA 兜底，不要反复重试同一个 locator。

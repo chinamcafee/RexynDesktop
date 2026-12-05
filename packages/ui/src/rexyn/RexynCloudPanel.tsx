@@ -595,8 +595,36 @@ export function RexynCloudPanel(props: {
     setRegion("");
   }, [selected]);
 
-  // 地域只用于「读取实例」：厂商描述里带静态地域表，不依赖 discover。
-  const regions = current?.descriptor.regions?.length ? current.descriptor.regions : [];
+  // 地域只用于「读取实例」。优先用厂商实时返回的列表（有的云地域会增减），
+  // 拿不到时回退描述符里的静态表——两者对调用方是同一种东西。
+  const [liveRegions, setLiveRegions] = useState<Array<{ id: string; label: string }>>([]);
+  useEffect(() => {
+    const vendorID = current?.vendor_id;
+    if (!vendorID) {
+      setLiveRegions([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const payload = await bridge<{ regions: Array<{ id: string; label: string }> }>(
+          `/api/cloud/regions?vendor_id=${encodeURIComponent(vendorID)}`,
+        );
+        if (!cancelled) setLiveRegions(payload.regions ?? []);
+      } catch {
+        // 拿不到实时列表不算错误：回退静态表即可。
+        if (!cancelled) setLiveRegions([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [current?.vendor_id, current?.status]);
+
+  const regionOptions = liveRegions.length
+    ? liveRegions
+    : (current?.descriptor.regions ?? []).map((id) => ({ id, label: id }));
+  const regions = regionOptions.map((option) => option.id);
   const activeRegion = region && regions.includes(region) ? region : regions[0] || "";
 
   // 控制台任务属于具体厂商：在阿里云卡片下显示腾讯云的任务是串云。
@@ -886,7 +914,7 @@ export function RexynCloudPanel(props: {
                     setInstances([]);
                     setPicked(new Set());
                   }}
-                  options={regions.map((id) => ({ id, label: id }))}
+                  options={regionOptions.map((option) => ({ id: option.id, label: option.label || option.id }))}
                 />
               </div>
             ) : null}
