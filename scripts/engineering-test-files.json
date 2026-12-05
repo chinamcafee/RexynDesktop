@@ -16,6 +16,7 @@
   "packages/desktop/test/consoleCaptcha.test.ts",
   "packages/desktop/test/consoleStepRunner.test.ts",
   "packages/desktop/test/consoleTakeoverPolicy.test.ts",
+  "packages/desktop/test/consoleWorkflows.test.ts",
   "packages/desktop/test/conversationSessionChatRootSnapshot.test.ts",
   "packages/desktop/test/conversationSessionNetwork.test.ts",
   "packages/desktop/test/conversationShareMockRoute.test.ts",
