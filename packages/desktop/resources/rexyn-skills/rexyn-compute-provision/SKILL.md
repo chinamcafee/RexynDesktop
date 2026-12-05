@@ -90,7 +90,10 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
    注意：`NEEDS_CREDENTIAL` 只表示没有 API 密钥，不代表控制台没登录；不要把“缺密钥”当成“缺登录”。
    反之，`NEEDS_LOGIN` 也不等于要重建子账号——先看 `api-repair` 的诊断结果。
-5. **接管创建密钥**（不要让我自己点）：
+5. **接管创建子身份**（不要让我自己点；通道规则见本节末尾的「双通道协议」）：
+   按 `consoleWorkflows` 的语义步骤推进，顺序不可交换：
+   `建角色 → 绑最小策略 → 建引导用户 → 只授 AssumeRole → 建密钥 → 收窄 → 验证换票`。
+   最后一步"验证换票"没成功，就不算接管完成——没有它，前面全部是假设。
    1. 加载 `$control-browser`（Browser Use），用 IAB 接管右侧同一个标签页；优先从 `browser.user.openTabs()` 里认领 URL 落在该厂商 `console.home` 域名下的那一个，保留登录态，不要新开标签；
    2. 打开 `descriptor.console.api_keys`（腾讯云示例：`https://console.cloud.tencent.com/cam/capi`），按 `playbooks[api-access]` 的步骤走；
    3. **API 密钥铁律（跨云通用）**：任何云弹出“创建主账号/根账号密钥”的风险提示，一律选子身份路径，
@@ -103,7 +106,8 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
       按 `descriptor.identity.console_paths.finance` 在控制台附加对应财务策略；**接口/策略名一律以数据为准，不要写死**；漏了它，权限再全也会在下单时 `UnauthorizedOperation（您没有支付权限）`。**策略名一律以 `finance_policies[].name` 为准，不要写死**——其它云厂商的预设策略名不同，靠这份数据适配；
    6. 读取子账号密钥的 SecretId 与 SecretKey（SecretKey 只显示一次），**立刻**用 **`rexyn_cloud_save_key`** 落盘并探活；
    7. SecretKey 只用于保存：不在对话、思考摘要、总结、截图或文件里回显，也不要求用户再粘贴一次；
-   8. 页面要求 MFA、短信/邮箱验证码、主账号密码或扫码时，用 **`AskUserQuestion`** 只让用户完成这一步，完成后继续接管，不要把整段流程退回给用户；
+   8. 页面要求 MFA、短信/邮箱验证码、主账号密码或扫码时，按「双通道协议」的验证码分支处理
+      （图形码自己解、短信码只要用户交一次码），完成后继续接管，不要把整段流程退回去；
    9. **主账号例外**：只有子账号密钥遇到无法通过授权解决的账号级限制（不是普通权限不足）时，才允许考虑主账号密钥；必须先停下来，用 `AskUserQuestion` 说明具体受限项、为什么子账号无法解决，取得用户明确同意后才能创建主账号密钥。能走子账号就绝不走主账号。
 
 6. 确认 `RexynProviderStatus` 变成 `configured=true, source=file`，再继续。
@@ -126,6 +130,31 @@ bash scripts/import-tencent-credential.sh --csv <csv 路径> --region <region>
 **不要**再用 `rexyn_vault_record` 把 SecretId/SecretKey 复制进保险箱——那会变成两份密钥，
 轮换时必然有一份过期。需要在保险箱留痕时，用 `POST /local/vault/register` 登记**外部引用**
 （`external_path` 指向上面那个文件，`kind=credential.cloud.api_key`），只存元数据不复制内容。
+
+## 双通道协议（Browser Use 优先，Computer Use 兜底）
+
+控制台操作一律先用 **Browser Use**（DOM 级），只有在**特定错误类型**下才切 **Computer Use**。
+判断依据写在代码里（`consoleTakeoverPolicy`），不要自己临场决定"再试一次"：
+
+| 失败类型 | 下一步 |
+|---|---|
+| 元素找不到 / 不可交互 / 被遮挡 / 超时 / 快照过期 | **切 Computer Use** |
+| Computer Use 也失败 | **停下来问用户**（不要回切浏览器） |
+| 权限不足 / 需要人验证 / 参数错误 | **直接问用户**，换通道没用 |
+
+重试额度是硬约束：导航 3 次，点击/填写/选择/读取/验证码 各 2 次，
+**提交与"发送验证码"各 1 次**。额度用完一律停下问人，绝不自行加试。
+
+提交前必须过 `canSubmit`：必填项齐、验证码已过、按钮可点，三条同时满足才允许点提交
+（控制台提交即落库，回滚要人工）。
+
+**验证码分支**
+
+- **图形码**：抓图 → 交给已配置的多模态模型识别 → 回填 → 提交。
+  不认可就换一张再试**一次**；两次不过立即转人工（继续自动试会触发风控）。
+  模型看不清或抓不到图 → 不重试，直接请用户填。
+- **短信码**：Agent 点「发送验证码」（只一次）→ `AskUserQuestion` 只要那 6 位 →
+  回填 → 提交。用户也可以自己在页面填，这时你停在旁边等，不要抢点提交。
 
 ## 短信/邮箱验证码（阿里云 RAM 写操作、腾讯云部分敏感操作）
 
