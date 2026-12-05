@@ -375,6 +375,28 @@ if (!app.isPackaged && process.env.ZCODE_DISABLE_FIXED_REMOTE_DEBUGGING_PORT !==
   app.commandLine.appendSwitch("remote-debugging-port", "9229");
 }
 
+// 内置浏览器要能打开真实的第三方控制台（云厂商、支付、企业后台），这些站点会用 UA
+// 判断"是不是普通浏览器"。Electron 默认 UA 形如 "…Chrome/140 Electron/44 ZCode/1.0"，
+// 阿里云的安全验证组件在这种 UA 下**静默不渲染**（弹窗空白，没有滑块也没有验证码），
+// 结果就是接管流程卡死。这里统一成对应平台的正常 Chrome UA。
+// 用 Electron 自带的 Chromium 主版本，避免"UA 版本高于实际引擎"引发特性误判。
+const embeddedBrowserChromeVersion = process.versions.chrome?.split(".")[0] ?? "140";
+app.userAgentFallback = [
+  process.platform === "win32"
+    ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+    : process.platform === "linux"
+      ? "Mozilla/5.0 (X11; Linux x86_64)"
+      : "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+  "AppleWebKit/537.36 (KHTML, like Gecko)",
+  `Chrome/${embeddedBrowserChromeVersion}.0.0.0`,
+  "Safari/537.36",
+].join(" ");
+
+// navigator.webdriver 是风控最直接的自动化信号；Electron 默认会置 true。
+if (!process.env.ZCODE_KEEP_AUTOMATION_FLAG) {
+  app.commandLine.appendSwitch("disable-blink-features", "AutomationControlled");
+}
+
 app.setName(runtimeApplicationName);
 if (runtimeHomePath) {
   app.setPath("home", runtimeHomePath);
