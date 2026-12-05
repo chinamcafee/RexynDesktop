@@ -947,6 +947,47 @@ export class BrowserGuestManager {
     return null;
   }
 
+  /**
+   * 按 URL 前缀找受控视图，用于"接管某个控制台标签页"。
+   *
+   * 为什么要专门的入口：tabs 是私有的，而接管流程需要"按域名认领登录态"，
+   * 让调用方自己遍历标签既拿不到 guest，也绕过了生命周期校验。
+   * 这里复用的正是录制/翻页那条路径的视图构造与失效断言，不新造视图语义。
+   */
+  findControlledViewByUrlPrefix(
+    prefix: string,
+  ): { tabId: string; url: string; view: ControlledView } | null {
+    const normalized = prefix.trim().toLowerCase();
+    if (!normalized) return null;
+
+    for (const tab of this.tabs.values()) {
+      if (tab.lifecycle === "closed" || tab.guestLifecycle === "detaching") continue;
+      const guest = tab.guest;
+      if (!guest || safeBool(() => guest.isDestroyed(), true)) continue;
+
+      const url = safeString(() => guest.getURL()) ?? tab.cachedUrl ?? "";
+      if (!url.toLowerCase().startsWith(normalized)) continue;
+
+      const guestGeneration = tab.guestGeneration;
+      const assertCurrentGuest = (): void => {
+        if (tab.guestLifecycle === "detaching") throw new Error("browser guest is detaching");
+        if (tab.guest !== guest || tab.guestGeneration !== guestGeneration || safeBool(() => guest.isDestroyed(), true)) {
+          throw new Error("browser guest changed before dispatch");
+        }
+      };
+      const view = this.toControlledView(
+        guest,
+        true,
+        undefined,
+        assertCurrentGuest,
+        (method, params, sessionId) =>
+          this.sendGuestCdpCommand(tab, guest, method, params, sessionId, assertCurrentGuest),
+      );
+      return { tabId: tab.tabId, url, view };
+    }
+    return null;
+  }
+
   async reportResidency(
     payload: BrowserViewResidencyReportPayload & { windowId: number },
   ): Promise<void> {
