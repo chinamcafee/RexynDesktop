@@ -54,27 +54,27 @@ const CRASH_RECOVERY_MESSAGES: Record<
 > = {
   "zh-CN": {
     message: "应用界面已崩溃",
-    detail: "可以重启 ZCode 继续使用。所有应用窗口将关闭，未保存的内容可能丢失。",
+    detail: "可以重启 RexynDesktop 继续使用。所有应用窗口将关闭，未保存的内容可能丢失。",
     restart: "重启应用",
     later: "稍后",
   },
   "en-US": {
     message: "The app window has crashed",
-    detail: "Restart ZCode to continue. All app windows will close. Unsaved changes may be lost.",
+    detail: "Restart RexynDesktop to continue. All app windows will close. Unsaved changes may be lost.",
     restart: "Restart app",
     later: "Later",
   },
   "ja-JP": {
     message: "アプリ画面がクラッシュしました",
     detail:
-      "ZCode を再起動して続行できます。すべてのアプリウィンドウが閉じ、未保存の内容が失われる場合があります。",
+      "RexynDesktop を再起動して続行できます。すべてのアプリウィンドウが閉じ、未保存の内容が失われる場合があります。",
     restart: "アプリを再起動",
     later: "後で",
   },
   "ru-RU": {
     message: "Окно приложения аварийно завершило работу",
     detail:
-      "Перезапустите ZCode, чтобы продолжить. Все окна приложения будут закрыты. Несохранённые изменения могут быть потеряны.",
+      "Перезапустите RexynDesktop, чтобы продолжить. Все окна приложения будут закрыты. Несохранённые изменения могут быть потеряны.",
     restart: "Перезапустить приложение",
     later: "Позже",
   },
@@ -118,7 +118,7 @@ export async function showRendererCrashDialog(options: {
     win.show();
     const result = await dialog.showMessageBox(win, {
       type: "error",
-      title: "ZCode",
+      title: "RexynDesktop",
       message: messages.message,
       detail: messages.detail,
       buttons: [messages.restart, messages.later],
@@ -464,7 +464,7 @@ function showZCodeEndpointPromptWindow(options: {
       resizable: false,
       minimizable: false,
       maximizable: false,
-      title: "ZCode Endpoint",
+      title: "RexynDesktop Endpoint",
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
@@ -770,7 +770,7 @@ export async function executeDesktopCommand(options: {
       } catch (error) {
         await showMessageBoxWithOptionalParent(targetWindow, {
           type: "error",
-          title: "ZCode Endpoint",
+          title: "RexynDesktop Endpoint",
           message: "Endpoint 无效",
           detail: error instanceof Error ? error.message : String(error),
         });

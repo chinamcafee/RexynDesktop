@@ -55,7 +55,7 @@ export function requiresAcceptedInputProjection(type: string): boolean {
 }
 
 /** 退避耗尽时展示给用户的 lastError（无底层 error 对象可引用的换代路径）。 */
-const RUNTIME_RECYCLED_ERROR = "ZCode agent runtime 已被回收，重连未成功";
+const RUNTIME_RECYCLED_ERROR = "RexynDesktop agent runtime 已被回收，重连未成功";
 
 /** recovery flight 的起因。只由调用点显式给出，不从状态反推，否则日志会把两种原因混成一个。 */
 type RecoveryReason =
@@ -86,10 +86,10 @@ function isRuntimeRecycleError(error: unknown): boolean {
   return (
     // 冷订阅可能亲自拉起新 runtime；restart 令在途 ACK 失效后仍须有界重订，不能停在 error。
     message.includes("fault.subscription.runtimeRestarted") ||
-    message.includes("ZCode agent transport closed") ||
-    message.includes("ZCode Protocol client disposed") ||
-    message.includes("ZCode Protocol client is disposed") ||
-    message.includes("ZCode Agent runtime is not running")
+    message.includes("RexynDesktop agent transport closed") ||
+    message.includes("RexynDesktop Protocol client disposed") ||
+    message.includes("RexynDesktop Protocol client is disposed") ||
+    message.includes("RexynDesktop Agent runtime is not running")
   );
 }
 
