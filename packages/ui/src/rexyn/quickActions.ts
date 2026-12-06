@@ -132,6 +132,8 @@ export function buildGrantPrompt(input: {
     "- 先调 GET /api/cloud/vendors/<vendor>/permissions?for=<capability> 复核差集；",
     "- 策略文档不要自己拼：调 GET /api/providers/<vendor>/cam-policy?profile=provision 取；",
     "- 授权只能由引导身份执行，且需要已登录的受控控制台会话；没有就先 attach，不要离线改；",
-    "- 授予后必须复算差集归零才算完成；控制台提示成功不算。",
+    "- 控制台绑完后，把事实写回来：POST /api/cloud/vendors/<vendor>/grants/apply" +
+      "（body：{identity_id, capability, actions, actor:\"bootstrap\"}）——不写回，差集永远不归零；",
+    "- 回写响应里 verified=true 才算完成；控制台提示成功不算。",
   ].join("\n");
 }
