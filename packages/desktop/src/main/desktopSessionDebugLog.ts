@@ -1,0 +1,338 @@
+/**
+ * 会话调试日志（AI 可读镜像）。
+ *
+ * 为什么单独做一份：原有会话存储是给程序用的（事件流、增量、索引），
+ * 一个人或一个代码型 AI 想复查"这轮到底发生了什么"要翻几万条 delta。
+ * 这里把同一批事实重新排成「按会话分目录 + 按轮次分段」的 Markdown，
+ * 原存储完全不动，只额外写这一份。
+ *
+ * 数据来源：agent 运行时自己落盘的 transcript.jsonl（每会话每 agent 一个）。
+ * 这里**不发明事实**：只做聚合与重排，原始行另外存一份 events.jsonl，
+ * 结构化信息缺失时以原始行为准。
+ *
+ * 开关：设置 → 通用 → 日志调试模式（settings.json 的 sessionDebugLog）。
+ * 关闭时不读不写，连轮询都会停。
+ */
+import { createReadStream } from "node:fs";
+import { appendFile, copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, extname, join } from "node:path";
+
+const POLL_INTERVAL_MS = 3000;
+/** 单次最多追加这么多字节，避免一次打开超大历史文件时卡住主进程。 */
+const MAX_READ_BYTES = 4 * 1024 * 1024;
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
+
+export interface SessionDebugLogOptions {
+  /** Rexyn 数据根（~/.RexynDesktop）。 */
+  rexynRoot: string;
+  /** 桌面设置文件（~/.RexynDesktop/v2/settings.json）。 */
+  settingsFile: string;
+  /** agent 运行时 storage.dir；解析顺序见 resolveAgentStorageRoot。 */
+  agentStorageRoot: string;
+  logger?: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void };
+}
+
+interface FileCursor {
+  offset: number;
+}
+
+interface LogState {
+  files: Record<string, FileCursor>;
+}
+
+const TYPE_HEADINGS: Record<string, string> = {
+  turn_started: "用户输入",
+  model_complete: "模型回复",
+  tool_call_scheduled: "工具调用",
+  tool_batch_complete: "工具批次完成",
+  turn_complete: "本轮结束",
+};
+
+/** 只把这些类型排进 Markdown；其余（含海量 delta）只进 events.jsonl。 */
+const MARKDOWN_TYPES = new Set(Object.keys(TYPE_HEADINGS));
+
+export class SessionDebugLog {
+  private readonly options: SessionDebugLogOptions;
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+  private state: LogState = { files: {} };
+  /** 启动时刻：只镜像此后仍活跃的会话，避免把几个月的历史一次性搬进 80MB。 */
+  private readonly startedAtMs = Date.now();
+  private stateLoaded = false;
+
+  constructor(options: SessionDebugLogOptions) {
+    this.options = options;
+  }
+
+  get root(): string {
+    return join(this.options.rexynRoot, "debugLog");
+  }
+
+  async start(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    await this.loadState();
+    this.schedule(0);
+    this.options.logger?.info("[debug-log] 已启动", this.root);
+  }
+
+  stop(): void {
+    this.running = false;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  private schedule(delayMs: number): void {
+    if (!this.running) return;
+    this.timer = setTimeout(() => {
+      void this.tick().finally(() => this.schedule(POLL_INTERVAL_MS));
+    }, delayMs);
+    this.timer.unref?.();
+  }
+
+  /** 开关每次轮询都重新读：改设置不需要重启应用，也不需要额外 IPC。 */
+  private async enabled(): Promise<boolean> {
+    try {
+      const raw = await readFile(this.options.settingsFile, "utf8");
+      const parsed = JSON.parse(raw) as { sessionDebugLog?: unknown };
+      return parsed.sessionDebugLog === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async tick(): Promise<void> {
+    if (!(await this.enabled())) return;
+    try {
+      await this.flushAll();
+    } catch (error) {
+      this.options.logger?.warn("[debug-log] 轮询失败（下轮继续）", error);
+    }
+  }
+
+  private async flushAll(): Promise<void> {
+    const agentsRoot = join(this.options.agentStorageRoot, "agents");
+    if (!existsSync(agentsRoot)) return;
+    const sessions = await readdir(agentsRoot, { withFileTypes: true });
+    for (const session of sessions) {
+      if (!session.isDirectory() || !session.name.startsWith("sess_")) continue;
+      const sessionDir = join(agentsRoot, session.name);
+      const agents = await readdir(sessionDir, { withFileTypes: true });
+      for (const agent of agents) {
+        if (!agent.isDirectory() || !agent.name.startsWith("agent_")) continue;
+        const transcript = join(sessionDir, agent.name, "transcript.jsonl");
+        if (!existsSync(transcript)) continue;
+        await this.flushFile(session.name, transcript);
+      }
+    }
+    if (!this.stateLoaded) return;
+    await writeFile(this.statePath(), JSON.stringify(this.state, null, 2), { mode: 0o600 });
+  }
+
+  private statePath(): string {
+    return join(this.root, ".state.json");
+  }
+
+  private async loadState(): Promise<void> {
+    try {
+      const raw = await readFile(this.statePath(), "utf8");
+      this.state = JSON.parse(raw) as LogState;
+      if (!this.state.files) this.state.files = {};
+    } catch {
+      this.state = { files: {} };
+    }
+    this.stateLoaded = true;
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+  }
+
+  private async flushFile(sessionName: string, transcriptPath: string): Promise<void> {
+    const info = await stat(transcriptPath);
+    const known = this.state.files[transcriptPath]?.offset ?? 0;
+    // 历史上从未跟踪、且最后一次写入早于本次启动：属于旧会话，跳过。
+    // 需要回填时删掉对应目录并重启应用即可（显式动作，不要默认搬全量）。
+    if (known === 0 && info.mtimeMs < this.startedAtMs - 60_000) return;
+    // 文件被截断/轮转：从头重读，宁可重复也不要漏掉最新事实。
+    const start = info.size < known ? 0 : known;
+    if (info.size === start) return;
+
+    const delta = await readRange(transcriptPath, start, Math.min(info.size, start + MAX_READ_BYTES));
+    const lines = delta.split("\n");
+    // 最后一行可能不完整：把游标停在它之前，下轮重读。
+    const tail: string[] = [];
+    if (!delta.endsWith("\n")) {
+      tail.push(lines.pop() ?? "");
+    }
+
+    const sessionId = sessionName;
+    const agentName = basename(dirname(transcriptPath));
+    const sessionRoot = join(this.root, sessionId);
+    await mkdir(sessionRoot, { recursive: true, mode: 0o700 });
+
+    let markdown = "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      await appendFile(join(sessionRoot, "events.jsonl"), `${trimmed}\n`, { mode: 0o600 });
+      const rendered = await this.renderLine(sessionId, agentName, trimmed, sessionRoot);
+      if (rendered) markdown += rendered;
+    }
+    if (markdown) {
+      if (!existsSync(join(sessionRoot, "transcript.md"))) {
+        await appendFile(join(sessionRoot, "transcript.md"), this.header(sessionId), { mode: 0o600 });
+      }
+      await appendFile(join(sessionRoot, "transcript.md"), markdown, { mode: 0o600 });
+    }
+
+    // 重新读完整行后再推进游标：比按行长度累加可靠。
+    const consumed = delta.length - (tail.length > 0 ? tail[0].length : 0);
+    this.state.files[transcriptPath] = { offset: start + Buffer.byteLength(delta.slice(0, consumed), "utf8") };
+  }
+
+  private header(sessionId: string): string {
+    return [
+      `# 会话 ${sessionId}`,
+      "",
+      "> 本文件由「日志调试模式」生成，供人 / 代码型 AI 复查。",
+      "> 原始事件逐行保存在同目录 `events.jsonl`；此处只做聚合与重排，不改写事实。",
+      "",
+    ].join("\n");
+  }
+
+  private async renderLine(
+    sessionId: string,
+    agentName: string,
+    line: string,
+    sessionRoot: string,
+  ): Promise<string> {
+    let event: { type?: string; timestamp?: string; payload?: Record<string, unknown> };
+    try {
+      event = JSON.parse(line) as typeof event;
+    } catch {
+      return `> 无法解析的事件行（保留在 events.jsonl）\n\n`;
+    }
+    const type = event.type ?? "";
+    if (!MARKDOWN_TYPES.has(type)) return "";
+
+    const at = event.timestamp ? new Date(event.timestamp).toLocaleString("zh-CN", { hour12: false }) : "";
+    const heading = TYPE_HEADINGS[type] ?? type;
+    const agentTag = agentName.startsWith("agent_") ? `agent=${agentName.slice(-6)}` : agentName;
+    const payload = event.payload ?? {};
+    const out: string[] = [`\n### ${heading}${at ? ` · ${at}` : ""}`, `<!-- ${agentTag} -->`, ""];
+
+    switch (type) {
+      case "turn_started": {
+        out.push(this.codeBlock(stringField(payload["input"])));
+        break;
+      }
+      case "model_complete": {
+        out.push(this.codeBlock(stringField(payload["content"])));
+        const usage = payload["usage"];
+        if (usage) out.push(`usage: \`${JSON.stringify(usage)}\``, "");
+        break;
+      }
+      case "tool_call_scheduled": {
+        const name = stringField(payload["toolName"]);
+        out.push(`**${name || "unknown"}**`);
+        const input = payload["input"];
+        if (input !== undefined) out.push(this.codeBlock(summarize(input)));
+        await this.captureImages(sessionRoot, input);
+        break;
+      }
+      case "tool_batch_complete": {
+        out.push(`成功 ${String(payload["successCount"] ?? "?")} / 失败 ${String(payload["errorCount"] ?? "?")}`, "");
+        break;
+      }
+      case "turn_complete": {
+        out.push(
+          `耗时 ${String(payload["duration"] ?? "?")} ms · 工具 ${String(payload["toolCallCount"] ?? "?")} 次 · 结果 ${String(payload["resultType"] ?? "?")}`,
+          "",
+        );
+        break;
+      }
+      default:
+        break;
+    }
+    return `${out.join("\n")}\n`;
+  }
+
+  private codeBlock(text: string): string {
+    if (!text) return "（空）\n";
+    const fence = text.includes("```") ? "````" : "```";
+    return `${fence}\n${text}\n${fence}\n`;
+  }
+
+  /** 工具入参里出现本地图片路径时，复制一份到 assets/，方便回看截图类证据。 */
+  private async captureImages(sessionRoot: string, input: unknown): Promise<void> {
+    const paths = collectImagePaths(input);
+    if (paths.length === 0) return;
+    const assetsDir = join(sessionRoot, "assets");
+    for (const path of paths) {
+      if (!existsSync(path)) continue;
+      try {
+        await mkdir(assetsDir, { recursive: true, mode: 0o700 });
+        const target = join(assetsDir, basename(path));
+        if (!existsSync(target)) await copyFile(path, target);
+      } catch {
+        // 图拷不进来不影响文本记录。
+      }
+    }
+  }
+}
+
+/** 解析 agent 运行时的 storage 根：优先我们自己的配置，其次回退到运行时默认值。 */
+export function resolveAgentStorageRoot(rexynRoot: string): string {
+  const configPath = join(rexynRoot, "cli", "config.json");
+  try {
+    const raw = JSON.parse(readFileSync(configPath, "utf8")) as {
+      storage?: { dir?: string };
+    };
+    const dir = raw.storage?.dir?.trim();
+    if (dir) return dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
+  } catch {
+    // 读不到就用默认
+  }
+  return join(homedir(), ".zcode", "cli");
+}
+
+function readRange(path: string, start: number, end: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const stream = createReadStream(path, { start, end: end - 1 });
+    stream.on("data", (chunk) => chunks.push(chunk as Buffer));
+    stream.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    stream.on("error", reject);
+  });
+}
+
+function stringField(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+function summarize(value: unknown): string {
+  const text = stringField(value);
+  return text.length > 4000 ? `${text.slice(0, 4000)}\n…（已截断，完整内容见 events.jsonl）` : text;
+}
+
+function collectImagePaths(value: unknown, depth = 0): string[] {
+  if (depth > 4 || value === null || value === undefined) return [];
+  if (typeof value === "string") {
+    return IMAGE_EXTENSIONS.has(extname(value).toLowerCase()) && value.startsWith("/") ? [value] : [];
+  }
+  if (Array.isArray(value)) return value.flatMap((item) => collectImagePaths(item, depth + 1));
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).flatMap((item) =>
+      collectImagePaths(item, depth + 1),
+    );
+  }
+  return [];
+}

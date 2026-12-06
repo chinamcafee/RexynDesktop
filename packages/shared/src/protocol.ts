@@ -273,6 +273,11 @@ export interface AppSettings {
   shortcutBindings?: Record<string, string[]>;
   /** 界面语言偏好；locale 保存偏好解析后的实际语言，供 main/menu/远控等非浏览器上下文使用。 */
   localePreference?: LocalePreference;
+  /**
+   * 日志调试模式：额外输出一份按会话分目录、AI 可读的工作记录到
+   * `~/.RexynDesktop/debugLog/`。原有会话存储不受影响；关闭时不读不写。
+   */
+  sessionDebugLog?: boolean;
   /** 是否尽量继承系统终端 profile、shell 环境和字体 */
   terminalInheritSystemProfile?: boolean;
   /** 用户显式覆盖的终端字体；为空时从系统终端配置自动探测 */

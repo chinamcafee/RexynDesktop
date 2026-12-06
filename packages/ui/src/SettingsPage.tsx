@@ -1283,6 +1283,23 @@ export function SettingsPage({
     },
     [updateSharedSettings],
   );
+  // 日志调试模式：Main 每轮轮询都重读这个键，所以写盘即生效，不需要重启。
+  const handleSessionDebugLogChange = useCallback(
+    async (enabled: boolean) => {
+      await runSettingsActionAsync({
+        featureId: "settings.desktop",
+        action: "toggle_session_debug_log",
+        trigger: "switch",
+        operation: () => updateSharedSettings({ sessionDebugLog: enabled }),
+        completed: {
+          resultSource: "shared_settings",
+          stateAfter: enabled ? "enabled" : "disabled",
+        },
+      });
+    },
+    [updateSharedSettings],
+  );
+
   // 本机 offline push 开关：设置文件是唯一数据源，Main 每次上报前读取，不需要额外通知 Main。
   const handleMobilePushEnabledChange = useCallback(
     async (enabled: boolean) => {
@@ -1846,6 +1863,8 @@ export function SettingsPage({
                               notificationSoundEnabled={notificationSoundEnabled}
                               closeToTrayOnWindows={closeToTrayOnWindows}
                               keepAwakeWhileRunning={sharedSettings?.keepAwakeWhileRunning ?? false}
+                              sessionDebugLog={sharedSettings?.sessionDebugLog ?? false}
+                              onSessionDebugLogChange={handleSessionDebugLogChange}
                               mobilePushEnabled={sharedSettings?.mobilePushEnabled ?? true}
                               onMobilePushEnabledChange={handleMobilePushEnabledChange}
                               desktopChromiumHardwareAccelerationEnabled={

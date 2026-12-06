@@ -115,6 +115,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     visibility: "tray",
   },
   {
+    id: "settings.sessionDebugLog",
+    section: "general",
+    description: "settings.sessionDebugLogDescription",
+    visibility: "desktop",
+  },
+  {
     id: "settings.keepAwakeWhileRunning",
     section: "general",
     description: "settings.keepAwakeWhileRunningDescription",

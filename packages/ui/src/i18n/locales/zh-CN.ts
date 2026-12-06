@@ -3796,6 +3796,8 @@ const zhCN: Record<string, string> = {
     "点击关闭按钮或关闭窗口快捷键时隐藏窗口，托盘中的退出仍会完全退出应用。Windows 默认开启；Linux 上取决于桌面环境是否提供系统托盘。",
   "settings.closeToTrayUnavailable": "当前桌面环境未提供系统托盘，无法启用关闭驻留。",
   "settings.closeToTrayGnomeHint": "GNOME 用户可安装 AppIndicator 类扩展后重启应用启用。",
+  "settings.sessionDebugLog": "日志调试模式",
+  "settings.sessionDebugLogDescription": "额外输出一份 AI 可读的会话记录到 ~/.RexynDesktop/debugLog/（按会话分目录；原有存储不变）。关闭时不读写。",
   "settings.keepAwakeWhileRunning": "保持电脑运行",
   "settings.keepAwakeWhileRunningDescription":
     "打开后阻止系统因空闲进入休眠（仍可手动睡眠/合盖休眠）。桌面端全局生效。",

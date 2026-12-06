@@ -265,6 +265,10 @@ import {
 } from "./resourceManagerWindow.js";
 import { createWebRemoteControlSharedHostAttachments } from "./webRemoteControlSharedHostAttachments.js";
 import { createDesktopHelpConfigReader } from "./desktopHelpConfig.js";
+import {
+  SessionDebugLog,
+  resolveAgentStorageRoot,
+} from "./desktopSessionDebugLog.js";
 import { registerPlatformIpcHandlers } from "./desktopMainIpcPlatform.js";
 import { createExecutableFileOpenConfirmer } from "@desktop/main/file-open-apps/index.js";
 import { registerAppControlNavigationIpc } from "#src/app-control-navigation/main.js";
@@ -2380,6 +2384,20 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
 
 app.whenReady().then(async () => {
   markMainLaunchAppReady();
+  // 会话调试日志：常驻但不常写。开关在设置页，关闭时轮询直接返回，
+  // 不会去读 agent 的 transcript（避免"关了还在偷看"的疑虑）。
+  const rexynRoot = resolveBootstrapRexynRootDir();
+  const sessionDebugLog = new SessionDebugLog({
+    rexynRoot,
+    settingsFile: join(rexynRoot, "v2", "settings.json"),
+    agentStorageRoot: resolveAgentStorageRoot(rexynRoot),
+    logger: {
+      info: (...args) => logger.info(...args),
+      warn: (...args) => logger.warn(...args),
+    },
+  });
+  void sessionDebugLog.start();
+  app.on("will-quit", () => sessionDebugLog.stop());
   installRequestSecurityDiagnostics(session.defaultSession.webRequest, logger);
   installLocalMediaPreviewProtocol(session.defaultSession.protocol, {
     isPathAuthorized: localMediaPreviewPathRegistry.isAuthorized,
