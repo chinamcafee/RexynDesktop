@@ -45,13 +45,49 @@ const VENDOR_BRIEFS: Record<string, VendorBrief> = {
 
 const SHARED_RULES = [
   "先调用 rexyn_console_takeover 拿到该厂商的建身份流程，按返回的步骤顺序执行，不要凭记忆拼步骤。",
-  "通道用 Browser Use 优先；只有在找不到元素 / 不可交互 / 被遮挡 / 超时 / 快照过期时切 Computer Use 兜底（cuaClick / cuaType），Computer Use 也失败就停下来问我。",
+  "通道用 $control-browser（Browser Use）优先；只有在找不到元素 / 不可交互 / 被遮挡 / 超时 / 快照过期时切 Computer Use 兜底（cuaClick / cuaType），Computer Use 也失败就停下来问我。",
   "提交与「发送验证码」各只允许点一次：连点会触发风控锁定，失败就停下来等我。",
   "需要短信验证码时：你点「发送验证码」，然后只问我那 6 位数字，我提供后你回填并提交。",
   "图形验证码你自己解：抓图 → 用当前配置的多模态模型识别 → 回填；不认可可换一张再试一次，两次不过就问我。",
   "绝不创建带业务权限的永久子身份，也不建主账号密钥。",
   "最后一步必须验证换票（AssumeRole 一次并确认拿到的是角色身份）；没验证通过就不要说「已接管」。",
 ];
+
+/**
+ * 接管会话要启用的能力。**必须与提示词文本里出现的名字一致**：
+ * chips 是按这份清单渲染的，文本提到却没进清单的名字会退化成纯文本，
+ * 看起来就像"样式丢了"。
+ */
+export interface TakeoverCapabilities {
+  skills: readonly string[];
+  tools: readonly string[];
+}
+
+const BASE_SKILLS = ["control-browser", "human-verification", "rexyn-compute-provision"] as const;
+const BASE_TOOLS = [
+  "AskUserQuestion",
+  "rexyn_console_takeover",
+  "rexyn_cloud_attach_console",
+  "rexyn_cloud_task_advance",
+  "rexyn_cloud_vendors",
+  "rexyn_cloud_save_key",
+] as const;
+
+/**
+ * 按厂商给能力。目前两家的工具面相同，差异集中在"用哪套词汇/入口"，
+ * 所以这里先共用基础集；将来某家需要额外能力（例如独立的财务策略工具），
+ * 在这里加一条覆盖即可，界面与会话都不需要改。
+ */
+export function buildTakeoverCapabilities(vendor: TakeoverVendor | null): TakeoverCapabilities {
+  const overrides: Record<string, Partial<TakeoverCapabilities>> = {
+    // 预留位：阿里云/腾讯云若需要各自专属技能，在这里声明
+  };
+  const override = vendor ? overrides[vendor.id] : undefined;
+  return {
+    skills: override?.skills ?? BASE_SKILLS,
+    tools: override?.tools ?? BASE_TOOLS,
+  };
+}
 
 export function buildTakeoverPrompt(vendor: TakeoverVendor | null): string {
   if (!vendor) {

@@ -26,6 +26,7 @@ import { bridge } from "./bridge.js";
 import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
 import { RexynKnowledgePanel } from "./RexynKnowledgePanel.js";
 import { RexynCloudPanel, type CloudVendorContext } from "./RexynCloudPanel.js";
+import { buildTakeoverCapabilities } from "./takeoverPrompt.js";
 import { buildQuickActions } from "./quickActions.js";
 import { RexynMachinesPanel } from "./RexynMachinesPanel.js";
 import { Panel, Stat } from "./ui.js";
@@ -441,18 +442,13 @@ export function RexynOpsPage({
 
   // 接管会话固定预载"建身份"技能并钉住关键工具：
   // 否则模型要么忘了先取流程，要么在 19 个工具里自己挑，落到旧的"建子账号"路径上。
-  const TAKEOVER_SKILLS = ["rexyn-compute-provision"];
-  const TAKEOVER_TOOLS = [
-    "rexyn_console_takeover",
-    "rexyn_cloud_attach_console",
-    "rexyn_cloud_task_advance",
-    "rexyn_cloud_vendors",
-    "rexyn_cloud_save_key",
-  ] as const;
   const startTakeover = useCallback(
-    (prompt: string) => {
-      onStartVibe?.(prompt, undefined, undefined, [...TAKEOVER_SKILLS], {
-        toolMentions: [...TAKEOVER_TOOLS],
+    (prompt: string, vendor: { id: string; name: string } | null) => {
+      // 能力清单与提示词同源：文本里点了名的技能/工具，必须同时在清单里，
+      // 否则那张 chip 会退化成纯文本（"样式丢了"的真相）。
+      const capabilities = buildTakeoverCapabilities(vendor);
+      onStartVibe?.(prompt, undefined, undefined, [...capabilities.skills], {
+        toolMentions: [...capabilities.tools],
       });
     },
     [onStartVibe],
@@ -707,7 +703,7 @@ export function RexynOpsPage({
               type="button"
               onClick={() =>
                 action.id === "cloud" && onStartVibe
-                  ? startTakeover(action.prompt)
+                  ? startTakeover(action.prompt, activeVendor ? { id: activeVendor.id, name: activeVendor.name } : null)
                   : onStartVibe?.(action.prompt)
               }
               className="group flex items-start gap-3 rounded-xl border border-border bg-surface p-3 text-left transition-colors hover:border-foreground/20 hover:bg-surface-hover"
@@ -862,7 +858,12 @@ export function RexynOpsPage({
             <RexynCloudPanel
               embedded
               initialVendor={initialVendor}
-              onAsk={onStartVibe ? startTakeover : undefined}
+              onAsk={
+                onStartVibe
+                  ? (prompt) =>
+                      startTakeover(prompt, activeVendor ? { id: activeVendor.id, name: activeVendor.name } : null)
+                  : undefined
+              }
               onVendorContext={handleVendorContext}
             />
           </div>

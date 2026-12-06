@@ -20,7 +20,8 @@ export const REXYN_TOOL_CATALOG: readonly RexynToolEntry[] = [
   // ---- MCP：制品源与机器 ----
   { name: "rexyn_cloud_vendors", group: "mcp", description: "查看云厂商状态、能力矩阵与下一步" },
   { name: "rexyn_cloud_save_key", group: "mcp", description: "保存 SecretId/SecretKey 并立即探活" },
-  { name: "rexyn_cloud_attach_console", group: "mcp", description: "接管云控制台，执行 api-access 剧本" },
+  { name: "rexyn_cloud_attach_console", group: "mcp", description: "把控制台开在右侧浏览器面板，供你登录授权" },
+  { name: "rexyn_console_takeover", group: "mcp", description: "取建身份流程：建角色→绑策略→建引导凭据→验证换票" },
   { name: "rexyn_cloud_task_advance", group: "mcp", description: "人工步骤完成后推进控制台任务" },
   { name: "rexyn_cloud_instances", group: "mcp", description: "列出账号下已有实例" },
   { name: "rexyn_cloud_adopt", group: "mcp", description: "把已有实例接管为可 SSH 的机器" },
