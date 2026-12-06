@@ -1194,6 +1194,23 @@ modules:
       app: .
     owner: plugin
 
+  # rexyn-brand-copy：用户可见文案的品牌约束
+  - id: rexyn-brand-copy
+    roots:
+      - packages/desktop/src/main/windowsCuaOperationIndicatorContent.ts
+      - packages/ui/src/v4/officeSuggestedPrompts.ts
+      - packages/desktop/src/main/rexyn-brand-copy
+    managed: true
+    requires:
+      - desktop
+      - ui
+      - shared
+    publicEntrypoints:
+      - packages/desktop/src/main/rexyn-brand-copy/contract.ts
+    layers:
+      adapters: .
+    owner: desktop
+
   # rexyn-console-takeover：控制台接管的通道策略（路线 1）
   - id: rexyn-console-takeover
     roots:
