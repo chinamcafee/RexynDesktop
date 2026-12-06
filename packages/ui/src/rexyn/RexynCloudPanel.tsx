@@ -840,14 +840,14 @@ export function RexynCloudPanel(props: {
           <div className="grid min-w-0 gap-5">
           {/* 本云操作：接管、接机器都作用在这一朵云上，所以放在它的专属区域顶部，
               而不是页面级横幅——那样容易被读成"对全部云生效"。 */}
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2">
+          <div className="flex min-h-14 flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-3">
             <span className="text-[11px] font-medium text-foreground-subtle">
               {current.display_name} · 本云操作
             </span>
             <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
             <Button
               size="sm"
-              className="gap-1.5"
+              className="h-8 cursor-pointer gap-1.5"
               onClick={() =>
                 props.onAskIntent?.(
                   "takeover",
@@ -860,7 +860,7 @@ export function RexynCloudPanel(props: {
             <Button
               variant="outline"
               size="sm"
-              className="gap-1.5"
+              className="h-8 cursor-pointer gap-1.5 hover:border-foreground/30 hover:bg-surface-hover"
               onClick={() =>
                 props.onAskIntent?.(
                   "machine",

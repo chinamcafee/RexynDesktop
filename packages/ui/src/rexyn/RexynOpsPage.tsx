@@ -763,6 +763,30 @@ export function RexynOpsPage({
                   : undefined
               }
               onVendorContext={handleVendorContext}
+              onAskIntent={
+                onStartVibe
+                  ? (intent, prompt) => {
+                      const vendor = activeVendor ? { id: activeVendor.id, name: activeVendor.name } : null;
+                      if (intent === "takeover") {
+                        startTakeover(prompt, vendor);
+                        return;
+                      }
+                      // 接机器与跨云盘点只钉必要工具：它们不建身份、不碰策略。
+                      const tools =
+                        intent === "machine"
+                          ? [
+                              "rexyn_cloud_vendors",
+                              "rexyn_cloud_instances",
+                              "rexyn_cloud_adopt",
+                              "rexyn_machine_list",
+                              "rexyn_machine_probe",
+                              "AskUserQuestion",
+                            ]
+                          : ["rexyn_cloud_vendors", "rexyn_cloud_instances", "rexyn_machine_list"];
+                      onStartVibe(prompt, undefined, undefined, ["human-verification"], { toolMentions: tools });
+                    }
+                  : undefined
+              }
             />
           </div>
         </section>
