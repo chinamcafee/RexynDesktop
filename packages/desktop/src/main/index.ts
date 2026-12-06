@@ -137,6 +137,7 @@ import {
   registerRexynBridgeIpc,
   registerRexynBridgeSupervisorIpc,
   registerRexynShellIpc,
+  registerRexynDebugLogIpc,
 } from "./rexynBridgeIpc.js";
 import { RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
 import { startRexynConsoleExecutor } from "./rexynConsoleExecutor.js";
@@ -2396,7 +2397,9 @@ app.whenReady().then(async () => {
       warn: (...args) => logger.warn(...args),
     },
   });
-  void sessionDebugLog.start();
+  void sessionDebugLog.start().catch((error: unknown) => {
+    logger.warn("[debug-log] 启动失败，已降级为不记录", error);
+  });
   app.on("will-quit", () => sessionDebugLog.stop());
   installRequestSecurityDiagnostics(session.defaultSession.webRequest, logger);
   installLocalMediaPreviewProtocol(session.defaultSession.protocol, {
@@ -2670,10 +2673,14 @@ app.whenReady().then(async () => {
   });
   registerRexynBridgeSupervisorIpc(bridgeSupervisor);
   registerRexynShellIpc();
-  registerRexynDebugLogIpc({
-    rexynRoot: resolveBootstrapRexynRootDir(),
-    settingsFile: join(resolveBootstrapRexynRootDir(), "v2", "settings.json"),
-  });
+  try {
+    registerRexynDebugLogIpc({
+      rexynRoot: resolveBootstrapRexynRootDir(),
+      settingsFile: join(resolveBootstrapRexynRootDir(), "v2", "settings.json"),
+    });
+  } catch (error) {
+    logger.warn("[debug-log] IPC 注册失败，已跳过", error);
+  }
   app.once("before-quit", () => bridgeSupervisor.dispose());
   void bridgeSupervisor
     .start()

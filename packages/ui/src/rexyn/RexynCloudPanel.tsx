@@ -13,10 +13,21 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
+  ChevronDown,
+  Settings2,
+  Check,
 } from "lucide-react";
 import { buildGrantPrompt, buildPoolPrompt, buildVendorMachinePrompt } from "./quickActions.js";
 import { buildTakeoverPrompt } from "./takeoverPrompt.js";
 import { Button } from "@/components/ui/button.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu.js";
 import {
   Dialog,
   DialogContent,
@@ -967,28 +978,52 @@ export function RexynCloudPanel(props: {
               <div className="rounded-xl border border-border bg-surface px-3.5 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] font-medium text-foreground-subtle">子身份</span>
-                  <select
-                    aria-label="选择子身份"
-                    className="h-7 rounded-lg border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                    value={view.identity.id}
-                    onChange={(event) => {
-                      // 「接管新的子身份」不是一个身份，而是一次动作：
-                      // 同一个云在真实场景里会有生产/沙箱/项目多套身份，
-                      // 入口放在身份选择器里，比再开一个设置页更贴近使用位置。
-                      if (event.target.value === "__manage__") {
-                        setIdentityManagerOpen(true);
-                        return;
-                      }
-                      setActiveIdentity(event.target.value);
-                    }}
-                  >
-                    {identityViews.map((item) => (
-                      <option key={item.identity.id} value={item.identity.id}>
-                        {item.identity.name} · {item.identity.purpose}
-                      </option>
-                    ))}
-                    <option value="__manage__">管理身份…</option>
-                  </select>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 cursor-pointer gap-1 px-2 text-xs font-normal"
+                        aria-label="选择子身份"
+                      >
+                        {view.identity.name}
+                        <span className="text-foreground-subtle">·</span>
+                        <span className="text-foreground-subtle">{view.identity.purpose}</span>
+                        <ChevronDown className="size-3 text-foreground-subtle" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-56">
+                      <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-foreground-subtle">
+                        子身份
+                      </DropdownMenuLabel>
+                      {identityViews.map((item) => (
+                        <DropdownMenuItem
+                          key={item.identity.id}
+                          className="cursor-pointer text-xs"
+                          onSelect={() => {
+                            setActiveIdentity(item.identity.id);
+                            if (current) void refreshPermissions(current.vendor_id);
+                          }}
+                        >
+                          <span className="flex-1 truncate">{item.identity.name}</span>
+                          <span className="text-[10px] text-foreground-subtle">
+                            {item.identity.purpose}
+                          </span>
+                          {item.identity.id === view.identity.id ? (
+                            <Check className="ml-1 size-3" />
+                          ) : null}
+                        </DropdownMenuItem>
+                      ))}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="cursor-pointer text-xs"
+                        onSelect={() => setIdentityManagerOpen(true)}
+                      >
+                        <Settings2 className="mr-1 size-3" />
+                        管理身份
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground-subtle">
                     策略 {view.grants.length} · 动作 {actions.size}
                   </span>
@@ -1021,7 +1056,7 @@ export function RexynCloudPanel(props: {
                     }}
                   >
                     {permissionBusy ? <Loader2 className="size-3 animate-spin" /> : null}
-                    {gaps.length === 0 ? "权限已齐" : `补齐权限（${gaps.length} 项）`}
+                    {gaps.length === 0 ? "权限已齐" : `补齐权限 · ${gaps.length} 项能力`}
                   </Button>
                 </div>
                 {gaps.length > 0 ? (

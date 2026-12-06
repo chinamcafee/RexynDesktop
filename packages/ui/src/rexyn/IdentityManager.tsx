@@ -11,7 +11,7 @@
  *   GET  /api/cloud/vendors/{v}/identities/{id}/credentials → 探活
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, KeyRound, Loader2, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, KeyRound, Loader2, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog.js";
 import { cn } from "@/components/lib/utils.js";
@@ -55,7 +55,7 @@ export interface IdentityManagerProps {
   onAskIntent: (identity: { id: string; name: string }, mode: "takeover" | "grant") => void;
 }
 
-const PURPOSE_ORDER = ["prod", "sandbox", "default", "project", "custom"] as const;
+const PURPOSE_ORDER = ["default", "prod", "sandbox", "project", "custom"] as const;
 
 const PURPOSE_LABEL: Record<string, string> = {
   prod: "生产",
@@ -72,13 +72,11 @@ function purposeKey(purpose: string): string {
 /** 一张身份卡的结论：还差几条动作、密钥归谁。 */
 function summarize(row: IdentityRow) {
   let missing = 0;
-  let known = 0;
   for (const capability of row.capabilities) {
     if (capability.unknown) continue;
-    known += 1;
     missing += capability.missing.length;
   }
-  return { missing, known };
+  return { missing };
 }
 
 export function IdentityManager({
@@ -122,6 +120,8 @@ export function IdentityManager({
   useEffect(() => {
     if (!open) return;
     void load();
+    const timer = setInterval(() => void load(), 5000);
+    return () => clearInterval(timer);
   }, [open, load]);
 
   const groups = useMemo(() => {
@@ -192,27 +192,38 @@ export function IdentityManager({
 
   return (
     <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
-      <DialogContent className="max-h-[86vh] w-[min(760px,92vw)] overflow-hidden p-0">
-        <DialogHeader className="border-b border-border px-5 py-4">
+      <DialogContent className="max-h-[86vh] w-full max-w-[720px] overflow-hidden p-0">
+        <DialogHeader className="border-b border-border px-5 py-4 pr-14">
           <DialogTitle className="flex items-center gap-2 text-[15px]">
             身份
             <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] font-normal text-foreground-subtle">
               {vendorName}
             </span>
             <span className="text-[11px] font-normal text-foreground-subtle">{rows.length}</span>
-            <Button
-              size="sm"
-              variant="outline"
-              className="ml-auto h-7 cursor-pointer gap-1"
-              onClick={() => setCreating((value) => !value)}
-            >
-              <Plus className="size-3" />
-              新增
-            </Button>
+            <div className="ml-auto flex items-center gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="刷新身份"
+                className="h-7 w-7 cursor-pointer p-0"
+                onClick={() => void load()}
+              >
+                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 cursor-pointer gap-1"
+                onClick={() => setCreating((value) => !value)}
+              >
+                <Plus className="size-3" />
+                新增
+              </Button>
+            </div>
           </DialogTitle>
         </DialogHeader>
 
-        <div className="max-h-[calc(86vh-64px)] overflow-y-auto px-5 py-4">
+        <div className="max-h-[calc(86vh-64px)] overflow-y-auto px-5 pt-4 pb-5">
           {creating ? (
             <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2.5">
               <input
@@ -286,7 +297,7 @@ export function IdentityManager({
                 </div>
                 <div className="grid gap-2">
                   {group.rows.map((row) => {
-                    const { missing, known } = summarize(row);
+                    const { missing } = summarize(row);
                     const credential = credentials[row.identity.id];
                     const isActive = row.identity.id === activeIdentity;
                     const isVerified = verified[row.identity.id] === true;
@@ -335,10 +346,17 @@ export function IdentityManager({
                                 策略 <span className="text-foreground">{row.grants.length}</span>
                               </span>
                               <span>
-                                缺口 <span className={missing > 0 ? "text-amber-600 dark:text-amber-400" : "text-foreground"}>
+                                缺{" "}
+                                <span
+                                  className={
+                                    missing > 0
+                                      ? "text-amber-600 dark:text-amber-400"
+                                      : "text-foreground"
+                                  }
+                                >
                                   {missing}
-                                </span>
-                                <span className="text-foreground-subtle/60"> / {known} 项</span>
+                                </span>{" "}
+                                条
                               </span>
                               <span className="inline-flex items-center gap-1">
                                 <KeyRound className="size-3" />
@@ -346,55 +364,56 @@ export function IdentityManager({
                               </span>
                             </div>
                           </div>
-
-                          <div className="flex shrink-0 items-center gap-1">
-                            {!hasKey ? (
-                              <Button
-                                size="sm"
-                                className="h-7 cursor-pointer"
-                                onClick={() => onAskIntent(row.identity, "takeover")}
-                              >
-                                接管
-                              </Button>
-                            ) : null}
-                            {hasKey ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 cursor-pointer gap-1"
-                                disabled={verifying === row.identity.id}
-                                onClick={() => void verify(row.identity.id)}
-                              >
-                                {verifying === row.identity.id ? (
-                                  <Loader2 className="size-3 animate-spin" />
-                                ) : isVerified ? (
-                                  <Check className="size-3" />
-                                ) : (
-                                  <ShieldCheck className="size-3" />
-                                )}
-                                验证
-                              </Button>
-                            ) : null}
-                            {missing > 0 && hasKey ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 cursor-pointer"
-                                onClick={() => onAskIntent(row.identity, "grant")}
-                              >
-                                补权限
-                              </Button>
-                            ) : null}
-                            {!isActive ? (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 cursor-pointer"
-                                onClick={() => onSelect(row.identity.id)}
-                              >
-                                设为当前
-                              </Button>
-                            ) : null}
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-1 pl-[22px]">
+                          {!hasKey ? (
+                            <Button
+                              size="sm"
+                              className="h-7 cursor-pointer"
+                              onClick={() => onAskIntent(row.identity, "takeover")}
+                            >
+                              接管
+                            </Button>
+                          ) : null}
+                          {hasKey ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 cursor-pointer gap-1"
+                              disabled={verifying === row.identity.id}
+                              onClick={() => void verify(row.identity.id)}
+                            >
+                              {verifying === row.identity.id ? (
+                                <Loader2 className="size-3 animate-spin" />
+                              ) : isVerified ? (
+                                <Check className="size-3" />
+                              ) : (
+                                <ShieldCheck className="size-3" />
+                              )}
+                              验证
+                            </Button>
+                          ) : null}
+                          {missing > 0 && hasKey ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 cursor-pointer"
+                              onClick={() => onAskIntent(row.identity, "grant")}
+                            >
+                              补权限
+                            </Button>
+                          ) : null}
+                          {!isActive ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 cursor-pointer"
+                              onClick={() => onSelect(row.identity.id)}
+                            >
+                              设为当前
+                            </Button>
+                          ) : null}
+                          <span className="ml-auto">
                             {pendingDelete === row.identity.id ? (
                               <Button
                                 size="sm"
@@ -415,7 +434,7 @@ export function IdentityManager({
                                 <Trash2 className="size-3.5" />
                               </Button>
                             )}
-                          </div>
+                          </span>
                         </div>
                       </article>
                     );
