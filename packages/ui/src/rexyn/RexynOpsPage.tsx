@@ -222,30 +222,38 @@ function ProjectContextChip(props: {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={`当前上下文：${current ? `部署项目 ${current.name}` : "独立会话"}，点击切换`}
+          aria-label={`部署上下文：${current ? current.name : "未绑定项目"}，点击切换`}
           title={
             current
-              ? "云账号、机器与部署产物默认归属到这个项目"
-              : "云账号、机器与部署产物默认未归属；产物可在凭据保险箱或资源清单里收编到项目"
+              ? `购买、部署与产物默认归属「${current.name}」；点击可切换项目`
+              : "当前未绑定部署项目（独立会话）。购买与部署产物不归属任何项目；点击选择一个项目"
           }
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-            current
-              ? "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15"
-              : "border-border text-foreground-subtle hover:border-foreground/25 hover:text-foreground",
+            "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+            "hover:border-foreground/30 hover:bg-surface-hover",
+            current ? "border-primary/45 bg-primary/[0.08] text-foreground" : "border-border bg-surface text-foreground",
           )}
         >
+          {/* 先写"这是什么"，再写"现在是哪个"：只放状态值会被读成一个按钮标签。
+              这枚芯片回答的是"接下来的购买与部署算在谁头上"。 */}
+          <span className="text-[10px] font-normal text-foreground-subtle">部署上下文</span>
+          <span className="h-3 w-px bg-border" aria-hidden="true" />
           {current ? (
-            <FolderKanban className="size-3.5" aria-hidden="true" />
+            <FolderKanban className="size-3.5 text-primary" aria-hidden="true" />
           ) : (
-            <CircleDashed className="size-3.5" aria-hidden="true" />
+            <CircleDashed className="size-3.5 text-foreground-subtle" aria-hidden="true" />
           )}
-          <span className="max-w-[10rem] truncate">{current ? current.name : "独立会话"}</span>
+          <span className={cn("max-w-[10rem] truncate", !current && "text-foreground-subtle")}>
+            {current ? current.name : "未绑定项目"}
+          </span>
           <ChevronDown className="size-3 opacity-60" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[14rem]">
-        <DropdownMenuLabel>{current ? "切换项目" : "选择项目"}</DropdownMenuLabel>
+        <DropdownMenuLabel>
+          {current ? "切换到哪个项目" : "把接下来的购买与部署归到哪个项目"}
+        </DropdownMenuLabel>
         {props.projects.map((project) => (
           <DropdownMenuItem
             key={project.id}
@@ -382,7 +390,6 @@ export function RexynOpsPage({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState("");
   const [approvals, setApprovals] = useState<Record<string, string>>({});
   const [projectList, setProjectList] = useState<DeploymentProject[]>([]);
@@ -406,8 +413,7 @@ export function RexynOpsPage({
   );
 
 
-  const refresh = useCallback(async (quiet = false) => {
-    if (!quiet) setRefreshing(true);
+  const refresh = useCallback(async () => {
     try {
       const [todayData, topologyData, evidenceData, costData, settingsData, projectData] = await Promise.all([
         bridge<TodayData>("/api/today"),
@@ -430,7 +436,6 @@ export function RexynOpsPage({
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   }, [projectId]);
 
@@ -439,12 +444,12 @@ export function RexynOpsPage({
   }, [refresh]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => void refresh(true), 15_000);
+    const timer = window.setInterval(() => void refresh(), 15_000);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
   useEffect(() => {
-    if (projectId) void refresh(true);
+    if (projectId) void refresh();
   }, [projectId, refresh]);
 
   const act = async (label: string, action: () => Promise<void>): Promise<void> => {
@@ -453,7 +458,7 @@ export function RexynOpsPage({
       setNotice("");
       await action();
       setNotice(label);
-      await refresh(true);
+      await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -511,7 +516,7 @@ export function RexynOpsPage({
       });
       setAgentResult(result);
       setNotice(result.plan ? `已生成计划 ${result.plan.id}` : "AI 运维完成");
-      await refresh(true);
+      await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -611,14 +616,6 @@ export function RexynOpsPage({
             onCreate={onOpenCreateProject}
             {...(onSelectProject ? { onSelect: onSelectProject } : {})}
           />
-          {!selectedProject && onOpenVault ? (
-            <Button variant="ghost" size="sm" onClick={onOpenVault}>
-              查看未归属
-            </Button>
-          ) : null}
-          <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>
-            {refreshing ? "刷新中…" : "刷新"}
-          </Button>
         </div>
       </header>
       <div className="flex flex-wrap gap-1">
