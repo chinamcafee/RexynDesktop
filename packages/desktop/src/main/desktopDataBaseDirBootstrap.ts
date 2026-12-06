@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setDataBaseDir } from "@zcode/services/node";
 import { ZCODE_CREDENTIALS_FILE_ENV } from "@zcode/shared/credential-security";
 
@@ -23,6 +23,41 @@ export function resolveBootstrapSettingsFile(
   homePath: string = resolveBootstrapHomeDir(),
 ): string {
   return join(resolveBootstrapRexynRootDir(homePath), "v2", "settings.json");
+}
+
+/**
+ * 一次性迁移上游的 CLI 配置到 RexynDesktop 自己的目录。
+ *
+ * 背景：早期版本把配置读写在上游的 ~/.zcode/cli/config.json。现在配置根改为
+ * ~/.RexynDesktop/cli，若不迁移，用户此前的 MCP 服务器、插件开关会"凭空消失"。
+ *
+ * 规则：
+ * - 新文件已存在 → 什么都不做（绝不覆盖用户已经改过的配置）；
+ * - 旧文件存在 → 复制过去，旧文件保留（不删，避免误伤仍在使用上游 CLI 的场景）；
+ * - 迁移结果写一条日志，便于排查"为什么会话里的工具和上次不一样"。
+ */
+export function migrateLegacyAgentConfig(options?: {
+  homePath?: string;
+  log?: (message: string) => void;
+}): "copied" | "skipped" | "absent" {
+  const homePath = options?.homePath ?? resolveBootstrapHomeDir();
+  const target = join(resolveBootstrapRexynRootDir(homePath), "cli", "config.json");
+  const legacy = join(homePath, ".zcode", "cli", "config.json");
+  try {
+    if (existsSync(target)) return "skipped";
+    if (!existsSync(legacy)) return "absent";
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(legacy, target);
+    options?.log?.(`[agent-config] 已把 ${legacy} 迁移到 ${target}`);
+    return "copied";
+  } catch (error) {
+    options?.log?.(
+      `[agent-config] 迁移失败（保留旧文件，应用照常启动）: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return "absent";
+  }
 }
 
 export function extractBootstrapDataBaseDir(rawValue: unknown): string | null {
