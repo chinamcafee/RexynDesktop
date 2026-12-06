@@ -1,6 +1,6 @@
 /* eslint-disable max-lines -- Electron Builder config keeps related packaging hooks together so build order stays explicit. */
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { readdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -449,6 +449,42 @@ function resolveLocalSigningIdentity() {
   }
 }
 
+/**
+ * 由内向外逐层签名。
+ *
+ * 为什么不能用 `--deep`：Apple 已废弃这种"一把梭"用法，它不会按 bundle 边界
+ * 正确签嵌套的 .app / .framework，结果就是外层 app 的 seal 与内层不匹配，
+ * `codesign --verify --deep --strict` 报 "a sealed resource is missing or invalid"。
+ * 本机启动可能照旧，但拷到别的机器会被 Gatekeeper 拦住。
+ *
+ * 正确顺序：先签所有最深的 Mach-O（dylib / 可执行文件），再签嵌套 bundle，
+ * 最后签主 app——因为每次签名都会改写父级 seal，父必须最后签。
+ */
+function collectSignTargets(root) {
+  const bundles = []; // .app / .framework，按路径深度降序
+  const binaries = []; // 独立 Mach-O 文件
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = resolve(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (entry.name.endsWith(".app") || entry.name.endsWith(".framework")) {
+          bundles.push(full);
+        }
+        walk(full);
+        continue;
+      }
+      if (/\.(dylib|so)$/.test(entry.name)) binaries.push(full);
+    }
+  };
+  walk(root);
+  const depth = (p) => p.split("/").length;
+  return {
+    binaries: binaries.sort((a, b) => depth(b) - depth(a)),
+    bundles: bundles.sort((a, b) => depth(b) - depth(a)),
+  };
+}
+
 function signPackagedApp(context) {
   if (context.electronPlatformName !== "darwin") return;
   if (process.env.CSC_LINK || process.env.CSC_NAME) return;
@@ -456,9 +492,35 @@ function signPackagedApp(context) {
   const appPath = resolve(context.appOutDir, appName);
   if (!existsSync(appPath)) return;
   const identity = resolveLocalSigningIdentity();
-  execFileSync("codesign", ["--deep", "--force", "--sign", identity ?? "-", appPath], {
-    stdio: "inherit",
-  });
+  const signArgs = (target) => ["--force", "--sign", identity ?? "-", "--timestamp=none", target];
+
+  const { binaries, bundles } = collectSignTargets(resolve(appPath, "Contents"));
+  // 可执行文件（Helper 的 MacOS/ 下、CU 驱动等）也要单独签，否则内层 bundle 的 seal 对不上。
+  const executables = [];
+  const collectExec = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = resolve(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (!entry.name.endsWith(".app") && !entry.name.endsWith(".framework")) collectExec(full);
+        continue;
+      }
+      if (!entry.name.includes(".") || entry.name.endsWith(".app")) executables.push(full);
+    }
+  };
+  collectExec(resolve(appPath, "Contents"));
+  const execSorted = executables
+    .filter((file) => !file.includes("/Resources/") && !file.endsWith(".plist"))
+    .sort((a, b) => b.split("/").length - a.split("/").length);
+
+  for (const target of [...execSorted, ...binaries, ...bundles]) {
+    try {
+      execFileSync("codesign", signArgs(target), { stdio: "ignore" });
+    } catch {
+      // 非 Mach-O（例如 Resources 里的普通文件）跳过即可，不能因此中断整包签名。
+    }
+  }
+  execFileSync("codesign", signArgs(appPath), { stdio: "inherit" });
   console.log(
     `[builder] 已重签（${identity ?? "ad-hoc"}）: ${appPath}` +
       (identity ? "" : "；ad-hoc 签名每次打包都会让系统授权失效，建议先跑 scripts/rexyn-cua/setup-signing-cert.sh"),
