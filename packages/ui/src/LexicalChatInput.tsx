@@ -14,6 +14,7 @@
  * 2. ChatComposerPasteEvent 收口为本文件导出的结构类型；
  * 3. mention 面板用 enableMentionPanel 控制；slash command 始终读取 CLI workspace catalog。
  */
+import { resolveToolTokens } from "@/v4/composer/chipTokens.js";
 import { $getPromptMarkdown } from "@/mentions/promptSerialization.js";
 import { classifyToolGroup } from "@/rexyn/toolCatalog.js";
 import { PromptClipboardPlugin } from "@/mentions/PromptClipboardPlugin.js";
@@ -284,8 +285,6 @@ function replaceEditorTextWithPluginMentions(editor: LexicalEditor, text: string
   );
 }
 
-const INLINE_SKILL_MENTION_PATTERN = /\$([a-zA-Z0-9._-]+)/g;
-
 function escapeToolRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -303,10 +302,12 @@ function replaceEditorTextWithMentionChips(
   toolNames: readonly string[],
 ) {
   const allowedSkills = new Set(skillNames);
-  const tools = [...new Set(toolNames)]
-    .map((name) => name.trim())
-    .filter(Boolean)
-    .sort((left, right) => right.length - left.length);
+  /** 技能同样按规则识别：`$name` 本身就是"这是技能"的显式标记，不必再靠清单背书。 */
+  const isChipableSkill = (name: string): boolean =>
+    allowedSkills.has(name) || /^(?=.*[a-z])[a-z0-9-]+$/.test(name);
+  // 工具名单不再只认调用方传的清单：目录里有的、符合 rexyn_*/mcp__* 命名约定的，
+  // 只要文本里出现就识别。新增提示词与新增工具都不需要再同步任何数组。
+  const tools = resolveToolTokens(text, { declared: toolNames });
   const toolAlternation = tools.map(escapeToolRegExp).join("|");
   const pattern = new RegExp(
     toolAlternation
@@ -328,7 +329,7 @@ function replaceEditorTextWithMentionChips(
           const toolName = match[2] ?? "";
           let node = null;
           if (skillName) {
-            if (!allowedSkills.has(skillName)) continue;
+            if (!isChipableSkill(skillName)) continue;
             node = $createPromptMentionNode({
               id: `skill:${skillName}`,
               category: "skills",
