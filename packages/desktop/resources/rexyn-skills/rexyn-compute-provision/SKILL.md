@@ -107,6 +107,19 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
    报价却返回 `403 Forbidden.RAM`——那时再补等于重来一遍控制台。
    最后一步"验证换票"没成功，就不算接管完成——没有它，前面全部是假设。
 
+   **收尾必须把权限写回本地**，否则云面板会一直显示「权限未同步 / 缺 N 条」——
+   人看到的是"接管成功但什么都没授"，比失败更难判断。调：
+
+   ```http
+   POST /api/cloud/vendors/<vendor>/grants/sync
+   { "identity_id": "<vendor>:default", "actor": "bootstrap-user",
+     "grants": [ { "policy_name": "AliyunECSReadOnlyAccess", "source": "preset", "actions": [...] },
+                 { "policy_name": "rexyn-price-readonly", "source": "custom", "actions": [...] } ] }
+   ```
+
+   动作列表按策略实际内容填；填不全就只同步策略名（`actions` 留空会让差集仍然非空，
+   此时应改用 `grants/apply` 逐条补差集里的动作）。
+
    **验证要用"先鉴权"的接口**：ECS 有些 API 先校验参数再校验鉴权，
    `RunInstances` 少一个参数会返回 404 `InvalidInstanceId.NotFound`，看起来像"没权限"、
    实际是"参数不对"。别用它探权限。用 `CreateSecurityGroup` 这类先判权鉴的接口：

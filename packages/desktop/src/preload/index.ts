@@ -322,6 +322,13 @@ contextBridge.exposeInMainWorld("rexyn", {
   /** 凭据保险箱：在 Finder/资源管理器中定位导出目录。 */
   revealPath: (target: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke("rexyn:shell:reveal", target),
+  /** 日志调试模式：把渲染层排好版的会话记录交给主进程落盘。 */
+  debugLogAppend: (payload: {
+    sessionId: string;
+    markdown: string;
+    entries: Array<{ at: string; kind: string; rowId?: string; text?: string }>;
+  }): Promise<{ ok: boolean; reason?: string }> =>
+    ipcRenderer.invoke("rexyn:debug-log:append", payload),
 });
 
 contextBridge.exposeInMainWorld("zcode", {

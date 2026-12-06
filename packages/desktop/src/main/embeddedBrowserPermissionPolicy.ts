@@ -161,6 +161,16 @@ export async function applyEmbeddedBrowserPermissionPolicy(
     const hostWebContentsId = webContents.hostWebContents?.id ?? webContents.id;
     const guestWebContentsId = webContents.id;
 
+    // 云控制台（阿里云/腾讯云/华为云等）读剪贴板的唯一用途，是把用户刚复制的
+    // AccessKey 粘进页面。这条路径如果弹窗，会挡住整个受控窗口——CDP 与截图一起哑，
+    // 而 Browser Use 点不到浏览器级气泡（它不在 DOM 里），只能退回 Computer Use。
+    // 与其让每一步都掉到最慢通道，不如对"受管控制台域名"直接放行。
+    if (permission === "clipboard-read" && isManagedConsoleOrigin(origin)) {
+      logDecision("granted", { permission, origin, source: "managed-console" });
+      callback(true);
+      return;
+    }
+
     if (EMBEDDED_BROWSER_SILENT_ALLOW_PERMISSIONS.has(permission)) {
       logDecision("granted", { permission, origin, source: "allowlist" });
       callback(true);
@@ -393,4 +403,31 @@ export async function applyEmbeddedBrowserPermissionPolicy(
       );
     },
   );
+}
+
+/**
+ * 受管云控制台域名。只放行这些站点的剪贴板读取：
+ * - 都是我们主动带用户去操作的控制台；
+ * - 不覆盖任意网站，避免把"能读剪贴板"变成浏览器的默认行为。
+ */
+const MANAGED_CONSOLE_HOSTS = [
+  "console.aliyun.com",
+  "home.console.aliyun.com",
+  "ram.console.aliyun.com",
+  "ecs.console.aliyun.com",
+  "console.cloud.tencent.com",
+  "console.huaweicloud.com",
+  "console.volcengine.com",
+  "console.jdcloud.com",
+];
+
+function isManagedConsoleOrigin(origin: string): boolean {
+  if (!origin) return false;
+  let host = "";
+  try {
+    host = new URL(origin).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return MANAGED_CONSOLE_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
 }

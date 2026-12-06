@@ -936,13 +936,28 @@ export function RexynCloudPanel(props: {
                     aria-label="选择子身份"
                     className="h-7 rounded-lg border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                     value={view.identity.id}
-                    onChange={(event) => setActiveIdentity(event.target.value)}
+                    onChange={(event) => {
+                      // 「接管新的子身份」不是一个身份，而是一次动作：
+                      // 同一个云在真实场景里会有生产/沙箱/项目多套身份，
+                      // 入口放在身份选择器里，比再开一个设置页更贴近使用位置。
+                      if (event.target.value === "__new__") {
+                        props.onAskIntent?.(
+                          "takeover",
+                          `${buildTakeoverPrompt({ id: current.vendor_id as never, display_name: current.display_name, status: current.status, name: current.display_name, label: current.display_name } as never)}\n\n` +
+                            "注意：这是给同一个云新增的第二套子身份。不要复用已有的 rexyn-ops，也不要覆盖既有身份；" +
+                            "新身份的名字按用途取（例如 rexyn-ops-sandbox / rexyn-ops-prj-<id>），保存密钥时用 rexyn_cloud_save_key，并在结尾调用 grants/sync 把身份与策略写回。",
+                        );
+                        return;
+                      }
+                      setActiveIdentity(event.target.value);
+                    }}
                   >
                     {identityViews.map((item) => (
                       <option key={item.identity.id} value={item.identity.id}>
                         {item.identity.name} · {item.identity.purpose}
                       </option>
                     ))}
+                    <option value="__new__">＋ 接管新的子身份…</option>
                   </select>
                   <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground-subtle">
                     策略 {view.grants.length} · 动作 {actions.size}

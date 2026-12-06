@@ -336,3 +336,65 @@ function collectImagePaths(value: unknown, depth = 0): string[] {
   }
   return [];
 }
+
+/** 渲染层提交的调试条目（见 ui/v4/sessionDebugMirror.ts）。 */
+interface RendererDebugEntry {
+  at?: string;
+  kind?: string;
+  rowId?: string;
+  text?: string;
+}
+
+/**
+ * 追加渲染层镜像的条目。
+ *
+ * 为什么要有这条路径：新运行时不把会话落成 transcript.jsonl（那是旧 CLI 的布局），
+ * 磁盘上根本没有可跟踪的文件。唯一完整的事实源是渲染层已经解码好的会话投影。
+ *
+ * 关闭开关时直接丢弃：渲染层不需要知道开关状态，也不该多发一次 IPC 来问。
+ */
+export async function appendRendererDebugEntries(
+  options: { rexynRoot: string; settingsFile: string },
+  payload: { sessionId?: unknown; markdown?: unknown; entries?: unknown },
+): Promise<{ ok: boolean; reason?: string }> {
+  const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
+  if (!/^sess_[A-Za-z0-9_-]+$/.test(sessionId)) {
+    return { ok: false, reason: "invalid session id" };
+  }
+  let enabled = false;
+  try {
+    const raw = await readFile(options.settingsFile, "utf8");
+    enabled = (JSON.parse(raw) as { sessionDebugLog?: unknown }).sessionDebugLog === true;
+  } catch {
+    enabled = false;
+  }
+  if (!enabled) return { ok: false, reason: "disabled" };
+
+  const markdown = typeof payload.markdown === "string" ? payload.markdown : "";
+  const entries = Array.isArray(payload.entries) ? (payload.entries as RendererDebugEntry[]) : [];
+  if (!markdown && entries.length === 0) return { ok: true };
+
+  const sessionRoot = join(options.rexynRoot, "debugLog", sessionId);
+  await mkdir(sessionRoot, { recursive: true, mode: 0o700 });
+  const transcript = join(sessionRoot, "transcript.md");
+  if (!existsSync(transcript)) {
+    await appendFile(
+      transcript,
+      [
+        `# 会话 ${sessionId}`,
+        "",
+        "> 本文件由「日志调试模式」生成，供人 / 代码型 AI 复查。",
+        "> 内容来自渲染层已解码的会话投影（用户输入 / 回复 / 思考 / 工具调用）；",
+        "> 原始条目逐行保存在同目录 events.jsonl。",
+        "",
+      ].join("\n"),
+      { mode: 0o600 },
+    );
+  }
+  if (markdown) await appendFile(transcript, markdown, { mode: 0o600 });
+  if (entries.length > 0) {
+    const lines = entries.map((entry) => JSON.stringify(entry)).join("\n");
+    await appendFile(join(sessionRoot, "events.jsonl"), `${lines}\n`, { mode: 0o600 });
+  }
+  return { ok: true };
+}

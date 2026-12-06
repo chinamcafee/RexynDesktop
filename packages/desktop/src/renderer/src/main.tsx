@@ -1,4 +1,5 @@
 /* eslint-disable max-lines -- Desktop renderer bridge 聚合平台、远端 attachment 与启动编排契约。 */
+import { installSessionDebugMirror } from "@zcode/ui/session-debug-mirror";
 import { DatabaseStartupAdmission } from "./databaseStartupAdmission.js";
 import { initializeDesktopLocalTtft } from "./local-ttft/contract.js";
 import { createRoot } from "react-dom/client";
@@ -165,6 +166,9 @@ initializeDesktopUserActionTrace({
  */
 // 之前用匿名函数注册 addEventListener("message")，reload/HMR 时会重复注册，
 // 导致多次 createRoot 在同一 DOM 节点上挂载。用 flag 防止重复初始化。
+// 会话调试镜像：只挂一次。关着开关时每次回调都会在 store 层短路（主进程丢弃），
+// 这里不做开关判断，避免渲染层再读一份设置。
+installSessionDebugMirror();
 let appInitialized = false;
 const databaseStartupAdmission = new DatabaseStartupAdmission();
 const appRoot =

@@ -204,3 +204,27 @@ export function registerRexynBridgeSupervisorIpc(supervisor: {
     return await supervisor.restart(why);
   });
 }
+
+let debugLogIpcRegistered = false;
+
+/**
+ * 日志调试模式的写入通道。
+ *
+ * 渲染层拿不到文件系统，只把"已经排好版的一段 Markdown + 结构化条目"交过来；
+ * 开关判断、目录创建、去重与落盘都在主进程做。
+ */
+export function registerRexynDebugLogIpc(options: {
+  rexynRoot: string;
+  settingsFile: string;
+}): void {
+  if (debugLogIpcRegistered) return;
+  debugLogIpcRegistered = true;
+  ipcMain.handle("rexyn:debug-log:append", async (_event, payload: unknown) => {
+    try {
+      const { appendRendererDebugEntries } = await import("./desktopSessionDebugLog.js");
+      return await appendRendererDebugEntries(options, (payload ?? {}) as Record<string, unknown>);
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  });
+}

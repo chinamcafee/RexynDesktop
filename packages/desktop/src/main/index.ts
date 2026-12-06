@@ -2670,6 +2670,10 @@ app.whenReady().then(async () => {
   });
   registerRexynBridgeSupervisorIpc(bridgeSupervisor);
   registerRexynShellIpc();
+  registerRexynDebugLogIpc({
+    rexynRoot: resolveBootstrapRexynRootDir(),
+    settingsFile: join(resolveBootstrapRexynRootDir(), "v2", "settings.json"),
+  });
   app.once("before-quit", () => bridgeSupervisor.dispose());
   void bridgeSupervisor
     .start()

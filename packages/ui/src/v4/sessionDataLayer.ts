@@ -73,6 +73,15 @@ export class SessionDataLayer {
    * subscribe，与刷新、新设备同一路径）；重复 acquire 共享同一 store（readonly，
    * 同 session 多 pane = 多视图）。
    */
+  /**
+   * 调试镜像的挂载点。
+   *
+   * 为什么挂在这里：会话的权威投影就在 acquire 出来的 store 里（已解码成行：
+   * 用户输入/正文/思考/工具调用），比订阅底层帧再自己解码稳得多。
+   * 为 undefined 时零开销——不订阅、不遍历。
+   */
+  static onStoreAcquired?: (sessionId: string, store: ConversationProjectionStore) => void;
+
   acquire(sessionId: string): SessionLease {
     if (this.disposed) {
       throw new Error("SessionDataLayer 已释放，不能再 acquire");
@@ -95,6 +104,11 @@ export class SessionDataLayer {
       openKind = "cold";
       // 订阅失败落在 store.state（status=error + retry()），不在这里抛。
       void store.connect({ rendererPrepareStartedAt: startedAt });
+      try {
+        SessionDataLayer.onStoreAcquired?.(sessionId, store);
+      } catch {
+        // 调试镜像坏了不能影响会话本身。
+      }
     }
     logger.lifecycle.info("v4 session data lease acquired", {
       event: "v4.session_data.acquire",
