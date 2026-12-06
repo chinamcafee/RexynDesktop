@@ -30,8 +30,6 @@ const CONSOLE_READY_POLL_MS = 500;
 /** 登录页可能先出现再被 SSO 自动带回控制台；给它一个跳转窗口，别急着报等人工。 */
 const LOGIN_REDIRECT_GRACE_MS = 4_000;
 
-const TENCENT_CONSOLE_HOST = "console.cloud.tencent.com";
-const TENCENT_LOGIN_HOST = "cloud.tencent.com";
 
 /** 渲染层监听这个通道，把 URL 开进内置浏览器面板的前台标签。 */
 export const REXYN_CONSOLE_OPEN_CHANNEL = "rexyn:console:open";
@@ -148,52 +146,89 @@ function parseUrl(raw: string): URL | null {
   }
 }
 
-function isTencentConsoleUrl(raw: string): boolean {
-  const url = parseUrl(raw);
-  if (!url) return false;
-  if (url.hostname === TENCENT_CONSOLE_HOST) return true;
-  // 未登录时 console 会跳到 cloud.tencent.com/login?...；营销页不算控制台。
-  return url.hostname === TENCENT_LOGIN_HOST && url.pathname.startsWith("/login");
+/**
+ * 登录态判定的通用规则。
+ *
+ * 之前这里写死了腾讯云的两个域名，阿里云无论如何都匹配不到，于是每次 attach
+ * 都落到 AWAITING_OPERATOR——不管用户其实已经在控制台里登录了。
+ *
+ * 现在按**任务自己的控制台地址**推导，不认厂商：
+ *   - 同一站点：标签页域名等于控制台域名，或落在同一个主域下（xxx.aliyun.com）
+ *   - 未登录：域名/路径出现 signin / login / passport 这类登录入口
+ * 这样新增一朵云不需要改这段代码，只要描述符里的 console.home 是对的。
+ */
+const LOGIN_URL_HINTS = ["login", "signin", "passport", "sso"];
+
+function baseDomain(hostname: string): string {
+  const parts = hostname.split(".");
+  return parts.length >= 2 ? parts.slice(-2).join(".") : hostname;
 }
 
-function isLoggedInConsoleUrl(raw: string): boolean {
+function looksLikeLoginUrl(url: URL): boolean {
+  const host = url.hostname.toLowerCase();
+  const path = url.pathname.toLowerCase();
+  return LOGIN_URL_HINTS.some((hint) => host.startsWith(`${hint}.`) || host === hint) ||
+    LOGIN_URL_HINTS.some((hint) => path.includes(hint));
+}
+
+interface ConsoleSiteMatcher {
+  /** 控制台自身域名。 */
+  host: string;
+  /** 主域（aliyun.com / tencent.com），用于认同一站点的其它子域。 */
+  domain: string;
+}
+
+function consoleSiteMatcher(consoleURL: string): ConsoleSiteMatcher | null {
+  const url = parseUrl(consoleURL);
+  if (!url) return null;
+  return { host: url.hostname.toLowerCase(), domain: baseDomain(url.hostname.toLowerCase()) };
+}
+
+function matchesConsoleSite(raw: string, site: ConsoleSiteMatcher): boolean {
   const url = parseUrl(raw);
   if (!url) return false;
-  if (url.hostname !== TENCENT_CONSOLE_HOST) return false;
-  return !url.pathname.startsWith("/login");
+  const host = url.hostname.toLowerCase();
+  return host === site.host || host.endsWith(`.${site.domain}`) || host === site.domain;
+}
+
+function isLoggedInConsoleUrl(raw: string, site: ConsoleSiteMatcher): boolean {
+  const url = parseUrl(raw);
+  if (!url) return false;
+  if (!matchesConsoleSite(raw, site)) return false;
+  return !looksLikeLoginUrl(url);
 }
 
 /**
- * 读内置浏览器里现成的腾讯云标签页。
+ * 读内置浏览器里属于这次任务的标签页。
  *
- * 存在多个标签时优先返回已登录的那一个：用户可能还留着上一次的登录页，
- * 但另一个标签已经进了控制台首页，不能因为先遍历到登录页就再弹一次登录确认。
+ * 优先返回已登录的那一个：用户可能还留着上一次的登录页，而另一个标签已经进了
+ * 控制台，不能因为先遍历到登录页就再弹一次登录确认。
  */
-function readConsoleGuestState(): ConsoleGuestState | null {
+function readConsoleGuestState(consoleURL: string): ConsoleGuestState | null {
+  const site = consoleSiteMatcher(consoleURL);
+  // 控制台地址不可解析时退回到"任意标签页"：宁可多认，也不要直接判成未登录。
   let loginCandidate: ConsoleGuestState | null = null;
   for (const contents of webContents.getAllWebContents()) {
     if (contents.isDestroyed()) continue;
     if (contents.getType() !== "webview") continue;
     const url = contents.getURL();
-    if (!isTencentConsoleUrl(url)) continue;
-    const state: ConsoleGuestState = {
-      contents,
-      url,
-      title: contents.getTitle(),
-      loggedIn: isLoggedInConsoleUrl(url),
-    };
-    if (state.loggedIn) return state;
-    loginCandidate = state;
+    if (site && !matchesConsoleSite(url, site)) continue;
+    if (!site && !parseUrl(url)) continue;
+    const loggedIn = site ? isLoggedInConsoleUrl(url, site) : !looksLikeLoginUrl(new URL(url));
+    if (loggedIn) {
+      return { contents, url, title: contents.getTitle(), loggedIn: true };
+    }
+    loginCandidate ??= { contents, url, title: contents.getTitle(), loggedIn: false };
   }
   return loginCandidate;
 }
 
-async function waitForConsoleGuestState(): Promise<ConsoleGuestState | null> {
+async function waitForConsoleGuestState(consoleURL: string): Promise<ConsoleGuestState | null> {
   const deadline = Date.now() + CONSOLE_READY_TIMEOUT_MS;
   let loginCandidate: ConsoleGuestState | null = null;
   let loginSeenAt = 0;
   while (Date.now() < deadline) {
-    const state = readConsoleGuestState();
+    const state = readConsoleGuestState(consoleURL);
     if (state?.loggedIn) return state;
     if (state) {
       loginCandidate = state;
@@ -239,7 +274,7 @@ async function runTask(task: ConsoleTask): Promise<void> {
   // 登录态由页面事实决定，不由「有没有调用过 attach」决定。
   // 用户已经登录过时，控制台会直接落在 console.cloud.tencent.com 首页；
   // 此时再把任务报成 AWAITING_OPERATOR，模型就会无脑弹一次登录确认。
-  const state = await waitForConsoleGuestState();
+  const state = await waitForConsoleGuestState(url);
   if (state?.loggedIn) {
     await report(task.id, {
       ok: true,

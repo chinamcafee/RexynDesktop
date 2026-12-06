@@ -88,12 +88,24 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
       用户选「已完成授权」→ 用 `task.id` 调 **`rexyn_cloud_task_advance`**，进入第 4 步；
       选「稍后再说」→ 停在本轮，不要重复开页，也不要改用外部浏览器或另开窗口。
 
+   **只 attach 一次**：DONE 之后不要为了"确认一下"再调一次 attach——新的 attach 会重新检测，
+   而检测失败会把已经验证过的登录态写回 `LOGIN_REQUIRED`，`identity.*` 接着全部变红，
+   而人其实一直登录着。状态不对时先看 `rexyn_cloud_vendors` 的 `console` 字段，
+   只有它确实是 `LOGIN_REQUIRED` 且页面停在登录页时才重新开。
+
    注意：`NEEDS_CREDENTIAL` 只表示没有 API 密钥，不代表控制台没登录；不要把“缺密钥”当成“缺登录”。
    反之，`NEEDS_LOGIN` 也不等于要重建子账号——先看 `api-repair` 的诊断结果。
 5. **接管创建子身份**（不要让我自己点；通道规则见本节末尾的「双通道协议」）：
    按 `consoleWorkflows` 的语义步骤推进，顺序不可交换：
    `建角色 → 绑最小策略 → 建引导用户 → 只授 AssumeRole → 建密钥 → 收窄 → 验证换票`。
    最后一步"验证换票"没成功，就不算接管完成——没有它，前面全部是假设。
+
+   **验证要用"先鉴权"的接口**：ECS 有些 API 先校验参数再校验鉴权，
+   `RunInstances` 少一个参数会返回 404 `InvalidInstanceId.NotFound`，看起来像"没权限"、
+   实际是"参数不对"。别用它探权限。用 `CreateSecurityGroup` 这类先判权鉴的接口：
+   没策略时 403，有策略后变成参数错误，就说明鉴权已通过。
+   同理，`DescribePrice` 必须带 `Amount` 与 `Period`，否则返回空 `Price: {}`，
+   不是免费，是参数没传够。
    1. 加载 `$control-browser`（Browser Use），用 IAB 接管右侧同一个标签页；优先从 `browser.user.openTabs()` 里认领 URL 落在该厂商 `console.home` 域名下的那一个，保留登录态，不要新开标签；
    2. 打开 `descriptor.console.api_keys`（腾讯云示例：`https://console.cloud.tencent.com/cam/capi`），按 `playbooks[api-access]` 的步骤走；
    3. **API 密钥铁律（跨云通用）**：任何云弹出“创建主账号/根账号密钥”的风险提示，一律选子身份路径，
