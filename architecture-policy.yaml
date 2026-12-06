@@ -2133,6 +2133,10 @@ exceptions:
     rule: unmanaged-new-file
     paths: [packages/rexyn-cua/**]
     reason: Rexyn CUA 驱动包整体为本仓库新增能力，暂按一个未受管包处理，后续按模块 adopt。
+  - id: session-debug-mirror
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/v4/sessionDebugMirror.ts]
+    reason: 会话投影 → AI 可读记录的渲染层单文件；不接管整个 ui/v4 未受管目录。
   - id: session-debug-log
     rule: unmanaged-new-file
     paths: [packages/desktop/src/main/desktopSessionDebugLog.ts]
