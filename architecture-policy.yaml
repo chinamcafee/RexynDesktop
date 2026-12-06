@@ -2133,6 +2133,10 @@ exceptions:
     rule: unmanaged-new-file
     paths: [packages/rexyn-cua/**]
     reason: Rexyn CUA 驱动包整体为本仓库新增能力，暂按一个未受管包处理，后续按模块 adopt。
+  - id: session-debug-log
+    rule: unmanaged-new-file
+    paths: [packages/desktop/src/main/desktopSessionDebugLog.ts]
+    reason: 会话日志调试模式的单文件实现（轮询 transcript、聚合 Markdown、图片证据）；不接管整个 desktop main 未受管模块。
   - id: composer-chip-token-rules
     rule: unmanaged-new-file
     paths: [packages/ui/src/v4/composer/chipTokens.ts]
