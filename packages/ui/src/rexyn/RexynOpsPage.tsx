@@ -1,15 +1,11 @@
 /* eslint-disable max-lines -- 设备级能力台（云/机器/知识库/流转/设置）与动作卡共用同一页面状态，拆分会让跨页签上下文重复。 */
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import {
-  ArrowUpRight,
-  Boxes,
   Check,
   ChevronDown,
   CircleDashed,
-  CloudCog,
   FolderKanban,
   Plus,
-  Server,
 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -27,7 +23,6 @@ import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
 import { RexynKnowledgePanel } from "./RexynKnowledgePanel.js";
 import { RexynCloudPanel, type CloudVendorContext } from "./RexynCloudPanel.js";
 import { buildTakeoverCapabilities } from "./takeoverPrompt.js";
-import { buildQuickActions } from "./quickActions.js";
 import { RexynMachinesPanel } from "./RexynMachinesPanel.js";
 import { Panel, Stat } from "./ui.js";
 import { AskDock, ChoiceChips } from "./workbench/cards.js";
@@ -208,49 +203,6 @@ function fmtCents(cents: number, currency: string): string {
   return `${currency} ${(cents / 100).toFixed(2)}`;
 }
 
-/** 云账号页的动作带：与下方厂商轨同一容器、同一左边线，用共同区域表达归属。 */
-function QuickActionBand(props: {
-  actions: ReturnType<typeof buildQuickActions>;
-  activeVendorName?: string | undefined;
-  onRun?: ((prompt: string) => void) | undefined;
-}): ReactElement {
-  return (
-    <div className="grid grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-      {props.actions.map((action) => {
-        const Icon = action.id === "cloud" ? CloudCog : action.id === "machine" ? Server : Boxes;
-        const scoped = Boolean(action.scope) && action.scope === props.activeVendorName;
-        return (
-          <button
-            key={action.id}
-            type="button"
-            onClick={() => props.onRun?.(action.prompt)}
-            className="group flex items-center gap-2.5 px-4 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
-          >
-            <Icon className="size-4 shrink-0 text-foreground-subtle transition-colors group-hover:text-foreground" aria-hidden="true" />
-            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              <span className="truncate text-[13px] font-medium text-foreground">{action.label}</span>
-              {action.scope ? (
-                <span
-                  className={cn(
-                    "shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-normal",
-                    // 与厂商轨选中项同一套配色：同一朵云在两处长得一样。
-                    scoped
-                      ? "border-primary/45 bg-primary/10 text-primary"
-                      : "border-border bg-background text-foreground-subtle",
-                  )}
-                >
-                  {action.scope}
-                </span>
-              ) : null}
-            </span>
-            <ArrowUpRight className="size-3.5 shrink-0 text-foreground-subtle/50 transition-colors group-hover:text-foreground" aria-hidden="true" />
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 /**
  * 当前上下文芯片：一个控件表达"现在绑在哪个项目"，点开才能切。
  *
@@ -427,7 +379,6 @@ export function RexynOpsPage({
     (vendorList.length === 1
       ? { id: vendorList[0]!.id, name: vendorList[0]!.name, status: vendorList[0]!.status, total: 1 }
       : null);
-  const vendorCount = vendorContext?.total ?? vendorList.length;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
@@ -454,7 +405,6 @@ export function RexynOpsPage({
     [onStartVibe],
   );
 
-  const quickActions = buildQuickActions(activeVendor, vendorCount);
 
   const refresh = useCallback(async (quiet = false) => {
     if (!quiet) setRefreshing(true);
@@ -686,53 +636,6 @@ export function RexynOpsPage({
         ))}
       </div>
 
-      {/* 页面里不放第二个输入框：会话入口只有一个（底部 composer）。
-          三张动作卡用层级本身表达"先做什么"，不靠说明文案。
-          文案与作用范围由 buildQuickActions 生成：多云之后卡片保持稳定，
-          但"接管/盘点"跟着当前云走，"接入机器"与云无关。 */}
-      {tab === "cloud" ? null : (
-      <div className="grid gap-2 sm:grid-cols-3">
-        {quickActions.map((action) => {
-          const Icon = action.id === "cloud" ? CloudCog : action.id === "machine" ? Server : Boxes;
-          // 三个动作是并列的可选入口，没有主次：任何一张卡单独高亮都会被读成
-          // 「已选中」或「推荐」，反而让人以为必须先点第一个。统一中性底色，
-          // 只在 hover / focus 时给反馈。
-          return (
-            <button
-              key={action.id}
-              type="button"
-              onClick={() =>
-                action.id === "cloud" && onStartVibe
-                  ? startTakeover(action.prompt, activeVendor ? { id: activeVendor.id, name: activeVendor.name } : null)
-                  : onStartVibe?.(action.prompt)
-              }
-              className="group flex items-start gap-3 rounded-xl border border-border bg-surface p-3 text-left transition-colors hover:border-foreground/20 hover:bg-surface-hover"
-            >
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground-subtle transition-colors group-hover:text-foreground">
-                <Icon className="size-4" aria-hidden="true" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-foreground">
-                  {action.label}
-                  {action.scope ? (
-                    <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] font-normal text-foreground-subtle">
-                      {action.scope}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="mt-0.5 block text-[11px] leading-relaxed text-foreground-subtle">
-                  {action.hint}
-                </span>
-              </span>
-              <ArrowUpRight
-                className="mt-0.5 size-3.5 shrink-0 text-foreground-subtle/60 transition-colors group-hover:text-foreground"
-                aria-hidden="true"
-              />
-            </button>
-          );
-        })}
-      </div>
-      )}
       {error ? <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
       {notice ? <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground-subtle">{notice}</div> : null}
 
@@ -849,12 +752,7 @@ export function RexynOpsPage({
         // 动作带与面板同容器：三张快捷卡从"页面横幅"变成"这一块的动作条"，
         // 左边线与厂商轨对齐，当前云的芯片与轨道选中项同色，视觉上是一件事。
         <section className="overflow-hidden rounded-2xl border border-border bg-surface/40">
-          <QuickActionBand
-            actions={quickActions}
-            activeVendorName={activeVendor?.name}
-            onRun={onStartVibe ? (prompt) => onStartVibe(prompt) : undefined}
-          />
-          <div className="px-4 pb-4 pt-3">
+          <div className="px-4 py-3">
             <RexynCloudPanel
               embedded
               initialVendor={initialVendor}

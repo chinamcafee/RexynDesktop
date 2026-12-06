@@ -133,6 +133,31 @@ export function RexynMachinesPanel(props: { onAsk?: (prompt: string) => void } =
   const reachable = useMemo(() => machines.filter((machine) => machine.status === "READY").length, [machines]);
   const withOwnership = useMemo(() => machines.filter((machine) => machine.project_id).length, [machines]);
 
+  // 以云为单位聚合：不同云的机器不混排，因为登录凭据、地域与计费都按云隔离。
+  // 无 vendor_id 的是 Agent 手工接入的主机，单独成组放最后。
+  const machineGroups = useMemo(() => {
+    const byVendor = new Map<string, MachineTarget[]>();
+    for (const machine of machines) {
+      const key = machine.vendor_id?.trim() || "local";
+      const list = byVendor.get(key) ?? [];
+      list.push(machine);
+      byVendor.set(key, list);
+    }
+    const vendorOrder = [...byVendor.keys()]
+      .filter((key) => key !== "local")
+      .sort((a, b) => a.localeCompare(b));
+    if (byVendor.has("local")) vendorOrder.push("local");
+    return vendorOrder.map((key) => ({
+      key,
+      label: key === "local" ? "手工接入" : key,
+      hint:
+        key === "local"
+          ? "由 Agent 直接接入的主机，不绑定任何云；登录凭据由你提供。"
+          : `凭证、地域与计费都归属 ${key}；接入新机器请到「云账号」里对应云的专属区域。`,
+      machines: byVendor.get(key) ?? [],
+    }));
+  }, [machines]);
+
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
@@ -175,7 +200,17 @@ export function RexynMachinesPanel(props: { onAsk?: (prompt: string) => void } =
             ]}
           />
 
-          <Section title="清单" description="点卡片查看探活结果；探活不会改动服务器。">
+          {machineGroups.map((group) => (
+          <Section
+            key={group.key}
+            title={group.label}
+            description={`${group.hint} 点卡片查看探活结果，探活不会改动服务器。`}
+            actions={
+              <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground-subtle">
+                {group.machines.length} 台
+              </span>
+            }
+          >
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {machines.map((machine) => (
                 <div
@@ -244,6 +279,7 @@ export function RexynMachinesPanel(props: { onAsk?: (prompt: string) => void } =
               ))}
             </div>
           </Section>
+          ))}
         </>
       )}
 

@@ -35,6 +35,36 @@ const NO_VENDOR_POOL =
  * `vendor` 为 null 有两种含义，提示词相同：一朵云都没接管，或者接管了多朵但
  * 用户还没选。两者的正确行为都是"先问"，而不是替用户挑一朵。
  */
+/**
+ * 本云接入机器。
+ *
+ * 为什么必须带厂商：接机器要用 SSH 凭据，而凭据是各云自己的。
+ * 混在一张跨云清单里接，很容易把 A 云的密钥拿去连 B 云的机器。
+ */
+export function buildVendorMachinePrompt(vendor: { id: string; name: string }): string {
+  return [
+    `接入一台属于${vendor.name}的机器（vendor_id=${vendor.id}）。`,
+    "",
+    `- 先用本云凭据读取实例列表，确认这台机器确实在该账号下；读不到就说明它不属于这朵云，先问我，不要猜。`,
+    `- 密钥、实例与机器归属都记在${vendor.name}名下；不要把其它云的同名机器或同 IP 机器认成这一台。`,
+    "- 探测 SSH 可达性与系统信息，登记到机器池并标注可分配给哪个部署项目。",
+    "- 需要密码或密钥登录时，用 AskUserQuestion 只问一次，不要把整段流程退回给我。",
+  ].join("\n");
+}
+
+/** 跨云盘点：只出清单，不掺入任何一朵云的接入动作。 */
+export function buildPoolPrompt(vendors: Array<{ id: string; name: string }>): string {
+  const names = vendors.map((v) => v.name).join("、");
+  return [
+    vendors.length > 1
+      ? `跨云盘点：对每一朵已接管的云（${names}）分别列出实例、未归属资源、重复资源与可回收项，最后合并成一张清单并按云分组标注。`
+      : `盘点${names || "当前云"}账号与机器池：列出未归属资源、重复资源与可回收项，给出收编或回收建议。`,
+    "",
+    "这一步只产出清单与建议，不执行接入、不改动任何云上的资源。",
+    "清单要能让下一个人据此决定：哪台机器归哪个部署项目、哪些可以回收。",
+  ].join("\n");
+}
+
 export function buildQuickActions(vendor: OpsVendorContext | null, count: number): OpsQuickAction[] {
   const cloudPrompt = !vendor
     ? buildTakeoverPrompt(null)

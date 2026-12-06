@@ -3,6 +3,7 @@
    反而更容易出现"两个地方各自记着当前云"。 */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
+  ArrowUpRight,
   Boxes,
   CloudCog,
   Loader2,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { buildPoolPrompt, buildVendorMachinePrompt } from "./quickActions.js";
 import { buildTakeoverPrompt } from "./takeoverPrompt.js";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -506,6 +508,11 @@ export function RexynCloudPanel(props: {
   /** 被外层容器包裹时（快捷动作带 + 面板合成一块），去掉重复的眉标与顶部留白。 */
   embedded?: boolean;
   onAsk?: (prompt: string) => void;
+  /**
+   * 意图化入口：接管、接入机器、跨云盘点需要启用不同的能力集，
+   * 只传 prompt 的话调用方无法区分，chips 也会跟着错。
+   */
+  onAskIntent?: (intent: "takeover" | "machine" | "pool", prompt: string) => void;
   /** 选中云变化时上报，供页面级动作生成 vendor-aware 的提示词。 */
   onVendorContext?: (context: CloudVendorContext | null) => void;
   /** 上次选中的云：离开页面再回来不该跳回第一朵。 */
@@ -758,18 +765,6 @@ export function RexynCloudPanel(props: {
             <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void attachConsole()} disabled={busy === "attach"}>
               <MonitorSmartphone className="size-3.5" /> 打开控制台
             </Button>
-            {/* 主入口：一次点击 = 开一个新会话并预填接管话术。
-                不在这里直接调 attach——先把"谁、用哪朵云、按什么规则"讲清楚，
-                人确认发送后才开始动作，避免误触直接开控制台。 */}
-            <Button
-              size="sm"
-              className="gap-1.5"
-              disabled={!current || !props.onAsk}
-              title={current ? `新建会话接管${current.display_name}账号` : "先选一朵云"}
-              onClick={() => current && props.onAsk?.(buildTakeoverPrompt({ id: current.vendor_id, name: current.display_name, status: current.status }))}
-            >
-              <CloudCog className="size-3.5" /> 接管云
-            </Button>
           </>
         }
       />
@@ -800,6 +795,40 @@ export function RexynCloudPanel(props: {
         />
       ) : null}
 
+      {/* 跨云入口：刻意独立于任何一朵云。它只产清单，不接入资源——
+          接入必须回到具体那一朵云，因为 SSH 凭据按云隔离。 */}
+      {current ? (
+        <button
+          type="button"
+          onClick={() =>
+            props.onAskIntent?.(
+              "pool",
+              buildPoolPrompt(vendors.map((vendor) => ({ id: vendor.vendor_id, name: vendor.display_name }))),
+            )
+          }
+          className="group flex w-full items-center gap-3 rounded-xl border border-border bg-gradient-to-r from-surface/80 to-transparent px-3 py-2.5 text-left transition-colors hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground-subtle transition-colors group-hover:text-foreground">
+            <Boxes className="size-4" aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-foreground">
+              盘点资源池
+              <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] font-normal text-foreground-subtle">
+                跨云 · {vendors.length} 朵
+              </span>
+            </span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed text-foreground-subtle">
+              逐朵盘点未归属与可回收资源，再合并成一张清单；跨云部署项目按它挑机器。
+            </span>
+          </span>
+          <ArrowUpRight
+            className="size-3.5 shrink-0 text-foreground-subtle/60 transition-colors group-hover:text-foreground"
+            aria-hidden="true"
+          />
+        </button>
+      ) : null}
+
       {current ? (
         <div className="grid gap-5 lg:grid-cols-[224px_minmax(0,1fr)]">
           <VendorRail
@@ -809,6 +838,43 @@ export function RexynCloudPanel(props: {
             onAdd={() => setAddOpen(true)}
           />
           <div className="grid min-w-0 gap-5">
+          {/* 本云操作：接管、接机器都作用在这一朵云上，所以放在它的专属区域顶部，
+              而不是页面级横幅——那样容易被读成"对全部云生效"。 */}
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2">
+            <span className="text-[11px] font-medium text-foreground-subtle">
+              {current.display_name} · 本云操作
+            </span>
+            <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+            <Button
+              size="sm"
+              className="gap-1.5"
+              onClick={() =>
+                props.onAskIntent?.(
+                  "takeover",
+                  buildTakeoverPrompt({ id: current.vendor_id, name: current.display_name, status: current.status }),
+                )
+              }
+            >
+              <Sparkles className="size-3.5" /> 接管云账号
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() =>
+                props.onAskIntent?.(
+                  "machine",
+                  buildVendorMachinePrompt({ id: current.vendor_id, name: current.display_name }),
+                )
+              }
+            >
+              <Server className="size-3.5" /> 接入机器
+            </Button>
+            <span className="ml-auto hidden text-[10px] text-foreground-subtle sm:block">
+              密钥、实例与机器都归属本云
+            </span>
+          </div>
+
           <div className="relative overflow-hidden rounded-2xl border border-border bg-gradient-to-br from-primary/[0.06] via-transparent to-transparent p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-3">
