@@ -2133,6 +2133,10 @@ exceptions:
     rule: unmanaged-new-file
     paths: [packages/rexyn-cua/**]
     reason: Rexyn CUA 驱动包整体为本仓库新增能力，暂按一个未受管包处理，后续按模块 adopt。
+  - id: composer-chip-token-rules
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/v4/composer/chipTokens.ts]
+    reason: 预填文本里「哪些词渲染成 chip」的规则推导单文件（目录工具 + rexyn_*/mcp__* 命名约定）；不接管整个 ui/v4/composer 目录。
   - id: rexyn-phase-ui
     rule: unmanaged-new-file
     paths:
