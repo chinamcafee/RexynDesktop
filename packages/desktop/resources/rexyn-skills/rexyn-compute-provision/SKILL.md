@@ -98,6 +98,13 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 5. **接管创建子身份**（不要让我自己点；通道规则见本节末尾的「双通道协议」）：
    按 `consoleWorkflows` 的语义步骤推进，顺序不可交换：
    `建角色 → 绑最小策略 → 建引导用户 → 只授 AssumeRole → 建密钥 → 收窄 → 验证换票`。
+
+   **绑策略这一步别只勾系统预设**：先调
+   `GET /api/providers/<vendor>/cam-policy?profile=provision`
+   拿清单。阿里云的价格权限（`ecs:DescribePrice`、`ecs:DescribeAvailableResource`）
+   不在 `AliyunECSReadOnlyAccess` 里，必须按返回的 `price_policy` 建一条自定义策略
+   `rexyn-price-readonly` 并绑到角色。漏了它，接管看起来全部成功，
+   报价却返回 `403 Forbidden.RAM`——那时再补等于重来一遍控制台。
    最后一步"验证换票"没成功，就不算接管完成——没有它，前面全部是假设。
 
    **验证要用"先鉴权"的接口**：ECS 有些 API 先校验参数再校验鉴权，
