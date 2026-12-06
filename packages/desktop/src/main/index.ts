@@ -270,7 +270,6 @@ import { createExecutableFileOpenConfirmer } from "@desktop/main/file-open-apps/
 import { registerAppControlNavigationIpc } from "#src/app-control-navigation/main.js";
 import {
   loadCliMcpFromUserDirectory,
-  migrateLegacyCommonMcp,
   saveCliMcpToUserDirectory,
 } from "./mcpUserDirectory/index.js";
 import { registerRemoteIpcHandlers } from "./desktopMainIpcRemote.js";
@@ -1166,7 +1165,6 @@ const webRemoteControlManager = createWebRemoteControlManager({
         return { success: false, error: message };
       }
     },
-    migrateLegacyCommonMcp: (payload) => migrateLegacyCommonMcp(payload),
   },
   reconnectWorkspace: reconnectWebRemoteControlWorkspaceInRenderer,
   runRendererAction: runWebRemoteControlActionInRenderer,

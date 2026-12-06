@@ -20,16 +20,11 @@ import { convertToZCodeAgentMcpServer } from "@zcode/shared";
 import { logger } from "@/logger.js";
 import {
   fetchNativeMcpServers,
-  migrateLegacyCommonMcpFromDesktop,
   persistCliMcpToUserDirectory,
   type McpDirectoryService,
   type McpPlatformService,
   type MigrateLegacyResult,
 } from "@/store/mcpStoreDesktop.js";
-import {
-  importLegacyCommonServersToZCodeAgent,
-  migrateStoredCommonMcpToZCodeAgent,
-} from "@/store/mcpStoreMigration.js";
 import {
   buildServerList,
   DEFAULT_MCP_CONFIG,
@@ -143,7 +138,6 @@ interface McpStoreState {
   mergePreloadedMcpServers: (preloaded: Record<string, McpServerConfig>) => void;
   deletePreloadedMcpServer: (source: McpSource, name: string) => void;
   setCurrentSessionId: (sessionId: string | null) => void;
-  migrateLegacyCommonMcp: () => Promise<MigrateLegacyResult>;
 }
 
 export const useMcpStore = create<McpStoreState>((set, get) => {
@@ -334,13 +328,6 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
             { workspacePath: latestWorkspacePath },
             activeDirectoryService,
           );
-          if (!activeDirectoryService) {
-            servers = await migrateStoredCommonMcpToZCodeAgent(
-              mcpPlatformService,
-              servers,
-              latestWorkspacePath,
-            );
-          }
           if (currentTargetKey() !== requestWorkspaceKey) {
             // workspace A 的异步目录读取可能晚于切换到 B 才返回；
             // 旧结果包含 env/header/OAuth secret，不能写回共享 store 后被 B 的 Agent 消费。
@@ -771,26 +758,5 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
 
     setCurrentSessionId: (sessionId) => set({ currentSessionId: sessionId }),
 
-    migrateLegacyCommonMcp: async () => {
-      const result = await migrateLegacyCommonMcpFromDesktop(mcpPlatformService);
-      const latestWorkspacePath = get().currentProjectPath || undefined;
-      const currentNativeServers =
-        get().nativeServers.length > 0
-          ? get().nativeServers
-          : await fetchNativeMcpServers(mcpPlatformService, { workspacePath: latestWorkspacePath });
-      const migration = await importLegacyCommonServersToZCodeAgent(
-        mcpPlatformService,
-        result.servers ?? {},
-        currentNativeServers,
-        result.sourcePath,
-      );
-      if (migration.changed) {
-        const servers = await fetchNativeMcpServers(mcpPlatformService, {
-          workspacePath: latestWorkspacePath,
-        });
-        set(commitState({ nativeServers: servers }));
-      }
-      return migration;
-    },
   };
 });
