@@ -768,6 +768,17 @@ export function RexynOpsPage({
                         startTakeover(prompt, vendor);
                         return;
                       }
+                      // 补权限：走控制台 + 只读复核，不碰购买与部署工具。
+                      if (intent === "grant") {
+                        onStartVibe(prompt, undefined, undefined, ["human-verification"], {
+                          toolMentions: [
+                            "rexyn_cloud_vendors",
+                            "rexyn_cloud_attach_console",
+                            "rexyn_cloud_task_advance",
+                          ],
+                        });
+                        return;
+                      }
                       // 接机器与跨云盘点只钉必要工具：它们不建身份、不碰策略。
                       const tools =
                         intent === "machine"

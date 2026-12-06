@@ -14,7 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { buildPoolPrompt, buildVendorMachinePrompt } from "./quickActions.js";
+import { buildGrantPrompt, buildPoolPrompt, buildVendorMachinePrompt } from "./quickActions.js";
 import { buildTakeoverPrompt } from "./takeoverPrompt.js";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -51,6 +51,21 @@ import { CloudVendorReference } from "./workbench/CloudVendorReference.js";
  * 会话记录都会分叉——这也是本面板原来的采购区一直和桥接契约对不上、点了没反应
  * 的根本原因。面板只保留一句入口，把采购交回会话。
  */
+
+/** 权限差集视图：与桥接 /identities 返回一致（只取本面板用到的字段）。 */
+interface IdentityPermissionView {
+  identity: { id: string; name: string; kind: string; purpose: string; grants_source?: string };
+  grants: Array<{ policy_name: string; source: string; actions: string[] }>;
+  capabilities: Array<{
+    capability: string;
+    title?: string;
+    available: boolean;
+    unknown?: boolean;
+    missing: Array<{ action: string }>;
+    blocked_by?: string;
+  }>;
+  grants_source?: string;
+}
 
 interface ConsoleMap {
   home: string;
@@ -512,7 +527,7 @@ export function RexynCloudPanel(props: {
    * 意图化入口：接管、接入机器、跨云盘点需要启用不同的能力集，
    * 只传 prompt 的话调用方无法区分，chips 也会跟着错。
    */
-  onAskIntent?: (intent: "takeover" | "machine" | "pool", prompt: string) => void;
+  onAskIntent?: (intent: "takeover" | "machine" | "pool" | "grant", prompt: string) => void;
   /** 选中云变化时上报，供页面级动作生成 vendor-aware 的提示词。 */
   onVendorContext?: (context: CloudVendorContext | null) => void;
   /** 上次选中的云：离开页面再回来不该跳回第一朵。 */
@@ -523,6 +538,9 @@ export function RexynCloudPanel(props: {
   const [tasks, setTasks] = useState<ConsoleTask[]>([]);
   const [instances, setInstances] = useState<CloudInstance[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [identityViews, setIdentityViews] = useState<IdentityPermissionView[]>([]);
+  const [activeIdentity, setActiveIdentity] = useState("");
+  const [permissionBusy, setPermissionBusy] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -566,6 +584,26 @@ export function RexynCloudPanel(props: {
     }
   }, []);
 
+  const refreshPermissions = useCallback(async (vendorID: string) => {
+    if (!vendorID) {
+      setIdentityViews([]);
+      return;
+    }
+    setPermissionBusy(true);
+    try {
+      const payload = await bridge<{ identities: IdentityPermissionView[] }>(
+        `/api/cloud/vendors/${vendorID}/identities`,
+      );
+      setIdentityViews(payload.identities || []);
+      setActiveIdentity((current) => current || payload.identities?.[0]?.identity.id || "");
+    } catch {
+      // 权限拉不到不阻塞主面板：身份是增强信息，不是必需事实。
+      setIdentityViews([]);
+    } finally {
+      setPermissionBusy(false);
+    }
+  }, []);
+
   const refreshTasks = useCallback(async () => {
     try {
       const payload = await bridge<{ tasks: ConsoleTask[] }>("/api/cloud/console/tasks");
@@ -578,6 +616,7 @@ export function RexynCloudPanel(props: {
   useEffect(() => {
     void refresh();
     void refreshTasks();
+
     return () => {
       if (retryTimer.current) clearTimeout(retryTimer.current);
     };
@@ -601,7 +640,9 @@ export function RexynCloudPanel(props: {
     setInstances([]);
     setPicked(new Set());
     setRegion("");
-  }, [selected]);
+    setActiveIdentity("");
+    void refreshPermissions(selected);
+  }, [selected, refreshPermissions]);
 
   // 地域只用于「读取实例」。优先用厂商实时返回的列表（有的云地域会增减），
   // 拿不到时回退描述符里的静态表——两者对调用方是同一种东西。
@@ -874,6 +915,92 @@ export function RexynCloudPanel(props: {
               密钥、实例与机器都归属本云
             </span>
           </div>
+
+          {/* 身份与权限：同一朵云可能有多个子身份（生产/沙箱/项目）。
+              这里展示"当前身份有多少策略、哪些能力还差几条动作"，
+              而不是只给一个 12/13 的总数——数字说不清缺什么。 */}
+          {(() => {
+            const view = identityViews.find((item) => item.identity.id === activeIdentity) ?? identityViews[0];
+            if (!view) return null;
+            const actions = new Set<string>();
+            for (const grant of view.grants) for (const action of grant.actions) actions.add(action);
+            const gaps = view.capabilities.filter(
+              (item) => !item.unknown && !item.available && item.missing.length > 0 && !item.blocked_by,
+            );
+            const unknown = view.capabilities.filter((item) => item.unknown).length;
+            return (
+              <div className="rounded-xl border border-border bg-surface px-3.5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-medium text-foreground-subtle">子身份</span>
+                  <select
+                    aria-label="选择子身份"
+                    className="h-7 rounded-lg border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    value={view.identity.id}
+                    onChange={(event) => setActiveIdentity(event.target.value)}
+                  >
+                    {identityViews.map((item) => (
+                      <option key={item.identity.id} value={item.identity.id}>
+                        {item.identity.name} · {item.identity.purpose}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground-subtle">
+                    策略 {view.grants.length} · 动作 {actions.size}
+                  </span>
+                  {view.grants_source === "unknown" ? (
+                    <span
+                      className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-400"
+                      title="还没有读到策略文档，现在的空集合不代表没有权限"
+                    >
+                      权限未同步
+                    </span>
+                  ) : null}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="ml-auto h-7 cursor-pointer gap-1"
+                    disabled={permissionBusy || gaps.length === 0}
+                    onClick={() => {
+                      const gap = gaps[0];
+                      if (!gap || !current) return;
+                      props.onAskIntent?.(
+                        "grant",
+                        buildGrantPrompt({
+                          vendorId: current.vendor_id,
+                          vendorName: current.display_name,
+                          identityName: view.identity.name,
+                          capability: gap.capability,
+                          missing: gap.missing.map((item) => item.action),
+                        }),
+                      );
+                    }}
+                  >
+                    {permissionBusy ? <Loader2 className="size-3 animate-spin" /> : null}
+                    {gaps.length === 0 ? "权限已齐" : `补齐权限（${gaps.length} 项）`}
+                  </Button>
+                </div>
+                {gaps.length > 0 ? (
+                  <ul className="mt-2 grid gap-1">
+                    {gaps.slice(0, 3).map((gap) => (
+                      <li key={gap.capability} className="flex flex-wrap items-baseline gap-1.5 text-[11px]">
+                        <span className="text-foreground">{gap.title || gap.capability}</span>
+                        <span className="text-foreground-subtle">缺 {gap.missing.length} 条动作</span>
+                        <span className="truncate font-mono text-[10px] text-foreground-subtle/80">
+                          {gap.missing.slice(0, 3).map((item) => item.action).join("、")}
+                          {gap.missing.length > 3 ? " …" : ""}
+                        </span>
+                      </li>
+                    ))}
+                    {unknown > 0 ? (
+                      <li className="text-[10px] text-foreground-subtle">
+                        另有 {unknown} 条能力没有权限需求表（未知，不等于不可用）
+                      </li>
+                    ) : null}
+                  </ul>
+                ) : null}
+              </div>
+            );
+          })()}
 
           <div className="relative overflow-hidden rounded-2xl border border-border bg-gradient-to-br from-primary/[0.06] via-transparent to-transparent p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">

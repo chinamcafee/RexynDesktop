@@ -114,3 +114,24 @@ export function buildQuickActions(vendor: OpsVendorContext | null, count: number
     },
   ];
 }
+
+/** 补齐权限：把权限差集变成可执行的会话任务。 */
+export function buildGrantPrompt(input: {
+  vendorName: string;
+  vendorId: string;
+  identityName: string;
+  capability: string;
+  missing: string[];
+}): string {
+  return [
+    `给${input.vendorName}的子身份 ${input.identityName} 补权限（vendor_id=${input.vendorId}）。`,
+    "",
+    `目标能力：${input.capability}`,
+    `缺失动作：${input.missing.join("、") || "（无，已经具备）"}`,
+    "",
+    "- 先调 GET /api/cloud/vendors/<vendor>/permissions?for=<capability> 复核差集；",
+    "- 策略文档不要自己拼：调 GET /api/providers/<vendor>/cam-policy?profile=provision 取；",
+    "- 授权只能由引导身份执行，且需要已登录的受控控制台会话；没有就先 attach，不要离线改；",
+    "- 授予后必须复算差集归零才算完成；控制台提示成功不算。",
+  ].join("\n");
+}
