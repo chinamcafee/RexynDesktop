@@ -3682,7 +3682,7 @@ const koKR: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "30일 후 보관",
   "settings.dataBaseDir": "데이터 저장 경로",
   "settings.dataBaseDirDescription":
-    "앱 데이터의 루트 디렉터리입니다(기본값: 사용자 홈 디렉터리). 기존 데이터가 새 위치로 복사됩니다. .zcode/v2 접미사는 변경할 수 없습니다.",
+    "앱 데이터의 루트 디렉터리입니다(기본값: 사용자 홈 디렉터리). 기존 데이터가 새 위치로 복사됩니다. .RexynDesktop/v2 접미사는 변경할 수 없습니다.",
   "settings.dataBaseDirPlaceholder": "기본값: 사용자 홈 디렉터리",
   "settings.dataBaseDirBrowse": "폴더 선택",
   "settings.dataBaseDirSave": "저장",

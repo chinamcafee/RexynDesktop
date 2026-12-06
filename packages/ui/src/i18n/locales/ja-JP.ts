@@ -3778,7 +3778,7 @@ const jaJP: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "30 日後にアーカイブ",
   "settings.dataBaseDir": "データの保存先",
   "settings.dataBaseDirDescription":
-    "アプリデータのルートディレクトリ（デフォルトはユーザーのホームディレクトリ）。既存のデータは新しい場所にコピーされます。.zcode/v2 のサフィックスは変更できません。",
+    "アプリデータのルートディレクトリ（デフォルトはユーザーのホームディレクトリ）。既存のデータは新しい場所にコピーされます。.RexynDesktop/v2 のサフィックスは変更できません。",
   "settings.dataBaseDirPlaceholder": "デフォルト: ユーザーのホームディレクトリ",
   "settings.dataBaseDirBrowse": "フォルダを選択",
   "settings.dataBaseDirSave": "保存",
