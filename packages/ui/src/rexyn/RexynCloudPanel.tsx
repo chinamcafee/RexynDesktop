@@ -40,6 +40,7 @@ import {
 } from "./workbench/cards.js";
 import { CloudTaskList, type ConsoleTask } from "./workbench/CloudTaskList.js";
 import { CloudVendorReference } from "./workbench/CloudVendorReference.js";
+import { IdentityManager } from "./IdentityManager.js";
 
 /**
  * 接管云：账号状态 + 已有资源盘点。
@@ -539,6 +540,7 @@ export function RexynCloudPanel(props: {
   const [instances, setInstances] = useState<CloudInstance[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [identityViews, setIdentityViews] = useState<IdentityPermissionView[]>([]);
+  const [identityManagerOpen, setIdentityManagerOpen] = useState(false);
   const [activeIdentity, setActiveIdentity] = useState("");
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [busy, setBusy] = useState("");
@@ -916,6 +918,39 @@ export function RexynCloudPanel(props: {
             </span>
           </div>
 
+          <IdentityManager
+            open={identityManagerOpen}
+            vendorId={current?.vendor_id ?? ""}
+            vendorName={current?.display_name ?? ""}
+            activeIdentity={activeIdentity}
+            onClose={() => setIdentityManagerOpen(false)}
+            onSelect={(identityId) => {
+              setActiveIdentity(identityId);
+              setIdentityManagerOpen(false);
+              if (current) void refreshPermissions(current.vendor_id);
+            }}
+            onAskIntent={(identity, mode) => {
+              if (!current) return;
+              setActiveIdentity(identity.id);
+              setIdentityManagerOpen(false);
+              const prompt =
+                mode === "grant"
+                  ? buildGrantPrompt({
+                      vendorId: current.vendor_id,
+                      vendorName: current.display_name,
+                      identityName: identity.name,
+                      capability: "compute.buy",
+                      missing: [],
+                    }).replace("目标能力：compute.buy\n缺失动作：（无，已经具备）",
+                      "先调 /api/cloud/vendors/" + current.vendor_id + "/permissions 查这个身份缺什么，再按缺口补")
+                  : `${buildTakeoverPrompt({ id: current.vendor_id as never, display_name: current.display_name, status: current.status, name: current.display_name, label: current.display_name } as never)}\n\n` +
+                    `目标身份：${identity.id}（名为 ${identity.name}，已在本机登记）。` +
+                    "只接管这个身份：不要复用或覆盖其它身份，保存密钥时带 identity_id=" + identity.id + "，" +
+                    "结尾调用 grants/sync 写回策略。";
+              props.onAskIntent?.(mode === "grant" ? "grant" : "takeover", prompt);
+            }}
+          />
+
           {/* 身份与权限：同一朵云可能有多个子身份（生产/沙箱/项目）。
               这里展示"当前身份有多少策略、哪些能力还差几条动作"，
               而不是只给一个 12/13 的总数——数字说不清缺什么。 */}
@@ -940,13 +975,8 @@ export function RexynCloudPanel(props: {
                       // 「接管新的子身份」不是一个身份，而是一次动作：
                       // 同一个云在真实场景里会有生产/沙箱/项目多套身份，
                       // 入口放在身份选择器里，比再开一个设置页更贴近使用位置。
-                      if (event.target.value === "__new__") {
-                        props.onAskIntent?.(
-                          "takeover",
-                          `${buildTakeoverPrompt({ id: current.vendor_id as never, display_name: current.display_name, status: current.status, name: current.display_name, label: current.display_name } as never)}\n\n` +
-                            "注意：这是给同一个云新增的第二套子身份。不要复用已有的 rexyn-ops，也不要覆盖既有身份；" +
-                            "新身份的名字按用途取（例如 rexyn-ops-sandbox / rexyn-ops-prj-<id>），保存密钥时用 rexyn_cloud_save_key，并在结尾调用 grants/sync 把身份与策略写回。",
-                        );
+                      if (event.target.value === "__manage__") {
+                        setIdentityManagerOpen(true);
                         return;
                       }
                       setActiveIdentity(event.target.value);
@@ -957,7 +987,7 @@ export function RexynCloudPanel(props: {
                         {item.identity.name} · {item.identity.purpose}
                       </option>
                     ))}
-                    <option value="__new__">＋ 接管新的子身份…</option>
+                    <option value="__manage__">管理身份…</option>
                   </select>
                   <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground-subtle">
                     策略 {view.grants.length} · 动作 {actions.size}
