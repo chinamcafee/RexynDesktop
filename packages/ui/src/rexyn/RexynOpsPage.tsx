@@ -787,6 +787,7 @@ export function RexynOpsPage({
               embedded
               initialVendor={identityPreset?.vendorId ?? initialVendor}
               initialIdentity={identityPreset?.identityId}
+              onOpenIdentities={() => setTab("identities")}
               onAsk={
                 onStartVibe
                   ? (prompt) =>

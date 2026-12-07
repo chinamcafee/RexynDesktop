@@ -14,10 +14,12 @@ import {
   ShieldCheck,
   Sparkles,
   ChevronDown,
+  ChevronRight,
   Settings2,
   Check,
 } from "lucide-react";
 import { buildPoolPrompt, buildVendorMachinePrompt } from "./quickActions.js";
+import { environmentLabel } from "./identityLabels.js";
 import { buildTakeoverPrompt } from "./takeoverPrompt.js";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -65,8 +67,22 @@ import { IdentityManager } from "./IdentityManager.js";
  */
 
 /** 权限差集视图：与桥接 /identities 返回一致（只取本面板用到的字段）。 */
+interface IdentityBinding {
+  project_id: string;
+  project_name?: string;
+  environment: string;
+}
+
 interface IdentityPermissionView {
-  identity: { id: string; name: string; kind: string; purpose: string; grants_source?: string };
+  identity: {
+    id: string;
+    name: string;
+    kind: string;
+    purpose: string;
+    grants_source?: string;
+    environment?: string;
+    binding?: IdentityBinding | null;
+  };
   grants: Array<{ policy_name: string; source: string; actions: string[] }>;
   capabilities: Array<{
     capability: string;
@@ -546,6 +562,8 @@ export function RexynCloudPanel(props: {
   initialVendor?: string;
   /** 全局身份页跳过来时预选的子身份（只在挂载时生效）。 */
   initialIdentity?: string;
+  /** 跳到「身份」页：权限与绑定都在那里管。 */
+  onOpenIdentities?: () => void;
 }): ReactElement {
   const [vendors, setVendors] = useState<VendorState[]>([]);
   const [selected, setSelected] = useState("");
@@ -555,7 +573,6 @@ export function RexynCloudPanel(props: {
   const [identityViews, setIdentityViews] = useState<IdentityPermissionView[]>([]);
   const [identityManagerOpen, setIdentityManagerOpen] = useState(false);
   const [activeIdentity, setActiveIdentity] = useState(props.initialIdentity ?? "");
-  const [permissionBusy, setPermissionBusy] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -606,7 +623,6 @@ export function RexynCloudPanel(props: {
       setIdentityViews([]);
       return;
     }
-    setPermissionBusy(true);
     try {
       const payload = await bridge<{ identities: IdentityPermissionView[] }>(
         `/api/cloud/vendors/${vendorID}/identities`,
@@ -625,7 +641,7 @@ export function RexynCloudPanel(props: {
       // 权限拉不到不阻塞主面板：身份是增强信息，不是必需事实。
       setIdentityViews([]);
     } finally {
-      setPermissionBusy(false);
+      // 身份是增强信息：拉不到就保持空，不阻塞主面板。
     }
   }, []);
 
@@ -974,116 +990,80 @@ export function RexynCloudPanel(props: {
             }}
           />
 
-          {/* 身份与权限：同一朵云可能有多个子身份（生产/沙箱/项目）。
-              这里展示"当前身份有多少策略、哪些能力还差几条动作"，
-              而不是只给一个 12/13 的总数——数字说不清缺什么。 */}
+          {/* 子身份：这里只回答"现在用谁、它绑了哪个项目"。
+              策略/动作/缺口明细与「补齐权限」已移到「身份」页——
+              权限是身份维度的属性，不是云账号卡片的附属信息。 */}
           {(() => {
             const view = identityViews.find((item) => item.identity.id === activeIdentity) ?? identityViews[0];
             if (!view) return null;
-            const actions = new Set<string>();
-            for (const grant of view.grants) for (const action of grant.actions) actions.add(action);
-            const gaps = view.capabilities.filter(
-              (item) => !item.unknown && !item.available && (item.missing?.length ?? 0) > 0 && !item.blocked_by,
-            );
-            const unknown = view.capabilities.filter((item) => item.unknown).length;
+            const environment = view.identity.environment;
+            const binding = view.identity.binding;
             return (
-              <div className="rounded-xl border border-border bg-surface px-3.5 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-medium text-foreground-subtle">子身份</span>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 cursor-pointer gap-1 px-2 text-xs font-normal"
-                        aria-label="选择子身份"
-                      >
-                        {view.identity.name}
-                        <span className="text-foreground-subtle">·</span>
-                        <span className="text-foreground-subtle">{view.identity.purpose}</span>
-                        <ChevronDown className="size-3 text-foreground-subtle" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-56">
-                      <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-foreground-subtle">
-                        子身份
-                      </DropdownMenuLabel>
-                      {identityViews.map((item) => (
-                        <DropdownMenuItem
-                          key={item.identity.id}
-                          className="cursor-pointer text-xs"
-                          onSelect={() => {
-                            setActiveIdentity(item.identity.id);
-                            if (current) void refreshPermissions(current.vendor_id);
-                          }}
-                        >
-                          <span className="flex-1 truncate">{item.identity.name}</span>
-                          <span className="text-[10px] text-foreground-subtle">
-                            {item.identity.purpose}
-                          </span>
-                          {item.identity.id === view.identity.id ? (
-                            <Check className="ml-1 size-3" />
-                          ) : null}
-                        </DropdownMenuItem>
-                      ))}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        className="cursor-pointer text-xs"
-                        onSelect={() => setIdentityManagerOpen(true)}
-                      >
-                        <Settings2 className="mr-1 size-3" />
-                        管理身份
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground-subtle">
-                    策略 {view.grants.length} · 动作 {actions.size}
-                  </span>
-                  {view.grants_source === "unknown" ? (
-                    <span
-                      className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-400"
-                      title="还没有读到策略文档，现在的空集合不代表没有权限"
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5">
+                <span className="text-[11px] font-medium text-foreground-subtle">子身份</span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 cursor-pointer gap-1 px-2 text-xs font-normal"
+                      aria-label="选择子身份"
                     >
-                      权限未同步
-                    </span>
-                  ) : null}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="ml-auto h-7 cursor-pointer gap-1"
-                    disabled={permissionBusy || gaps.length === 0}
-                    onClick={() => {
-                      if (!current) return;
-                      void bridge<{ prompt: string }>(
-                        `/api/cloud/vendors/${current.vendor_id}/grant-prompt?identity_id=${encodeURIComponent(view.identity.id)}`,
-                      )
-                        .then((payload) => props.onAskIntent?.("grant", payload.prompt))
-                        .catch((cause) => setError(errorText(cause)));
-                    }}
-                  >
-                    {permissionBusy ? <Loader2 className="size-3 animate-spin" /> : null}
-                    {gaps.length === 0 ? "权限已齐" : `补齐权限 · ${gaps.length} 项能力`}
-                  </Button>
-                </div>
-                {gaps.length > 0 ? (
-                  <ul className="mt-2 grid gap-1">
-                    {gaps.slice(0, 3).map((gap) => (
-                      <li key={gap.capability} className="flex flex-wrap items-baseline gap-1.5 text-[11px]">
-                        <span className="text-foreground">{gap.title || gap.capability}</span>
-                        <span className="text-foreground-subtle">缺 {gap.missing?.length ?? 0} 条动作</span>
-                        <span className="truncate font-mono text-[10px] text-foreground-subtle/80">
-                          {(gap.missing ?? []).slice(0, 3).map((item) => item.action).join("、")}
-                          {(gap.missing?.length ?? 0) > 3 ? " …" : ""}
-                        </span>
-                      </li>
+                      {view.identity.name}
+                      <ChevronDown className="size-3 text-foreground-subtle" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-56">
+                    <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-foreground-subtle">
+                      子身份
+                    </DropdownMenuLabel>
+                    {identityViews.map((item) => (
+                      <DropdownMenuItem
+                        key={item.identity.id}
+                        className="cursor-pointer text-xs"
+                        onSelect={() => {
+                          setActiveIdentity(item.identity.id);
+                          if (current) void refreshPermissions(current.vendor_id);
+                        }}
+                      >
+                        <span className="flex-1 truncate">{item.identity.name}</span>
+                        {item.identity.environment ? (
+                          <span className="text-[10px] text-foreground-subtle">
+                            {environmentLabel(item.identity.environment)}
+                          </span>
+                        ) : null}
+                        {item.identity.id === view.identity.id ? (
+                          <Check className="ml-1 size-3" />
+                        ) : null}
+                      </DropdownMenuItem>
                     ))}
-                    {unknown > 0 ? (
-                      <li className="text-[10px] text-foreground-subtle">
-                        另有 {unknown} 条能力没有权限需求表（未知，不等于不可用）
-                      </li>
-                    ) : null}
-                  </ul>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="cursor-pointer text-xs"
+                      onSelect={() => setIdentityManagerOpen(true)}
+                    >
+                      <Settings2 className="mr-1 size-3" />
+                      管理身份
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {environment ? (
+                  <span className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground-subtle">
+                    {environmentLabel(environment)}
+                  </span>
                 ) : null}
+                <span className="text-[11px] text-foreground-subtle">
+                  {binding ? `已绑定 ${binding.project_name || binding.project_id}` : "未绑定项目"}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto h-7 cursor-pointer gap-1 text-[11px]"
+                  onClick={() => props.onOpenIdentities?.()}
+                >
+                  权限与绑定
+                  <ChevronRight className="size-3" />
+                </Button>
               </div>
             );
           })()}
