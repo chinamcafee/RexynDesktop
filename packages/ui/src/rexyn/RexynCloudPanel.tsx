@@ -544,6 +544,8 @@ export function RexynCloudPanel(props: {
   onVendorContext?: (context: CloudVendorContext | null) => void;
   /** 上次选中的云：离开页面再回来不该跳回第一朵。 */
   initialVendor?: string;
+  /** 全局身份页跳过来时预选的子身份（只在挂载时生效）。 */
+  initialIdentity?: string;
 }): ReactElement {
   const [vendors, setVendors] = useState<VendorState[]>([]);
   const [selected, setSelected] = useState("");
@@ -552,7 +554,7 @@ export function RexynCloudPanel(props: {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [identityViews, setIdentityViews] = useState<IdentityPermissionView[]>([]);
   const [identityManagerOpen, setIdentityManagerOpen] = useState(false);
-  const [activeIdentity, setActiveIdentity] = useState("");
+  const [activeIdentity, setActiveIdentity] = useState(props.initialIdentity ?? "");
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -567,6 +569,8 @@ export function RexynCloudPanel(props: {
   // initialVendor 只在挂载时有效：用 ref 固定，避免把它塞进 useCallback 依赖后
   // 每次父组件重渲染都重建 refresh、触发一轮多余拉取。
   const initialVendorRef = useRef(props.initialVendor ?? "");
+  // 与 initialVendor 同理：预选身份只在挂载时有效，塞进依赖会让请求回调反复重建。
+  const initialIdentityRef = useRef(props.initialIdentity ?? "");
   // attempt 用于启动竞态下的自动重试：应用冷启动时 Bridge 可能还没监听，
   // 或适配器还没注册完——这时"空列表"不等于"没有接管任何云"。
   const refresh = useCallback(async (attempt = 0) => {
@@ -608,7 +612,15 @@ export function RexynCloudPanel(props: {
         `/api/cloud/vendors/${vendorID}/identities`,
       );
       setIdentityViews(payload.identities || []);
-      setActiveIdentity((current) => current || payload.identities?.[0]?.identity.id || "");
+      setActiveIdentity(
+        (current) =>
+          current ||
+          (payload.identities?.some((item) => item.identity.id === initialIdentityRef.current)
+            ? initialIdentityRef.current
+            : "") ||
+          payload.identities?.[0]?.identity.id ||
+          "",
+      );
     } catch {
       // 权限拉不到不阻塞主面板：身份是增强信息，不是必需事实。
       setIdentityViews([]);

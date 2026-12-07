@@ -376,8 +376,13 @@ export async function appendRendererDebugEntries(
   }
   if (!enabled) return { ok: false, reason: "disabled" };
 
-  const markdown = typeof payload.markdown === "string" ? payload.markdown : "";
-  const entries = Array.isArray(payload.entries) ? (payload.entries as RendererDebugEntry[]) : [];
+  const markdown = redactSecrets(typeof payload.markdown === "string" ? payload.markdown : "");
+  const entries = Array.isArray(payload.entries)
+    ? (payload.entries as RendererDebugEntry[]).map((entry) => ({
+        ...entry,
+        text: entry.text ? redactSecrets(entry.text) : entry.text,
+      }))
+    : [];
   const assets = Array.isArray(payload.assets) ? (payload.assets as RendererDebugAsset[]) : [];
   if (!markdown && entries.length === 0 && assets.length === 0) return { ok: true };
 
@@ -435,4 +440,45 @@ function safeAssetName(name: unknown): string {
   const raw = typeof name === "string" ? name.trim() : "";
   if (!raw || raw.includes("/") || raw.includes("\\") || raw.includes("..")) return "";
   return raw.slice(-120);
+}
+
+/**
+ * 调试日志唯一的硬规则：不落任何明文密钥。
+ *
+ * 这些日志会被直接喂给模型做复盘，明文 AccessKey 一旦进去就等于永久泄露
+ * （备份、同步、分享都会带走它）。这里做的是"已知形态一律打掉"，
+ * 不做启发式：漏一个比多误伤一个严重得多，所以宁可把可疑长串一起redact。
+ */
+const SECRET_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
+  // 阿里云 AccessKey ID / 腾讯云 SecretId / AWS 风格 AK
+  { pattern: /LTAI[A-Za-z0-9]{8,}/gu, label: "ALIYUN_AK" },
+  { pattern: /AKID[A-Za-z0-9]{8,}/gu, label: "TENCENT_AK" },
+  { pattern: /AKIA[A-Z0-9]{12,}/gu, label: "AWS_AK" },
+  // 显式字段：secret_key / secretkey / secret_access_key / access_key_secret ...
+  {
+    pattern: /("?(?:secret[_-]?key|secret[_-]?access[_-]?key|access[_-]?key[_-]?secret|secretid)"?\s*[:=]\s*)("?)([A-Za-z0-9/+=]{16,})\2/giu,
+    label: "SECRET_VALUE",
+  },
+  // STS 临时票
+  { pattern: /(?:sts|security)[-_.]?token["'\s:=]+([A-Za-z0-9/+=]{40,})/giu, label: "STS_TOKEN" },
+];
+
+function redactSecrets(text: string): string {
+  let output = text;
+  for (const { pattern, label } of SECRET_PATTERNS) {
+    output = output.replace(pattern, (match, ...rest) => {
+      // 带前缀分组的规则保留键名，只替换值；其余整串替换。
+      const groups = rest.slice(0, -2) as string[];
+      if (label === "SECRET_VALUE" && groups.length >= 3) {
+        return `${groups[0]}"[REDACTED:${label}]"`;
+      }
+      return `[REDACTED:${label}]`;
+    });
+  }
+  return output;
+}
+
+/** 供已有日志一次性清洗（见 scripts 里的迁移，不对外暴露为 IPC）。 */
+export function redactSecretsInText(text: string): string {
+  return redactSecrets(text);
 }

@@ -22,6 +22,7 @@ import { bridge } from "./bridge.js";
 import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
 import { RexynKnowledgePanel } from "./RexynKnowledgePanel.js";
 import { RexynCloudPanel, type CloudVendorContext } from "./RexynCloudPanel.js";
+import { RexynIdentitiesPanel } from "./RexynIdentitiesPanel.js";
 import { buildTakeoverCapabilities } from "./takeoverPrompt.js";
 import { RexynMachinesPanel } from "./RexynMachinesPanel.js";
 import { Panel, Stat } from "./ui.js";
@@ -136,6 +137,7 @@ function normalizeInitialTab(value?: string): Tab {
 const TABS = [
   ["today", "今日运维"],
   ["cloud", "云账号"],
+  ["identities", "身份"],
   ["machines", "机器池"],
   ["deploy", "部署应用"],
   ["sessions", "会话"],
@@ -156,6 +158,7 @@ type Tab = (typeof TABS)[number][0];
 const VISIBLE_TABS = TABS.filter(
   ([id]) =>
     id === "cloud" ||
+    id === "identities" ||
     id === "machines" ||
     id === "knowledge" ||
     id === "handoff" ||
@@ -301,6 +304,11 @@ export function RexynOpsPage({
   onOpenVault?: () => void;
 }): ReactElement {
   const [tab, setTab] = useState<Tab>(() => normalizeInitialTab(initialTab));
+  // 全局身份页 → 云账号页的跳转：带上厂商与身份，落到该身份的卡片上。
+  const [identityPreset, setIdentityPreset] = useState<{ vendorId: string; identityId: string } | null>(null);
+  useEffect(() => {
+    if (tab !== "cloud" && identityPreset) setIdentityPreset(null);
+  }, [tab, identityPreset]);
   // 侧栏再次点击「凭据保险箱」时组件可能已挂载，必须跟随 prop 切换；
   // prop 被清空（点了 RexynOps 本体）时回到默认标签。
   useEffect(() => {
@@ -745,6 +753,31 @@ export function RexynOpsPage({
         </Panel>
       ) : null}
 
+      {tab === "identities" ? (
+        <section className="overflow-hidden rounded-2xl border border-border bg-surface/40 px-4 py-4">
+          <RexynIdentitiesPanel
+            onAskGrant={(prompt, vendorId) => {
+              onStartVibe?.(prompt, undefined, undefined, ["human-verification"], {
+                toolMentions: [
+                  "rexyn_cloud_vendors",
+                  "rexyn_cloud_attach_console",
+                  "rexyn_cloud_task_advance",
+                ],
+              });
+              void vendorId;
+            }}
+            onAskTakeover={(prompt, vendorId) => {
+              const provider = getCloudProvider(vendorId);
+              startTakeover(prompt, { id: vendorId, name: provider.label });
+            }}
+            onOpenVendorIdentity={(vendorId, identityId) => {
+              setIdentityPreset({ vendorId, identityId });
+              setTab("cloud");
+            }}
+          />
+        </section>
+      ) : null}
+
       {tab === "cloud" ? (
         // 动作带与面板同容器：三张快捷卡从"页面横幅"变成"这一块的动作条"，
         // 左边线与厂商轨对齐，当前云的芯片与轨道选中项同色，视觉上是一件事。
@@ -752,7 +785,8 @@ export function RexynOpsPage({
           <div className="px-4 py-3">
             <RexynCloudPanel
               embedded
-              initialVendor={initialVendor}
+              initialVendor={identityPreset?.vendorId ?? initialVendor}
+              initialIdentity={identityPreset?.identityId}
               onAsk={
                 onStartVibe
                   ? (prompt) =>
