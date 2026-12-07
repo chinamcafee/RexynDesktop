@@ -73,7 +73,7 @@ interface IdentityPermissionView {
     title?: string;
     available: boolean;
     unknown?: boolean;
-    missing: Array<{ action: string }>;
+    missing: Array<{ action: string }> | null;
     blocked_by?: string;
   }>;
   grants_source?: string;
@@ -971,7 +971,7 @@ export function RexynCloudPanel(props: {
             const actions = new Set<string>();
             for (const grant of view.grants) for (const action of grant.actions) actions.add(action);
             const gaps = view.capabilities.filter(
-              (item) => !item.unknown && !item.available && item.missing.length > 0 && !item.blocked_by,
+              (item) => !item.unknown && !item.available && (item.missing?.length ?? 0) > 0 && !item.blocked_by,
             );
             const unknown = view.capabilities.filter((item) => item.unknown).length;
             return (
@@ -1050,7 +1050,7 @@ export function RexynCloudPanel(props: {
                           vendorName: current.display_name,
                           identityName: view.identity.name,
                           capability: gap.capability,
-                          missing: gap.missing.map((item) => item.action),
+                          missing: (gap.missing ?? []).map((item) => item.action),
                         }),
                       );
                     }}
@@ -1064,10 +1064,10 @@ export function RexynCloudPanel(props: {
                     {gaps.slice(0, 3).map((gap) => (
                       <li key={gap.capability} className="flex flex-wrap items-baseline gap-1.5 text-[11px]">
                         <span className="text-foreground">{gap.title || gap.capability}</span>
-                        <span className="text-foreground-subtle">缺 {gap.missing.length} 条动作</span>
+                        <span className="text-foreground-subtle">缺 {gap.missing?.length ?? 0} 条动作</span>
                         <span className="truncate font-mono text-[10px] text-foreground-subtle/80">
-                          {gap.missing.slice(0, 3).map((item) => item.action).join("、")}
-                          {gap.missing.length > 3 ? " …" : ""}
+                          {(gap.missing ?? []).slice(0, 3).map((item) => item.action).join("、")}
+                          {(gap.missing?.length ?? 0) > 3 ? " …" : ""}
                         </span>
                       </li>
                     ))}

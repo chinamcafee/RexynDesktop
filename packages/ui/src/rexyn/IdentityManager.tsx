@@ -22,7 +22,7 @@ interface CapabilityPermission {
   title?: string;
   available: boolean;
   unknown?: boolean;
-  missing: Array<{ action: string }>;
+  missing: Array<{ action: string }> | null;
   blocked_by?: string;
 }
 
@@ -74,7 +74,8 @@ function summarize(row: IdentityRow) {
   let missing = 0;
   for (const capability of row.capabilities) {
     if (capability.unknown) continue;
-    missing += capability.missing.length;
+    // 未登记权限需求表的能力返回 missing: null；它不是 0，而是"不知道"。
+    missing += capability.missing?.length ?? 0;
   }
   return { missing };
 }
