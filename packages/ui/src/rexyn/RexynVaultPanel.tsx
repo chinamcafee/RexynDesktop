@@ -14,6 +14,16 @@ import {
   ShieldAlert,
   Trash2,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog.js";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -407,6 +417,9 @@ export function RexynVaultPage(): ReactElement {
   // 多选跨归属保留；切换分区时清空，避免把上一个分区的条目带进导出。
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [purgeOpen, setPurgeOpen] = useState(false);
+  // 删除：单选与多选走同一条路径，只是待删集合不同。
+  const [deleteTarget, setDeleteTarget] = useState<{ paths: string[]; origin: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [anomalyOpen, setAnomalyOpen] = useState(false);
 
   const reload = useCallback(async () => {
@@ -704,6 +717,37 @@ export function RexynVaultPage(): ReactElement {
     setExportTarget(target);
   }, []);
 
+  const confirmDelete = useCallback(async () => {
+    if (!deleteTarget || deleteTarget.paths.length === 0) return;
+    setDeleting(true);
+    setError("");
+    try {
+      const result = await bridge<{
+        deleted: string[];
+        credentials_removed: string[];
+        failed: Array<{ path: string; error: string }>;
+      }>("/local/vault/delete", "POST", {
+        paths: deleteTarget.paths,
+        origin: deleteTarget.origin,
+        actor: "user",
+      });
+      setSelection(new Set());
+      setDeleteTarget(null);
+      const tail = result.credentials_removed.length
+        ? `，同时移除密钥 ${result.credentials_removed.join("、")}`
+        : "";
+      setNotice(`已删除 ${result.deleted.length} 条${tail}`);
+      if (result.failed.length > 0) {
+        setError(result.failed.map((item) => `${item.path}: ${item.error}`).join("；"));
+      }
+      await reload();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setDeleting(false);
+    }
+  }, [deleteTarget, reload]);
+
   const selectedRefs = useMemo(() => {
     const refs: ExportRef[] = [];
     for (const key of selection) {
@@ -929,6 +973,10 @@ export function RexynVaultPage(): ReactElement {
               label: entry.relPath,
             })
           }
+          onDeleteSelected={() =>
+            setDeleteTarget({ paths: selectedRefs.map((item) => item.relPath), origin: "device" })
+          }
+          onDeleteOne={(entry) => setDeleteTarget({ paths: [entry.relPath], origin: entryOriginKey(entry) })}
           emptyItems="本机还没有凭据。"
         />
       ) : null}
@@ -962,6 +1010,13 @@ export function RexynVaultPage(): ReactElement {
               label: entry.relPath,
             })
           }
+          onDeleteSelected={() =>
+            setDeleteTarget({
+              paths: selectedRefs.map((item) => item.relPath),
+              origin: selectedRefs[0]?.origin ?? "device",
+            })
+          }
+          onDeleteOne={(entry) => setDeleteTarget({ paths: [entry.relPath], origin: entryOriginKey(entry) })}
           hint={(item) => `${item.entries} 条 · ${relativeTime(item.lastAt)}`}
           emptyItems={SECTION_COPY.sessions.empty}
           originActions={
@@ -1016,6 +1071,13 @@ export function RexynVaultPage(): ReactElement {
               label: entry.relPath,
             })
           }
+          onDeleteSelected={() =>
+            setDeleteTarget({
+              paths: selectedRefs.map((item) => item.relPath),
+              origin: selectedRefs[0]?.origin ?? "device",
+            })
+          }
+          onDeleteOne={(entry) => setDeleteTarget({ paths: [entry.relPath], origin: entryOriginKey(entry) })}
           hint={(item) => `${item.entries} 条 · ${item.secrets} 凭据`}
           emptyItems={SECTION_COPY.projects.empty}
         />
@@ -1050,6 +1112,13 @@ export function RexynVaultPage(): ReactElement {
               label: entry.relPath,
             })
           }
+          onDeleteSelected={() =>
+            setDeleteTarget({
+              paths: selectedRefs.map((item) => item.relPath),
+              origin: selectedRefs[0]?.origin ?? "device",
+            })
+          }
+          onDeleteOne={(entry) => setDeleteTarget({ paths: [entry.relPath], origin: entryOriginKey(entry) })}
           hint={(item) => {
             const left = retentionLeft(item);
             return left == null
@@ -1136,6 +1205,45 @@ export function RexynVaultPage(): ReactElement {
           setPromoteTarget(null);
         }}
       />
+
+      {/* 删除确认：单选与多选同一入口。云密钥条目会连带删除 Bridge 里的密钥记录，
+          这一点必须在确认框里讲清楚——否则用户以为只是从列表里移走。 */}
+      <AlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              删除 {deleteTarget?.paths.length ?? 0} 条？
+            </AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2">
+              <span className="block">
+                云密钥条目会连同 Bridge 中的密钥记录一起删除；其它条目只删除登记，
+                磁盘上的原文件保留。此操作不可撤销。
+              </span>
+              <span className="block max-h-24 overflow-auto rounded-md border border-border bg-background px-2 py-1 font-mono text-[11px] text-foreground-subtle">
+                {(deleteTarget?.paths ?? []).join("\n")}
+              </span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleting}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
+            >
+              {deleting ? "删除中…" : "删除"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <PurgeDialog
         open={purgeOpen}
@@ -1771,6 +1879,8 @@ function ScopedSection(props: {
   onExportAll: () => void;
   onExportSelected: () => void;
   onExportOne: (entry: VaultEntry) => void;
+  onDeleteSelected: () => void;
+  onDeleteOne: (entry: VaultEntry) => void;
   hint?: (origin: VaultOrigin) => string;
   emptyItems: string;
   extra?: ReactElement;
@@ -1813,6 +1923,17 @@ function ScopedSection(props: {
           >
             <Download className="size-3.5" />
             导出选中（{props.selectedKeys.size}）
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={props.busy || props.selectedKeys.size === 0}
+            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+            onClick={props.onDeleteSelected}
+          >
+            <Trash2 className="size-3.5" />
+            删除选中（{props.selectedKeys.size}）
           </Button>
         </div>
       }
@@ -1887,6 +2008,7 @@ function ScopedSection(props: {
                     onSelectMany={props.onSelectMany}
                     onClearSelection={props.onClearSelection}
                     onExportOne={props.onExportOne}
+                    onDeleteOne={props.onDeleteOne}
                     onReveal={props.onReveal}
                     onSelect={props.onEntry}
                   />
@@ -1939,6 +2061,7 @@ function EntryTable(props: {
   onSelectMany: (entries: VaultEntry[], selected: boolean) => void;
   onClearSelection: () => void;
   onExportOne: (entry: VaultEntry) => void;
+  onDeleteOne: (entry: VaultEntry) => void;
   onReveal: (target: string) => void;
   onSelect: (entry: VaultEntry) => void;
 }): ReactElement {
@@ -2054,6 +2177,18 @@ function EntryTable(props: {
                   }}
                 >
                   <Download className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title="删除这一条"
+                  aria-label="删除这一条"
+                  className="rounded p-1 text-foreground-subtle transition-colors hover:bg-destructive/10 hover:text-destructive"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onDeleteOne(entry);
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
                 </button>
                 <button
                   type="button"

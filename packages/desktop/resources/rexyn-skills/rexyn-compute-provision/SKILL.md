@@ -415,3 +415,38 @@ bash scripts/headlamp-install.sh --ssh-host <server1> --ssh-key <key> --ssh-user
 - 遗留：权限回收项（支付策略、临时 0.0.0.0/0 SSH）、未验证项（真实流量、真实扩容）。
 
 不得在未验证时声称成功；不得在无审批时采购；不得删除或修改既有云资源（除非用户明确要求且逐项确认）。
+
+## 回退接管（硬性流程）
+
+用户说「回退接管」「把这套账号删掉」「撤销授权」时，按下面顺序执行，**不许跳步、不许只做一半**：
+
+1. **先删云上**（控制台）：RAM 用户 / 角色 / 自定义策略。删完逐个确认列表里查不到。
+2. **立刻清本地**，一个身份一次调用：
+
+   ```http
+   POST /api/cloud/vendors/<vendor>/identities/<身份 id>/rollback
+   { "actor": "bootstrap-user", "cloud_deleted": true, "confirm": "ROLLBACK" }
+   ```
+
+   这个接口会清三样：身份登记、密钥记录（默认身份连厂商级密钥一起清）、保险箱条目。
+3. **核对 checklist**，三项都为 true 才算完成：
+
+   ```json
+   { "identity_removed": true, "vendor_credential_removed": true, "vault_entry_removed": true }
+   ```
+
+   `vendor_credential_removed` 只对默认身份有意义；非默认身份返回 false 属正常。
+4. **复核**两处，任何一处还有残留就继续清，不许宣布完成：
+
+   ```bash
+   curl -s /api/cloud/vendors/<vendor>/identities | jq '.identities[].identity.id'
+   # 不应再出现被回退的 id
+   ```
+
+   保险箱：`GET /local/vault/entries?origin=all` 里不应再有
+   `credentials/cloud/<vendor>-<身份名>.json`。
+
+**顺序不能反**：先清本地再删云上，会留下"云上还有账号、本地已经忘了"的反向残留，
+比现在这种"云上删了、保险箱还挂着"更难查。
+
+**只删云上不调 rollback = 未完成**。保险箱里那把钥匙仍然可用，等于账号没删干净。
