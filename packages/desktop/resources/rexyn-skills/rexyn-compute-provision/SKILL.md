@@ -78,7 +78,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
    | `DEGRADED` 且 `probe_error` 是网络类 | 厂商 API 不可达，密钥未必失效 | 停手，说明网络问题；**不要**让用户重新授权、不要重新签发密钥 |
 
    `api-repair` 的分支判断由页面事实决定，不要问用户选哪一个：
-   在 CAM 用户列表搜索子账号名（默认 `rexyn-ops`）——**存在（含被禁用）→ 只轮换密钥**；
+   在 CAM 用户列表搜索子账号名（默认 `rexyn-ops`，多身份时按下面的命名规则）——**存在（含被禁用）→ 只轮换密钥**；
    **被删除 / 从未存在 → 重建子账号**并补最小权限与 `finance_policies`。
 
 4. 需要创建时，按固定流程走：
@@ -130,7 +130,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
    2. 打开 `descriptor.console.api_keys`（腾讯云示例：`https://console.cloud.tencent.com/cam/capi`），按 `playbooks[api-access]` 的步骤走；
    3. **API 密钥铁律（跨云通用）**：任何云弹出“创建主账号/根账号密钥”的风险提示，一律选子身份路径，
       **绝不**创建主账号密钥。腾讯云的提示是「可切换使用子账号密钥」；其它云若有同类提示，按同一原则处理；
-   4. 创建的是**角色**不是用户（默认名 `rexyn-ops`；阿里云 RAM 角色、腾讯云 CAM 角色，`descriptor.identity.temporary_credential`
+   4. 创建的是**角色**不是用户（默认名见「身份命名」；阿里云 RAM 角色、腾讯云 CAM 角色，`descriptor.identity.temporary_credential`
       写了该云的入口）：角色本身没有密钥，信任策略只允许 Rexyn 的调用主体（首选 OIDC，退而限定特定 RAM/CAM 用户 + ExternalId），
       只授予本流程需要的最小权限；普通计算/网络权限不足要补角色策略，不属于“绝对权限受限”；
    5. **同一批操作里必须附加财务预设策略（仅当该云提供）**：腾讯云调 `GET /api/providers/tencent/cam-policy?profile=provision`，
@@ -450,3 +450,21 @@ bash scripts/headlamp-install.sh --ssh-host <server1> --ssh-key <key> --ssh-user
 比现在这种"云上删了、保险箱还挂着"更难查。
 
 **只删云上不调 rollback = 未完成**。保险箱里那把钥匙仍然可用，等于账号没删干净。
+
+## 身份命名（一云多身份）
+
+身份名要能一眼区分**是哪套账号的哪套用途**，不要用笼统的 `rexyn-ops` 当所有身份的默认名。
+
+| 场景 | 名称 | purpose 字段 |
+| --- | --- | --- |
+| 生产（唯一/主身份） | `rexyn-prod` | `prod` |
+| 沙箱、演练 | `rexyn-sandbox` | `sandbox` |
+| 某个项目专用 | `rexyn-prj-<项目短名>` | `project:<短名>` |
+| 历史遗留 `rexyn-ops` | 保留不改名 | `default` |
+
+规则：
+
+1. 同一朵云下**身份名唯一**，不同云可以同名（id 前缀是厂商）。
+2. 名称只表达用途，不要带账号 ID、区域、时间——这些都在身份卡片上。
+3. 已经叫 `rexyn-ops` 的默认身份不必改名：它是"这朵云的主身份"，改名要重建角色与密钥，
+   成本远大于收益。新增身份从 `rexyn-prod` / `rexyn-sandbox` 这类开始，区分度就够了。

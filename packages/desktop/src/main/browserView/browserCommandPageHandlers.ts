@@ -276,18 +276,21 @@ export async function handleScreenshot(
   done: BrowserCommandDone,
 ): Promise<BrowserCommandResult> {
   if (command.clip === undefined && command.fullPage !== true && view.captureViewportScreenshot) {
-    const data = await view.captureViewportScreenshot();
-    if (!data) {
+    // 这条路径要等渲染层把「截图 surface」准备好再抓帧；surface 起不来时
+    // （页面缩放、忙碌、被模态遮住）会抛 3s 超时，之前直接把错误返回给 Agent，
+    // 一次截图失败就退化成眼睛瞎。现在超时/失败都继续走下面的 CDP 与 capturePage。
+    const data = await Promise.resolve()
+      .then(() => view.captureViewportScreenshot?.())
+      .catch(() => null)
+      .then((value) => value ?? null);
+    if (data) {
       return done({
-        ok: false,
-        error: { code: "execution_error", message: "screenshot returned empty data" },
+        ok: true,
+        image: { base64: data, mimeType: "image/png" },
+        state: readState(view.webContents),
       });
     }
-    return done({
-      ok: true,
-      image: { base64: data, mimeType: "image/png" },
-      state: readState(view.webContents),
-    });
+    view.webContents.id; // 保序：继续走 CDP 兜底
   }
 
   // 走 CDP Page.captureScreenshot（规避 renderer webContents.capturePage 的 V8 FATAL，且拿全页）。
