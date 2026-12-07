@@ -122,6 +122,7 @@ export function RexynIdentitiesPanel(props: {
   const [groups, setGroups] = useState<VendorGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
   const [vendorFilter, setVendorFilter] = useState("all");
   const [verifying, setVerifying] = useState("");
@@ -209,10 +210,20 @@ export function RexynIdentitiesPanel(props: {
     async (vendorId: string, identityId: string, projectId: string) => {
       setBusy(true);
       try {
+        const project = projects.find((item) => item.id === projectId);
+        const wasUnlabeled = !bindTarget?.entry.identity.environment;
         await bridge(`/api/cloud/vendors/${vendorId}/identities/${encodeURIComponent(identityId)}/bind`, "POST", {
           project_id: projectId,
         });
         setBindTarget(null);
+        // 未标定的身份：绑定即定标。这一步必须回显，否则用户不知道标签从哪来。
+        if (wasUnlabeled && project) {
+          setNotice(
+            `已绑定 ${project.name}；身份按项目环境标定为${environmentLabel(project.environment)}`,
+          );
+        } else if (project) {
+          setNotice(`已绑定 ${project.name}`);
+        }
         await load();
       } catch (cause) {
         setError(errorText(cause));
@@ -220,7 +231,7 @@ export function RexynIdentitiesPanel(props: {
         setBusy(false);
       }
     },
-    [load],
+    [bindTarget, load, projects],
   );
 
   const unbind = useCallback(
@@ -308,6 +319,21 @@ export function RexynIdentitiesPanel(props: {
           </Button>
         </div>
       </header>
+
+      {notice ? (
+        <div className="flex items-start gap-2 rounded-lg border border-border bg-background px-3 py-2 text-[11px] text-foreground-subtle">
+          <Check className="mt-0.5 size-3 shrink-0 text-emerald-500" />
+          <span className="flex-1">{notice}</span>
+          <button
+            type="button"
+            aria-label="关闭提示"
+            className="cursor-pointer text-foreground-subtle/70 hover:text-foreground"
+            onClick={() => setNotice("")}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {error ? (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[11px] text-destructive">
