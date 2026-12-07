@@ -17,7 +17,7 @@ import {
   Settings2,
   Check,
 } from "lucide-react";
-import { buildGrantPrompt, buildPoolPrompt, buildVendorMachinePrompt } from "./quickActions.js";
+import { buildPoolPrompt, buildVendorMachinePrompt } from "./quickActions.js";
 import { buildTakeoverPrompt } from "./takeoverPrompt.js";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -956,21 +956,21 @@ export function RexynCloudPanel(props: {
               if (!current) return;
               setActiveIdentity(identity.id);
               setIdentityManagerOpen(false);
+              if (mode === "grant") {
+                // 与身份页同一出处：提示词由后端按该云剧本渲染。
+                void bridge<{ prompt: string }>(
+                  `/api/cloud/vendors/${current.vendor_id}/grant-prompt?identity_id=${encodeURIComponent(identity.id)}`,
+                )
+                  .then((payload) => props.onAskIntent?.("grant", payload.prompt))
+                  .catch((cause) => setError(errorText(cause)));
+                return;
+              }
               const prompt =
-                mode === "grant"
-                  ? buildGrantPrompt({
-                      vendorId: current.vendor_id,
-                      vendorName: current.display_name,
-                      identityName: identity.name,
-                      capability: "compute.buy",
-                      missing: [],
-                    }).replace("目标能力：compute.buy\n缺失动作：（无，已经具备）",
-                      "先调 /api/cloud/vendors/" + current.vendor_id + "/permissions 查这个身份缺什么，再按缺口补")
-                  : `${buildTakeoverPrompt({ id: current.vendor_id as never, display_name: current.display_name, status: current.status, name: current.display_name, label: current.display_name } as never)}\n\n` +
-                    `目标身份：${identity.id}（名为 ${identity.name}，已在本机登记）。` +
-                    "只接管这个身份：不要复用或覆盖其它身份，保存密钥时带 identity_id=" + identity.id + "，" +
-                    "结尾调用 grants/sync 写回策略。";
-              props.onAskIntent?.(mode === "grant" ? "grant" : "takeover", prompt);
+                `${buildTakeoverPrompt({ id: current.vendor_id as never, display_name: current.display_name, status: current.status, name: current.display_name, label: current.display_name } as never)}\n\n` +
+                `目标身份：${identity.id}（名为 ${identity.name}，已在本机登记）。` +
+                "只接管这个身份：不要复用或覆盖其它身份，保存密钥时带 identity_id=" + identity.id + "，" +
+                "结尾调用 grants/sync 写回策略。";
+              props.onAskIntent?.("takeover", prompt);
             }}
           />
 
@@ -1053,18 +1053,12 @@ export function RexynCloudPanel(props: {
                     className="ml-auto h-7 cursor-pointer gap-1"
                     disabled={permissionBusy || gaps.length === 0}
                     onClick={() => {
-                      const gap = gaps[0];
-                      if (!gap || !current) return;
-                      props.onAskIntent?.(
-                        "grant",
-                        buildGrantPrompt({
-                          vendorId: current.vendor_id,
-                          vendorName: current.display_name,
-                          identityName: view.identity.name,
-                          capability: gap.capability,
-                          missing: (gap.missing ?? []).map((item) => item.action),
-                        }),
-                      );
+                      if (!current) return;
+                      void bridge<{ prompt: string }>(
+                        `/api/cloud/vendors/${current.vendor_id}/grant-prompt?identity_id=${encodeURIComponent(view.identity.id)}`,
+                      )
+                        .then((payload) => props.onAskIntent?.("grant", payload.prompt))
+                        .catch((cause) => setError(errorText(cause)));
                     }}
                   >
                     {permissionBusy ? <Loader2 className="size-3 animate-spin" /> : null}

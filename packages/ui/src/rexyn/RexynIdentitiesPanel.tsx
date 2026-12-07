@@ -417,22 +417,19 @@ export function RexynIdentitiesPanel(props: {
                                 size="sm"
                                 variant="outline"
                                 className="h-7 cursor-pointer gap-1"
-                                onClick={() =>
-                                  props.onAskGrant(
-                                    buildIdentityGrantPrompt({
-                                      vendorId: group.vendor.id,
-                                      vendorName: group.vendor.display_name,
-                                      identityId: item.identity.id,
-                                      identityName: item.identity.name,
-                                      gaps: gaps.map((gap) => ({
-                                        capability: gap.capability,
-                                        title: gap.title ?? gap.capability,
-                                        actions: (gap.missing ?? []).map((row) => row.action),
-                                      })),
-                                    }),
-                                    group.vendor.id,
-                                  )
-                                }
+                                onClick={() => {
+                                  // 提示词由后端按该云剧本渲染：前端不再拼第二份文案。
+                                  void (async () => {
+                                    try {
+                                      const payload = await bridge<{ prompt: string }>(
+                                        `/api/cloud/vendors/${group.vendor.id}/grant-prompt?identity_id=${encodeURIComponent(item.identity.id)}`,
+                                      );
+                                      props.onAskGrant(payload.prompt, group.vendor.id);
+                                    } catch (cause) {
+                                      setError(errorText(cause));
+                                    }
+                                  })();
+                                }}
                               >
                                 <ShieldPlus className="size-3" />
                                 增权
@@ -498,37 +495,4 @@ export function RexynIdentitiesPanel(props: {
       </AlertDialog>
     </div>
   );
-}
-
-/**
- * 增量加权限的提示词：不含任何厂商专属步骤。
- *
- * 厂商差异全部由 `GET /api/cloud/console/workflow?vendor_id=..&intent=grant`
- * 提供（步骤、词汇、次数上限都在那里），这里只描述"要做什么、做完怎么算完成"。
- */
-function buildIdentityGrantPrompt(input: {
-  vendorId: string;
-  vendorName: string;
-  identityId: string;
-  identityName: string;
-  gaps: Array<{ capability: string; title: string; actions: string[] }>;
-}): string {
-  const lines = [
-    `给${input.vendorName}的子身份 ${input.identityName} 增量加权限（vendor_id=${input.vendorId}，identity_id=${input.identityId}）。`,
-    "",
-    "缺的能力：",
-    ...input.gaps.slice(0, 8).map(
-      (gap) => `- ${gap.title}（${gap.capability}）：${gap.actions.join("、") || "动作未知，先查差集"}`,
-    ),
-    input.gaps.length > 8 ? `- 另有 ${input.gaps.length - 8} 项` : "",
-    "",
-    "执行纪律：",
-    "- 先取流程：GET /api/cloud/console/workflow?vendor_id=<vendor>&intent=grant，按返回的步骤与规则走；",
-    "- 策略文档不要自己拼：GET /api/providers/<vendor>/cam-policy?profile=provision；",
-    "- 授权必须由引导身份在已 attach 的受控控制台里完成；",
-    "- 绑完必须回写：POST /api/cloud/vendors/<vendor>/grants/sync（整表覆盖），",
-    "  回写后 GET /api/cloud/vendors/<vendor>/identities 的缺口必须为 0；",
-    "- 控制台提示成功不算完成，以差集归零为准。",
-  ];
-  return lines.filter((line) => line !== undefined).join("\n");
 }
