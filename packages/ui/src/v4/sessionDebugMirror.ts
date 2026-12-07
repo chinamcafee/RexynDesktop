@@ -81,7 +81,7 @@ function mirror(sessionId: string, store: ConversationProjectionStore): void {
     if (seen.get(rowId) === fingerprint) continue;
     seen.set(rowId, fingerprint);
 
-    const at = new Date().toISOString();
+    const at = formatLocal(new Date());
     entries.push({ at, kind, rowId, text });
     markdown += `\n### ${HEADINGS[kind]} · ${at}\n\n${text}\n`;
   }
@@ -103,7 +103,17 @@ function isTerminal(row: Record<string, unknown>): boolean {
 function renderRow(kind: string, row: Record<string, unknown>): string {
   const text = asText(row["text"]);
   switch (kind) {
-    case "userInput":
+    case "userInput": {
+      const attachments = (row["attachments"] as Array<Record<string, unknown>> | undefined) ?? [];
+      const lines = attachments.map((item) => {
+        const name = asText(item["fileName"]) || "附件";
+        const mime = asText(item["mime"]);
+        const bytes = typeof item["bytes"] === "number" ? `${Math.round(item["bytes"] / 1024)} KB` : "";
+        const ref = asText(item["ref"]);
+        return `- ${name} ${mime}${bytes ? ` · ${bytes}` : ""}${ref ? ` · ref=${ref}` : ""}`;
+      });
+      return `${fence(text)}${lines.length ? `\n附件：\n${lines.join("\n")}` : ""}`;
+    }
     case "assistantText":
     case "reasoning":
       return fence(text);
@@ -112,10 +122,21 @@ function renderRow(kind: string, row: Record<string, unknown>): string {
       const status = asText(row["status"]);
       const input = row["input"] ?? row["inputText"];
       const error = row["error"] as { message?: string } | undefined;
+      const output = row["output"] as { text?: string; truncated?: { totalBytes?: number } } | undefined;
       const head = `**${name}** · ${status}`;
-      const body = summarize(input);
-      const tail = error?.message ? `\n\n错误：${error.message}` : "";
-      return `${head}\n\n${fence(body)}${tail}`;
+      const parts = [head];
+      const inputText = summarize(input);
+      if (inputText) parts.push(fence(inputText));
+      if (error?.message) parts.push(`错误：${error.message}`);
+      const outputText = typeof output?.text === "string" ? output.text : "";
+      if (outputText) {
+        const truncated = output?.truncated?.totalBytes;
+        parts.push(
+          `输出${truncated ? `（截断前 ${Math.round(truncated / 1024)} KB）` : ""}：`,
+          fence(truncate(outputText, 3000)),
+        );
+      }
+      return parts.join("\n\n");
     }
     default:
       return fence(summarize(row["summary"] ?? row["text"] ?? ""));
@@ -141,4 +162,17 @@ function fence(text: string): string {
   if (!text) return "（空）";
   const mark = text.includes("```") ? "````" : "```";
   return `${mark}\n${text}\n${mark}`;
+}
+
+/** 本地时间（秒级）。日志是给人读的，UTC 的 Z 只会增加换算成本。 */
+function formatLocal(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  );
+}
+
+function truncate(text: string, limit: number): string {
+  return text.length > limit ? `${text.slice(0, limit)}\n…（已截断）` : text;
 }
