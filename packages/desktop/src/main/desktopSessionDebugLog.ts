@@ -338,6 +338,12 @@ function collectImagePaths(value: unknown, depth = 0): string[] {
 }
 
 /** 渲染层提交的调试条目（见 ui/v4/sessionDebugMirror.ts）。 */
+interface RendererDebugAsset {
+  name?: string;
+  mime?: string;
+  base64?: string;
+}
+
 interface RendererDebugEntry {
   at?: string;
   kind?: string;
@@ -372,7 +378,8 @@ export async function appendRendererDebugEntries(
 
   const markdown = typeof payload.markdown === "string" ? payload.markdown : "";
   const entries = Array.isArray(payload.entries) ? (payload.entries as RendererDebugEntry[]) : [];
-  if (!markdown && entries.length === 0) return { ok: true };
+  const assets = Array.isArray(payload.assets) ? (payload.assets as RendererDebugAsset[]) : [];
+  if (!markdown && entries.length === 0 && assets.length === 0) return { ok: true };
 
   const sessionRoot = join(options.rexynRoot, "debugLog", sessionId);
   await mkdir(sessionRoot, { recursive: true, mode: 0o700 });
@@ -393,10 +400,39 @@ export async function appendRendererDebugEntries(
       { mode: 0o600 },
     );
   }
+  // 二进制先落盘再写正文：正文里的 assets/xxx 引用必须指向已存在的文件。
+  if (assets.length > 0) {
+    const assetsDir = join(sessionRoot, "assets");
+    await mkdir(assetsDir, { recursive: true, mode: 0o700 });
+    for (const asset of assets) {
+      const name = safeAssetName(asset?.name);
+      const base64 = typeof asset?.base64 === "string" ? asset.base64 : "";
+      if (!name || !base64) continue;
+      const target = join(assetsDir, name);
+      if (existsSync(target)) continue;
+      try {
+        await writeFile(target, Buffer.from(base64, "base64"), { mode: 0o600 });
+        await appendFile(
+          join(sessionRoot, "assets.jsonl"),
+          `${JSON.stringify({ name, mime: asset?.mime ?? "", bytes: Buffer.byteLength(base64, "base64") })}\n`,
+          { mode: 0o600 },
+        );
+      } catch {
+        // 单个资产失败不影响文本记录
+      }
+    }
+  }
   if (markdown) await appendFile(transcript, markdown, { mode: 0o600 });
   if (entries.length > 0) {
     const lines = entries.map((entry) => JSON.stringify(entry)).join("\n");
     await appendFile(join(sessionRoot, "events.jsonl"), `${lines}\n`, { mode: 0o600 });
   }
   return { ok: true };
+}
+
+/** 只允许单段文件名：拒绝路径分隔符与 ..，避免渲染层把文件写到 assets/ 之外。 */
+function safeAssetName(name: unknown): string {
+  const raw = typeof name === "string" ? name.trim() : "";
+  if (!raw || raw.includes("/") || raw.includes("\\") || raw.includes("..")) return "";
+  return raw.slice(-120);
 }

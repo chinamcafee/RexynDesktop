@@ -47,6 +47,7 @@ declare global {
         sessionId: string;
         markdown: string;
         entries: Array<{ at: string; kind: string; rowId?: string; text?: string }>;
+        assets?: Array<{ name: string; mime: string; base64: string }>;
       }) => Promise<{ ok: boolean; reason?: string }>;
     };
   }

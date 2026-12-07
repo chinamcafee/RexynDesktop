@@ -80,7 +80,11 @@ export class SessionDataLayer {
    * 用户输入/正文/思考/工具调用），比订阅底层帧再自己解码稳得多。
    * 为 undefined 时零开销——不订阅、不遍历。
    */
-  static onStoreAcquired?: (sessionId: string, store: ConversationProjectionStore) => void;
+  static onStoreAcquired?: (
+    sessionId: string,
+    store: ConversationProjectionStore,
+    readAttachment: (ref: string) => Promise<{ bytes?: Uint8Array; mediaType?: string | null }>,
+  ) => void;
 
   acquire(sessionId: string): SessionLease {
     if (this.disposed) {
@@ -105,7 +109,9 @@ export class SessionDataLayer {
       // 订阅失败落在 store.state（status=error + retry()），不在这里抛。
       void store.connect({ rendererPrepareStartedAt: startedAt });
       try {
-        SessionDataLayer.onStoreAcquired?.(sessionId, store);
+        SessionDataLayer.onStoreAcquired?.(sessionId, store, (ref) =>
+          this.transport.attachmentRead({ sessionId, ref }),
+        );
       } catch {
         // 调试镜像坏了不能影响会话本身。
       }
