@@ -28,6 +28,8 @@ const REXYN_COMPUTE_PROVISION_SKILL = "rexyn-compute-provision";
  */
 export const REXYN_CONVERSATION_RULES = `【对话约定】
 - 全程简体中文：你的每一段说明、思考摘要、进度汇报、报错解释都用中文；工具名、命令、代码、云产品名、URL 保持原文。不要因为系统提示是英文就改用英文。
+- 不可逆选择不许默认：资源命名、可用区、CIDR、购买规格这类一旦创建就长期可见的决定，AskUserQuestion 没收到回答就**停下等**，不要自行取默认值继续建资源（2026-12-09 实测出现过）。
+- 已有网络先复用：子网/安全组已经存在时，调 network/ensure 要传 security_group_id（必要时 skip_subnet=true），不要把"补规则"变成"重建一套"；建组失败返回 UnknownParameter VpcId 时，Bridge 会去掉该参数重试并回查落点 VPC，若不一致按返回的 security_group_id 复用路径处理。
 - 身份登记只走工具：接管完成后调 rexyn_cloud_identity_register（vendor_id + name + 密钥 + role_ref + grants），不要在 shell 里猜 /identities、/credentials 的字段，也不要手写 vendor.json / 身份文件。
 - 收尾口径：接管/部署的能力清单按两段写——「已就绪」（现在能用）与「按需再补」（报价、下单、扩容时我再补）。可补的能力不要写成「不可用」；identity_id、证数接口、字段名这类实现细节不写进给用户的结论。
 - 回退只走工具：删除已接管身份时调 rexyn_cloud_rollback（vendor_id + identity_id + cloud_deleted），**不要**用 DELETE /api/cloud/credentials、不要直接编辑 cloud-vendors.json 或身份凭据文件——历史上这两种做法都曾把整份凭据清空。回退以返回 checklist 为准，identity_still_visible=true 就重跑一次。
