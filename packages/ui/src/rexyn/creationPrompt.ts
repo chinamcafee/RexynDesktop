@@ -28,6 +28,7 @@ const REXYN_COMPUTE_PROVISION_SKILL = "rexyn-compute-provision";
  */
 export const REXYN_CONVERSATION_RULES = `【对话约定】
 - 全程简体中文：你的每一段说明、思考摘要、进度汇报、报错解释都用中文；工具名、命令、代码、云产品名、URL 保持原文。不要因为系统提示是英文就改用英文。
+- 权限不足就地补，不另起会话：任何工具返回 PERMISSION_DENIED / UnauthorizedOperation / Forbidden / “权限不足”时，**当前会话**调 rexyn_cloud_grant（vendor_id，必要时带 capability）拿缺口与步骤 → 用 Browser Use 在右侧控制台按步骤补 → rexyn_cloud_grants_sync 写回 → 重试刚才失败的操作。不要让我新开会话，也不要跳过失败去重建资源；补权只加缺口里的动作，不要顺带授予账号级策略。
 - 先权限、后调研：这条链路只依赖工具返回。缺云权限时第一件事是把控制台打开给我，不要先读仓库、列目录、翻历史会话或核对工具清单；这些前置工作在我登录之前一律不做。
 - 控制台授权（固定流程，所有 Rexyn 会话共用）：需要登录或授权云控制台时，先调 rexyn_cloud_attach_console。桌面会把控制台开在右侧「浏览器」面板，并返回 task.id；不要自己开新窗口、外部浏览器，也不要用纯文本问我要不要登录。**先判断登录态，不要无脑弹窗**：如果返回 status=DONE / result.ok=true，或标签页 URL 在该厂商控制台域名下且不是 /login，说明我已经登录过，直接继续，不要弹登录确认；只有页面仍停在登录页/授权页时，才用 AskUserQuestion 给我一个明确选择（header 用「<厂商名>授权」，厂商名取提示词里的 vendor_id / rexyn_cloud_vendors 返回的 display_name，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」和「稍后再说」）。我选「已完成授权」→ 用 task.id 调 rexyn_cloud_task_advance，然后按下一条接管浏览器继续；我选「稍后再说」→ 停在当前步骤，不要重复开窗，也不要换别的方式。注意 rexyn_cloud_vendors 的 NEEDS_CREDENTIAL 只表示缺 API 密钥，不代表控制台没登录，两者不要混为一谈。
 - **一次只对一朵云**：本次要接管哪朵云以提示词里的 vendor_id 为准（没有就问我），标题、控制台域名、策略名、角色叫法都必须跟着这一朵走。不要把其它云的控制台域名、策略名或产品名当成本次的例子——那是串云，会直接做错对象。
@@ -162,7 +163,12 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
    - 例外：如果我已经在对话里直接给了 SecretId/SecretKey，用 rexyn_cloud_save_key 保存并探活，不要开控制台。
 1. 需求确认（拿到权限之后才问，且只问一次）：用 AskUserQuestion 一次性确认：地域；计算资源来源（新购按量 / 新购包年包月 / 使用已有实例）；实例规格与系统盘；预算上限；SSH 方式（已有私钥路径 / 新建密钥 / 密码）。
 2. 计算资源：先用 network/ensure 建好子网与安全组（或从 discover 选已有的），**记下 vpc_id / subnet_id / security_group_ids**；新购先 rexyn_cloud_quote 报价（可以不带网络，只算价）→ 把金额读给我确认 → rexyn_cloud_approve（审批卡片会在当前会话弹出，我点「批准并购买」即可，不要让我切页面）→ rexyn_cloud_buy。**buy 必须带 vpc_id、subnet_id、security_group_ids（及启动要装的 key_ids），且与报价时逐项一致**；缺参数会被 422 拒绝，按返回的 missing 补齐重试，不要改走裸调 RunInstances。使用已有实例走 rexyn_cloud_instances 查列表 → rexyn_cloud_adopt 接管。拿到机器后必须 rexyn_machine_probe 探活，探活失败时按返回里的 next_step 字段处理（安全组 22、公网 IP、SSH 用户）。
-3. 安装：用 rexyn_deploy_recipes 读取 kkrepo 的输入项 → rexyn_deploy_plan 生成计划（缺 SSH 私钥会停在 BLOCKED，把 next_steps 列表原样告诉我）→ 补齐后 rexyn_deploy_apply 执行，并用 rexyn_deploy_status 跟进步骤。
+3. 制品与安装（**fork 版必须用本地产物，不要拉官方镜像**）：
+   3.1 认源：先确认 kkRepo 仓库路径（默认 <当前工作区>/kkRepo；不确定就问一次）。产物约定是 dist/kkrepo-image.tar。
+       存在就直接用；不存在就用仓库里的 scripts/build-kkrepo-image.sh 现场构建——**构建前告诉我预计耗时并等我确认**，不要静默构建，也不要改用官方镜像兜底。
+   3.2 读数：rexyn_deploy_recipes 读 kkrepo 输入项，把 image_tar 填成该 tar 的**绝对路径**；image_tag 留空，让脚本从 docker load 输出解析真实标签。
+   3.3 计划与执行：rexyn_deploy_plan 生成计划（缺 SSH 私钥会停在 BLOCKED，把 next_steps 原样告诉我）→ 补齐后 rexyn_deploy_apply → 用 rexyn_deploy_status 跟进步骤。
+   3.4 任何一步返回权限不足，按【对话约定】就地补权后重试本步，**不要重新买机器、不要重建实例**。
 4. 收尾（**必须，且固定格式**）：
    4.1 **先入库**：部署成功后立刻调 rexyn_vault_record，origin 传 project:<项目id> 或 workspace:<当前工作区>，rel_path=credentials/app/kkrepo.json，kind=credential.app.login，purpose="kkRepo 登录凭据"，content={login_url, admin_user, admin_password, api_token, host}。四个值来自 summary_path；入库后保险箱是唯一长期副本，后面总结里引用路径即可。
    4.2 **再总结**：最后一条消息必须先给一个「部署完成总结」区块，四项缺一不可：
