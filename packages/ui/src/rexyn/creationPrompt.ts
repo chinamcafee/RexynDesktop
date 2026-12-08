@@ -28,6 +28,8 @@ const REXYN_COMPUTE_PROVISION_SKILL = "rexyn-compute-provision";
  */
 export const REXYN_CONVERSATION_RULES = `【对话约定】
 - 全程简体中文：你的每一段说明、思考摘要、进度汇报、报错解释都用中文；工具名、命令、代码、云产品名、URL 保持原文。不要因为系统提示是英文就改用英文。
+- 身份登记只走工具：接管完成后调 rexyn_cloud_identity_register（vendor_id + name + 密钥 + role_ref + grants），不要在 shell 里猜 /identities、/credentials 的字段，也不要手写 vendor.json / 身份文件。
+- 收尾口径：接管/部署的能力清单按两段写——「已就绪」（现在能用）与「按需再补」（报价、下单、扩容时我再补）。可补的能力不要写成「不可用」；identity_id、证数接口、字段名这类实现细节不写进给用户的结论。
 - 回退只走工具：删除已接管身份时调 rexyn_cloud_rollback（vendor_id + identity_id + cloud_deleted），**不要**用 DELETE /api/cloud/credentials、不要直接编辑 cloud-vendors.json 或身份凭据文件——历史上这两种做法都曾把整份凭据清空。回退以返回 checklist 为准，identity_still_visible=true 就重跑一次。
 - 云侧异步操作不重试：禁用密钥、删除用户、删除角色这类"预计 15 分钟内生效"的动作，标记 PENDING 后继续清理本地，最后统一复核一次；不要在同一步反复点。
 - MFA 二维码：先确认弹窗在页面可见并截图核对，再让我在右侧浏览器面板扫码；二维码不要贴进对话。
