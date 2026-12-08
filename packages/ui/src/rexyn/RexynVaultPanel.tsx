@@ -381,6 +381,21 @@ function originAbsolutePath(vaultRoot: string, origin: { kind: string; id: strin
   return vaultRoot ? `${vaultRoot}/${originRelativeRoot(origin)}` : "";
 }
 
+/** 外部引用条目：磁盘上没有 relPath 那个文件，数据在 externalPath 里。 */
+function externalReferenceLabel(entry: VaultEntry): string {
+  const rel = entry.relPath ?? "";
+  const match = /^credentials\/cloud\/([^-]+)-/.exec(rel);
+  return match ? `vendors.${match[1]}` : "外部引用";
+}
+
+function tildify(value: string): string {
+  const home = "/Users/";
+  if (!value.startsWith(home)) return value;
+  const rest = value.slice(home.length);
+  const slash = rest.indexOf("/");
+  return slash > 0 ? "~" + rest.slice(slash) : value;
+}
+
 function relativeTime(value?: string): string {
   if (!value) return "—";
   const ts = new Date(value).getTime();
@@ -2150,12 +2165,28 @@ function EntryTable(props: {
                 />
               </td>
               <td className={cn(TABLE_CELL, "px-2 py-1.5")}>
-                <div className="break-all font-mono text-[11px] text-foreground">
-                  {entry.relPath}
-                </div>
-                <div className="mt-0.5 line-clamp-1 text-[11px] text-foreground-subtle">
-                  {entry.purpose}
-                </div>
+                {entry.externalPath ? (
+                  <>
+                    <div className="break-all font-mono text-[11px] text-foreground">
+                      {tildify(entry.externalPath)}
+                    </div>
+                    <div className="mt-0.5 line-clamp-1 text-[11px] text-foreground-subtle">
+                      {entry.purpose}
+                    </div>
+                    <div className="mt-0.5 line-clamp-1 text-[10px] text-foreground-subtle/80">
+                      外部引用 · {externalReferenceLabel(entry)} · 索引 {entry.relPath}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="break-all font-mono text-[11px] text-foreground">
+                      {entry.relPath}
+                    </div>
+                    <div className="mt-0.5 line-clamp-1 text-[11px] text-foreground-subtle">
+                      {entry.purpose}
+                    </div>
+                  </>
+                )}
               </td>
               <td className={cn(TABLE_CELL, "whitespace-nowrap px-2 py-1.5")}>
                 <span className="flex flex-col gap-0.5">
@@ -2312,8 +2343,21 @@ function EntryDialog(props: {
               </span>
             ) : null}
           </dd>
-          <dt className="text-foreground-subtle">路径</dt>
+          <dt className="text-foreground-subtle">
+            {entry.externalPath ? "索引路径" : "路径"}
+          </dt>
           <dd className="col-span-2 break-all font-mono text-[11px]">{entry.relPath}</dd>
+          {entry.externalPath ? (
+            <>
+              <dt className="text-foreground-subtle">实际位置</dt>
+              <dd className="col-span-2 break-all font-mono text-[11px]">
+                {tildify(entry.externalPath)}
+                <span className="ml-2 text-[10px] text-foreground-subtle">
+                  （{externalReferenceLabel(entry)}：多个厂商共用同一个凭据文件）
+                </span>
+              </dd>
+            </>
+          ) : null}
           <dt className="text-foreground-subtle">类型</dt>
           <dd className="col-span-2">{kindLabel(entry.kind)}</dd>
           <dt className="text-foreground-subtle">敏感度</dt>
