@@ -251,6 +251,11 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   handleOpenRexynWorkbench: () => void;
   rexynActive: boolean;
   activeRexynProjectId: string;
+  /**
+   * 刚选了「新建部署项目」的模板、但项目还没创建时的类型。
+   * 只影响输入框旁的口径（显示"新建 · kkRepo 制品源 / 待创建"），不参与执行。
+   */
+  pendingRexynTemplate?: "k3s" | "kkrepo" | "blank";
   onSelectRexynProject: (project: import("@/rexyn/RexynProjectSections.js").DeploymentProject) => void;
   /** 切换部署项目并开一个绑定该项目 workspace 的新会话（不跳转到 RexynOps）。 */
   onStartRexynProjectSession: (

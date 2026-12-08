@@ -38,6 +38,8 @@ import type { DeploymentProject } from "./useDeploymentProjects.js";
 export function RexynProjectComposerMenu(props: {
   projects: DeploymentProject[];
   activeProjectId?: string;
+  /** 刚选了"新建部署项目"的模板、但项目还没被创建时的类型。 */
+  pendingTemplate?: "k3s" | "kkrepo" | "blank";
   loading?: boolean;
   error?: string;
   disabled?: boolean;
@@ -51,6 +53,16 @@ export function RexynProjectComposerMenu(props: {
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<"list" | "template">("list");
   const active = props.projects.find((project) => project.id === props.activeProjectId);
+  // 选完模板到项目真正创建之间有一个空档：此时 activeProjectId 为空，
+  // 若只看它就会退回"独立会话"，让人以为刚才的选择没生效。
+  const pendingLabel =
+    props.pendingTemplate === "kkrepo"
+      ? "kkRepo 制品源"
+      : props.pendingTemplate === "k3s"
+        ? "K3s 集群"
+        : props.pendingTemplate === "blank"
+          ? "应用部署"
+          : "";
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return props.projects;
@@ -78,19 +90,29 @@ export function RexynProjectComposerMenu(props: {
           title={
             active
               ? `${active.name} · ${active.environment.toUpperCase()}；点此切换项目或新建`
-              : "当前是独立会话：产物不写入任何项目；点此绑定部署项目或新建"
+              : pendingLabel
+                ? `正在新建${pendingLabel}：项目还没创建，Agent 会在对话里问名称与环境；点此可改为其它项目或独立会话`
+                : "当前是独立会话：产物不写入任何项目；点此绑定部署项目或新建"
           }
           className="h-7 max-w-[16rem] min-w-0 gap-1.5 rounded-full pr-2 pl-2.5 text-ui-base/relaxed"
         >
           {active ? (
             <Boxes className="size-4 shrink-0 text-foreground-subtle" />
+          ) : pendingLabel ? (
+            <LayoutTemplate className="size-4 shrink-0 text-foreground-subtle" />
           ) : (
             <MessagesSquare className="size-4 shrink-0 text-foreground-subtle" />
           )}
-          <span className="block max-w-full truncate">{active ? active.name : "独立会话"}</span>
+          <span className="block max-w-full truncate">
+            {active ? active.name : pendingLabel ? `新建 · ${pendingLabel}` : "独立会话"}
+          </span>
           {active ? (
             <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] tracking-wide text-foreground-subtle uppercase">
               {active.environment}
+            </span>
+          ) : pendingLabel ? (
+            <span className="shrink-0 rounded-full border border-dashed border-border px-1.5 text-[10px] text-foreground-subtle">
+              待创建
             </span>
           ) : null}
           <ChevronDownIcon className="size-3.5 shrink-0 text-foreground-subtle" />

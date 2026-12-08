@@ -330,6 +330,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleOpenRexynWorkbench,
   rexynActive,
   activeRexynProjectId,
+  pendingRexynTemplate,
   onSelectRexynProject,
   onStartRexynProjectSession,
   onChooseRexynBackupDir,
@@ -1956,6 +1957,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
         <RexynProjectComposerMenu
           projects={deployment.projects}
           activeProjectId={activeRexynProjectId}
+          pendingTemplate={pendingRexynTemplate}
           loading={deployment.projects.length === 0}
           error={deployment.error}
           onSelectProject={onStartRexynProjectSession}
@@ -1969,6 +1971,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       deployment.projects,
       deployment.error,
       activeRexynProjectId,
+      pendingRexynTemplate,
       onStartRexynProjectSession,
       onCreateRexynProject,
       onStartRexynScratch,

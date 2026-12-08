@@ -922,6 +922,13 @@ export function App({
   useTestActions(testActions);
   const [workspaceMainView, setWorkspaceMainView] = useState<WorkspaceMainView>("rexyn");
   const [activeRexynProjectId, setActiveRexynProjectId] = useState<string>("");
+  // 选了"新建部署项目"的模板后、项目还没创建前的类型；只用于输入框旁的口径，
+  // 不参与执行。项目一旦绑定就清空，避免出现"两个归属"的说法。
+  const [pendingRexynTemplate, setPendingRexynTemplate] = useState<"k3s" | "kkrepo" | "blank" | "">("");
+  // 项目一旦落到当前会话（Agent 创建后按 workspace 精确匹配），"待创建"就该让位给真名。
+  useEffect(() => {
+    if (activeRexynProjectId) setPendingRexynTemplate("");
+  }, [activeRexynProjectId]);
   const [activeRexynProjectWorkspace, setActiveRexynProjectWorkspace] = useState<string>("");
   // Which RexynOps tab a sidebar entry asked for. Empty means the page's default.
   const [openAutomationId, setOpenAutomationId] = useState<string | null>(null);
@@ -998,6 +1005,7 @@ export function App({
   const handleSelectRexynProject = useCallback(
     (project: { id: string; name: string; workspace_path?: string }) => {
       setActiveRexynProjectId(project.id);
+      setPendingRexynTemplate("");
       setActiveRexynProjectWorkspace(project.workspace_path ?? "");
       setWorkspaceMainView("rexyn");
     },
@@ -1146,6 +1154,7 @@ export function App({
    */
   const handleStartRexynScratch = useCallback(() => {
     setActiveRexynProjectId("");
+    setPendingRexynTemplate("");
     setActiveRexynProjectWorkspace("");
     handleStartRexynVibe(
       "这是一个独立会话（scratch）：不创建部署项目、不采购云资源。用本机或已有机器做一次性验证或本地 Demo，产物默认未归属，之后可以收编到项目。先问我这次要验证什么，再用选项卡片确认范围。",
@@ -1163,6 +1172,7 @@ export function App({
    */
   const handleCreateRexynProject = useCallback(
     (template: "k3s" | "kkrepo" | "blank") => {
+      setPendingRexynTemplate(template);
       if (template === "kkrepo") {
         handleDeployRexynKkRepo();
         return;
@@ -1720,6 +1730,7 @@ export function App({
             handleOpenRexynOps={handleOpenRexynOps}
             rexynActive={workspaceMainView === "rexyn"}
             activeRexynProjectId={activeRexynProjectId}
+            pendingRexynTemplate={pendingRexynTemplate || undefined}
             onSelectRexynProject={handleSelectRexynProject}
             onStartRexynProjectSession={handleStartRexynProjectSession}
             onChooseRexynBackupDir={handleChooseRexynBackupDir}
