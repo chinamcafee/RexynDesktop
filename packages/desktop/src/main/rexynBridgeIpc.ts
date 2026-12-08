@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain, net, shell } from "electron";
+import fs from "node:fs";
 import path from "node:path";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { drainPendingConsoleOpens } from "./rexynConsoleExecutor.js";
@@ -178,6 +179,21 @@ export function registerRexynShellIpc(): void {
       return { ok: false, error: "需要一个绝对路径" };
     }
     try {
+      // 目录 → 直接打开；文件 → 在父目录里高亮。
+      // 文件不在时退到父目录：外部引用（bridge/credentials/...）会随版本迁移失效，
+      // 此时"打开所在目录"比"报错什么都不发生"有用。
+      if (!fs.existsSync(raw)) {
+        const parent = path.dirname(raw);
+        if (fs.existsSync(parent)) {
+          const failure = await shell.openPath(parent);
+          return failure ? { ok: false, error: failure } : { ok: true, revealed: "parent" };
+        }
+        return { ok: false, error: "文件所在目录不存在" };
+      }
+      if (fs.statSync(raw).isDirectory()) {
+        const failure = await shell.openPath(raw);
+        return failure ? { ok: false, error: failure } : { ok: true };
+      }
       shell.showItemInFolder(raw);
       return { ok: true };
     } catch (error) {

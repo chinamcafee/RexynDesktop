@@ -708,7 +708,11 @@ export function RexynVaultPage(): ReactElement {
   );
 
   const reveal = useCallback(async (target: string) => {
-    if (!target) return;
+    // 目录还没就绪时给一句能读懂的话，而不是让它变成"需要一个绝对路径"。
+    if (!target) {
+      setError("目录尚未就绪：等保险箱概览加载完再试一次");
+      return;
+    }
     const result = await window.rexyn?.revealPath?.(target);
     if (result && !result.ok) setError(result.error || "无法在文件管理器中显示这个文件");
   }, []);
@@ -2200,7 +2204,8 @@ function EntryTable(props: {
                   className="rounded p-1 text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                   onClick={(event) => {
                     event.stopPropagation();
-                    props.onReveal(entryAbsolutePath(props.vaultRoot, entry));
+                    const target = entryAbsolutePath(props.vaultRoot, entry);
+                    if (target) props.onReveal(target);
                   }}
                 >
                   <FolderOpen className="size-3.5" />
