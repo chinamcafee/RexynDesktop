@@ -28,6 +28,9 @@ const REXYN_COMPUTE_PROVISION_SKILL = "rexyn-compute-provision";
  */
 export const REXYN_CONVERSATION_RULES = `【对话约定】
 - 全程简体中文：你的每一段说明、思考摘要、进度汇报、报错解释都用中文；工具名、命令、代码、云产品名、URL 保持原文。不要因为系统提示是英文就改用英文。
+- 回退只走工具：删除已接管身份时调 rexyn_cloud_rollback（vendor_id + identity_id + cloud_deleted），**不要**用 DELETE /api/cloud/credentials、不要直接编辑 cloud-vendors.json 或身份凭据文件——历史上这两种做法都曾把整份凭据清空。回退以返回 checklist 为准，identity_still_visible=true 就重跑一次。
+- 云侧异步操作不重试：禁用密钥、删除用户、删除角色这类"预计 15 分钟内生效"的动作，标记 PENDING 后继续清理本地，最后统一复核一次；不要在同一步反复点。
+- MFA 二维码：先确认弹窗在页面可见并截图核对，再让我在右侧浏览器面板扫码；二维码不要贴进对话。
 - 权限不足就地补，不另起会话：任何工具返回 PERMISSION_DENIED / UnauthorizedOperation / Forbidden / “权限不足”时，**当前会话**调 rexyn_cloud_grant（vendor_id，必要时带 capability）拿缺口与步骤 → 用 Browser Use 在右侧控制台按步骤补 → rexyn_cloud_grants_sync 写回 → 重试刚才失败的操作。不要让我新开会话，也不要跳过失败去重建资源；补权只加缺口里的动作，不要顺带授予账号级策略。
 - 先权限、后调研：这条链路只依赖工具返回。缺云权限时第一件事是把控制台打开给我，不要先读仓库、列目录、翻历史会话或核对工具清单；这些前置工作在我登录之前一律不做。
 - 控制台授权（固定流程，所有 Rexyn 会话共用）：需要登录或授权云控制台时，先调 rexyn_cloud_attach_console。桌面会把控制台开在右侧「浏览器」面板，并返回 task.id；不要自己开新窗口、外部浏览器，也不要用纯文本问我要不要登录。**先判断登录态，不要无脑弹窗**：如果返回 status=DONE / result.ok=true，或标签页 URL 在该厂商控制台域名下且不是 /login，说明我已经登录过，直接继续，不要弹登录确认；只有页面仍停在登录页/授权页时，才用 AskUserQuestion 给我一个明确选择（header 用「<厂商名>授权」，厂商名取提示词里的 vendor_id / rexyn_cloud_vendors 返回的 display_name，问题写清“请在右侧浏览器面板完成登录并授权”，选项固定为「已完成授权」和「稍后再说」）。我选「已完成授权」→ 用 task.id 调 rexyn_cloud_task_advance，然后按下一条接管浏览器继续；我选「稍后再说」→ 停在当前步骤，不要重复开窗，也不要换别的方式。注意 rexyn_cloud_vendors 的 NEEDS_CREDENTIAL 只表示缺 API 密钥，不代表控制台没登录，两者不要混为一谈。
