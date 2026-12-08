@@ -157,12 +157,14 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 按下面顺序执行，遇到付费步骤必须先报金额并等我确认：
 
 0. 云权限（放在第一位，做完这一步才做别的）：调 rexyn_cloud_vendors 看腾讯云状态。
-   - status=READY：已有可用密钥，直接进第 1 步。
+   - status=READY 且该云只有一个身份：已有可用密钥，直接进第 1 步（无需问身份）。
+   - status=READY 且有多个身份：**不要默认用第一个**。进第 1 步问完环境后，调 rexyn_cloud_identities 列出候选（未绑定项目优先、其次与目标环境一致、再看缺口数），用 AskUserQuestion 让我选一个，再调 rexyn_cloud_use_identity 探活；选定后本会话所有云操作都带同一个 identity_id，不要中途换。
    - 其它任何状态（注意 NEEDS_CREDENTIAL 只表示缺 API 密钥，不代表控制台没登录）：按【对话约定】里的固定流程调 rexyn_cloud_attach_console（vendor_id=tencent）。**先看返回再决定是否打扰我**：如果 status=DONE / result.ok=true，说明桌面已检测到控制台处于登录态，直接进第 1 步，不要弹登录确认；只有返回 AWAITING_OPERATOR（页面确实停在登录页/授权页）才用 AskUserQuestion 让我确认。我选「已完成授权」后，用 task.id 调 rexyn_cloud_task_advance，再进第 1 步；我选「稍后再说」就停在这里，不要问规格、不要读代码、不要试探其它工具。
    - 登录后如果账号里还没有 API 密钥：不要让我去创建。按【对话约定】用 $control-browser 接管右侧已登录的标签页，打开 https://console.cloud.tencent.com/cam/capi，点「新建密钥」。**如果弹出「创建主账号 API 密钥」风险提示，必须点「可切换使用子账号密钥」，绝不勾选风险确认、绝不点「仍要创建主账号密钥」**；先创建或选择一个子账号（如 rexyn-ops）、只授予 CVM/VPC/安全组等最小权限，**并同时附加 cam-policy 返回的 finance_policies（腾讯云为 QcloudCVMFinanceAccess）**——漏了它下单会报 UnauthorizedOperation「您没有支付权限」，再为它创建 API 密钥。读取 SecretId/SecretKey 后立刻调 rexyn_cloud_save_key 保存并探活。SecretKey 只在保存时使用，不要在对话、思考摘要、总结或文件里回显。若出现图片选择/点选文字/滑块人机验证，先按【对话约定】自己截图识别并点选，最多 2 次；两次都失败才用 AskUserQuestion 让我完成。若页面要求 MFA、短信/邮箱验证码或主账号密码，用 AskUserQuestion 只让我完成这一步，完成后你继续接管。只有子账号密钥遇到无法通过授权解决的账号级限制、且我明确同意时，才允许创建主账号密钥。
    - 例外：如果我已经在对话里直接给了 SecretId/SecretKey，用 rexyn_cloud_save_key 保存并探活，不要开控制台。
-1. 需求确认（拿到权限之后才问，且只问一次）：用 AskUserQuestion 一次性确认：地域；计算资源来源（新购按量 / 新购包年包月 / 使用已有实例）；实例规格与系统盘；预算上限；SSH 方式（已有私钥路径 / 新建密钥 / 密码）。
-2. 计算资源：先用 network/ensure 建好子网与安全组（或从 discover 选已有的），**记下 vpc_id / subnet_id / security_group_ids**；新购先 rexyn_cloud_quote 报价（可以不带网络，只算价）→ 把金额读给我确认 → rexyn_cloud_approve（审批卡片会在当前会话弹出，我点「批准并购买」即可，不要让我切页面）→ rexyn_cloud_buy。**buy 必须带 vpc_id、subnet_id、security_group_ids（及启动要装的 key_ids），且与报价时逐项一致**；缺参数会被 422 拒绝，按返回的 missing 补齐重试，不要改走裸调 RunInstances。使用已有实例走 rexyn_cloud_instances 查列表 → rexyn_cloud_adopt 接管。拿到机器后必须 rexyn_machine_probe 探活，探活失败时按返回里的 next_step 字段处理（安全组 22、公网 IP、SSH 用户）。
+1. 需求确认（拿到权限之后才问，且只问一次）：用 AskUserQuestion 一次性确认：地域；**目标环境（dev/test/staging/prod）**；计算资源来源（新购按量 / 新购包年包月 / 使用已有实例）；实例规格与系统盘；预算上限；SSH 方式（已有私钥路径 / 新建密钥 / 密码）。
+   问完环境后若存在多个身份，按第 0 步的方式让我选身份（这一步只做一次，选定后不再重复问）。
+2. 计算资源（本步所有云调用都要带第 0/1 步选定的 identity_id 与 environment）：先用 network/ensure 建好子网与安全组（或从 discover 选已有的），**记下 vpc_id / subnet_id / security_group_ids**；新购先 rexyn_cloud_quote 报价（可以不带网络，只算价）→ 把金额读给我确认 → rexyn_cloud_approve（审批卡片会在当前会话弹出，我点「批准并购买」即可，不要让我切页面）→ rexyn_cloud_buy。**buy 必须带 vpc_id、subnet_id、security_group_ids（及启动要装的 key_ids），且与报价时逐项一致**；缺参数会被 422 拒绝，按返回的 missing 补齐重试，不要改走裸调 RunInstances。使用已有实例走 rexyn_cloud_instances 查列表 → rexyn_cloud_adopt 接管。拿到机器后必须 rexyn_machine_probe 探活，探活失败时按返回里的 next_step 字段处理（安全组 22、公网 IP、SSH 用户）。
 3. 制品与安装（**fork 版必须用本地产物，不要拉官方镜像**）：
    3.1 认源：先确认 kkRepo 仓库路径（默认 <当前工作区>/kkRepo；不确定就问一次）。产物约定是 dist/kkrepo-image.tar。
        存在就直接用；不存在就用仓库里的 scripts/build-kkrepo-image.sh 现场构建——**构建前告诉我预计耗时并等我确认**，不要静默构建，也不要改用官方镜像兜底。
