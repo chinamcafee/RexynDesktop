@@ -163,7 +163,8 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
 按下面顺序执行，遇到付费步骤必须先报金额并等我确认：
 
-0. 云权限（放在第一位，做完这一步才做别的）：调 rexyn_cloud_vendors 看腾讯云状态。
+0. 建项目（最先做，做完会话才有归属）：用 AskUserQuestion 一次问「项目名」与「目标环境（dev/test/staging/prod）」，然后调 RexynProjectCreate（name、application_name 用项目名、environment、provider=tencent；profile 省略）创建 standard 项目，记下 project_id 与 workspace_path，后续产物与凭据都归到它名下。不要用 Bash 直接 POST /projects，也不要自己编项目名。确认过的环境在第 1 步复用，不要再问第二遍。
+0.1 云权限（放在第一位，做完这一步才做别的）：调 rexyn_cloud_vendors 看腾讯云状态。
    - status=READY 且该云只有一个身份：已有可用密钥，直接进第 1 步（无需问身份）。
    - status=READY 且有多个身份：**不要默认用第一个**。进第 1 步问完环境后，调 rexyn_cloud_identities 列出候选（未绑定项目优先、其次与目标环境一致、再看缺口数），用 AskUserQuestion 让我选一个，再调 rexyn_cloud_use_identity 探活；选定后本会话所有云操作都带同一个 identity_id，不要中途换。
    - 其它任何状态（注意 NEEDS_CREDENTIAL 只表示缺 API 密钥，不代表控制台没登录）：按【对话约定】里的固定流程调 rexyn_cloud_attach_console（vendor_id=tencent）。**先看返回再决定是否打扰我**：如果 status=DONE / result.ok=true，说明桌面已检测到控制台处于登录态，直接进第 1 步，不要弹登录确认；只有返回 AWAITING_OPERATOR（页面确实停在登录页/授权页）才用 AskUserQuestion 让我确认。我选「已完成授权」后，用 task.id 调 rexyn_cloud_task_advance，再进第 1 步；我选「稍后再说」就停在这里，不要问规格、不要读代码、不要试探其它工具。

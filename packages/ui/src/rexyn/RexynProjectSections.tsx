@@ -278,7 +278,7 @@ export function RexynProjectSections({
 
       {projects.length === 0 && !error ? (
         <div className="rounded-lg border border-dashed border-border px-3 py-4 text-xs leading-relaxed text-foreground-subtle">
-          还没有部署项目。创建后，它的会话会聚合在这里。
+          还没有部署项目。选好模板发送第一句话后，Agent 会先创建项目，会话与产物才归到这里。
         </div>
       ) : null}
 
