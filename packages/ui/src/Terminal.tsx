@@ -1,4 +1,4 @@
-import { Bot, EyeOff, Lock, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { Bot, EyeOff, Lock, Plus, RotateCcw, TerminalSquare, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IServiceAccessor } from "@zcode/services";
 import { TID_TERMINAL, TID_TERMINAL_CLOSE_BUTTON } from "@zcode/shared/test-ids";
@@ -100,6 +100,12 @@ export function Terminal({
   const [hiddenMirrorKeys, setHiddenMirrorKeys] = useState<string[]>([]);
   const [dismissedMirrorKeys, setDismissedMirrorKeys] = useState<string[]>([]);
   const [showHiddenMirrors, setShowHiddenMirrors] = useState(false);
+  const [panelCategory, setPanelCategory] = useState<"terminal" | "ai">("terminal");
+  const [panelWidth, setPanelWidth] = useState(() => {
+    const stored = Number(window.localStorage?.getItem("rexyn.terminal.panelWidth"));
+    return Number.isFinite(stored) && stored >= 180 && stored <= 360 ? stored : 224;
+  });
+  const resizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const requestConfirmation = useConfirmDialog();
 
   useEffect(() => {
@@ -186,6 +192,7 @@ export function Terminal({
   }, []);
 
   const handleCreateSession = useCallback(() => {
+    setPanelCategory("terminal");
     setPanelState((current) => {
       const ensured = ensureWorkspaceTerminalState(current, {
         workspaceKey,
@@ -333,6 +340,34 @@ export function Terminal({
     (group) => hiddenMirrorKeys.includes(group.key) && !dismissedMirrorKeys.includes(group.key),
   );
   const activeMirrorGroup = visibleMirrorHosts.find((group) => group.key === activeMirrorKey) ?? null;
+
+  useEffect(() => {
+    try { window.localStorage?.setItem("rexyn.terminal.panelWidth", String(panelWidth)); } catch { /* ignore */ }
+  }, [panelWidth]);
+  useEffect(() => {
+    if (panelCategory === "ai" && visibleMirrorHosts.length === 0 && hiddenMirrorHosts.length === 0) {
+      setPanelCategory("terminal");
+    }
+  }, [hiddenMirrorHosts.length, panelCategory, visibleMirrorHosts.length]);
+
+  // 拖拽左边缘调整列表区宽度：限死 180–360，避免拖没或占满。
+  const beginPanelResize = useCallback((event: React.PointerEvent) => {
+    event.preventDefault();
+    resizeRef.current = { startX: event.clientX, startWidth: panelWidth };
+    const move = (moveEvent: PointerEvent) => {
+      const state = resizeRef.current;
+      if (!state) return;
+      const next = state.startWidth - (moveEvent.clientX - state.startX);
+      setPanelWidth(Math.min(360, Math.max(180, next)));
+    };
+    const stop = () => {
+      resizeRef.current = null;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  }, [panelWidth]);
 
   const hideMirrorGroup = useCallback((key: string) => {
     setHiddenMirrorKeys((current) => (current.includes(key) ? current : [...current, key]));
@@ -489,104 +524,133 @@ export function Terminal({
             ))}
           </div>
 
-          <aside className="flex w-56 shrink-0 flex-col overflow-hidden rounded-md border border-border/60 bg-muted/20">
-            <TabsList
-              className="flex h-full min-h-0 w-full flex-col items-stretch gap-0.5 overflow-y-auto p-1"
-            >
-              <div className="flex items-center gap-1 px-1.5 pb-1 pt-1.5 text-ui-sm font-medium text-foreground-subtle">
-                <Bot className="h-3.5 w-3.5" />
-                <span>{intl.formatMessage({ id: "terminal.mirror.group.ai" })}</span>
-                <span className="rounded-full bg-background px-1.5 text-[11px] text-foreground-subtle">
-                  {visibleMirrorHosts.length}
-                </span>
-                {hiddenMirrorHosts.length > 0 ? (
-                  <button
-                    type="button"
-                    className="ml-auto flex items-center gap-1 rounded px-1 text-[11px] text-foreground-subtle hover:text-foreground"
-                    onClick={() => setShowHiddenMirrors((value) => !value)}
-                  >
-                    <EyeOff className="h-3 w-3" />
-                    {hiddenMirrorHosts.length}
-                  </button>
-                ) : null}
-              </div>
-              {showHiddenMirrors && hiddenMirrorHosts.length > 0 ? (
-                <div className="mb-1 rounded border border-border/60 bg-background p-1">
-                  {hiddenMirrorHosts.map((group) => (
-                    <button
-                      key={`restore:${group.key}`}
-                      type="button"
-                      className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-ui-sm text-foreground-subtle hover:bg-accent hover:text-foreground"
-                      onClick={() => restoreMirrorGroup(group.key)}
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span className="truncate">{group.host}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              {visibleMirrorHosts.map((group) => (
-                <TabsTrigger
-                  key={`mirror:${group.key}`}
-                  value={`mirror:${group.key}`}
-                  className="group/mirror relative flex w-full items-center gap-1.5 rounded-sm border-l-2 border-transparent px-1.5 py-1 text-left text-ui-sm text-foreground-subtle transition-colors hover:bg-accent/50 hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-accent data-[state=active]:font-medium data-[state=active]:text-foreground"
-                  title={group.commands.at(-1)?.command ?? group.host}
+          <aside
+            className="relative flex shrink-0 flex-col overflow-hidden rounded-md border border-border/60 bg-muted/20"
+            style={{ width: panelWidth }}
+          >
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={intl.formatMessage({ id: "terminal.panel.resize" })}
+              className="absolute left-0 top-0 z-10 h-full w-1.5 cursor-col-resize select-none bg-transparent transition-colors hover:bg-primary/40"
+              onPointerDown={beginPanelResize}
+            />
+            <div className="flex shrink-0 items-center gap-1 border-b border-border/60 p-1">
+              {(
+                [
+                  ["terminal", `${intl.formatMessage({ id: "terminal.mirror.group.terminal" })}`, currentSessions.length],
+                  ["ai", `${intl.formatMessage({ id: "terminal.mirror.group.ai" })}`, visibleMirrorHosts.length],
+                ] as const
+              ).map(([key, label, count]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setPanelCategory(key)}
+                  className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-sm px-2 py-1 text-ui-sm transition-colors ${
+                    panelCategory === key
+                      ? "bg-background font-medium text-foreground shadow-sm"
+                      : "text-foreground-subtle hover:bg-background/60 hover:text-foreground"
+                  }`}
                 >
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      group.running ? "animate-pulse bg-amber-500" : "bg-emerald-500"
-                    }`}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{group.host}</span>
-                  <span className="shrink-0 text-[11px] text-foreground-subtle">{group.commands.length}</span>
-                  <span
-                    role="button"
-                    tabIndex={-1}
-                    aria-label={intl.formatMessage({ id: "terminal.mirror.close" }, { host: group.host })}
-                    className="ml-0.5 shrink-0 rounded p-0.5 opacity-0 hover:bg-background group-hover/mirror:opacity-100"
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void closeMirrorGroup(group);
-                    }}
-                  >
-                    {group.running ? <EyeOff className="h-3 w-3" /> : <Trash2 className="h-3 w-3" />}
-                  </span>
-                </TabsTrigger>
+                  {key === "ai" ? <Bot className="h-3.5 w-3.5 shrink-0" /> : <TerminalSquare className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="truncate">{label}</span>
+                  <span className="rounded-full bg-muted px-1.5 text-[11px] text-foreground-subtle">{count}</span>
+                </button>
               ))}
+            </div>
 
-              <div className="mt-1 flex items-center gap-1 border-t border-border/60 px-1.5 pb-1 pt-2 text-ui-sm font-medium text-foreground-subtle">
-                <span>{intl.formatMessage({ id: "terminal.mirror.group.terminal" })}</span>
-                <span className="rounded-full bg-background px-1.5 text-[11px]">{currentSessions.length}</span>
-              </div>
-              {currentSessions.map((session) => {
-                const projectName =
-                  getPathLeaf(session.cwd ?? "") || intl.formatMessage({ id: "terminal.title" });
-                const title = formatTerminalTabTitle(projectName, session.index);
-                return (
-                  <TabsTrigger
-                    key={session.id}
-                    value={session.id}
-                    className="group/native relative flex w-full items-center gap-1.5 rounded-sm border-l-2 border-transparent px-1.5 py-1 text-left text-ui-sm text-foreground-subtle transition-colors hover:bg-accent/50 hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-accent data-[state=active]:font-medium data-[state=active]:text-foreground"
-                    title={title}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{title}</span>
-                    <span
-                      role="button"
-                      tabIndex={-1}
-                      aria-label={intl.formatMessage({ id: "terminal.closeTab" }, { title })}
-                      className="shrink-0 rounded p-0.5 opacity-0 hover:bg-background group-hover/native:opacity-100"
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleCloseSession(session.id);
-                      }}
+            <TabsList className="flex h-full min-h-0 w-full flex-col items-stretch gap-0.5 overflow-y-auto p-1">
+              {panelCategory === "ai" ? (
+                <>
+                  {hiddenMirrorHosts.length > 0 ? (
+                    <button
+                      type="button"
+                      className="flex items-center gap-1.5 rounded px-1.5 py-1 text-left text-ui-sm text-foreground-subtle hover:bg-accent/60 hover:text-foreground"
+                      onClick={() => setShowHiddenMirrors((value) => !value)}
                     >
-                      <X className="h-3 w-3" />
-                    </span>
-                  </TabsTrigger>
-                );
-              })}
+                      <EyeOff className="h-3 w-3" />
+                      <span>{intl.formatMessage({ id: "terminal.mirror.hidden" }, { count: hiddenMirrorHosts.length })}</span>
+                    </button>
+                  ) : null}
+                  {showHiddenMirrors
+                    ? hiddenMirrorHosts.map((group) => (
+                        <button
+                          key={`restore:${group.key}`}
+                          type="button"
+                          className="flex items-center gap-1.5 rounded px-1.5 py-1 pl-4 text-left text-ui-sm text-foreground-subtle hover:bg-accent hover:text-foreground"
+                          onClick={() => restoreMirrorGroup(group.key)}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span className="truncate">{group.host}</span>
+                        </button>
+                      ))
+                    : null}
+                  {visibleMirrorHosts.map((group) => (
+                    <TabsTrigger
+                      key={`mirror:${group.key}`}
+                      value={`mirror:${group.key}`}
+                      className="group/mirror relative flex w-full items-center gap-1.5 rounded-sm border-l-2 border-transparent px-1.5 py-1 text-left text-ui-sm text-foreground-subtle transition-colors hover:bg-accent/50 hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-accent data-[state=active]:font-medium data-[state=active]:text-foreground"
+                      title={group.commands.at(-1)?.command ?? group.host}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          group.running ? "animate-pulse bg-amber-500" : "bg-emerald-500"
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{group.host}</span>
+                      <span className="shrink-0 text-[11px] text-foreground-subtle">{group.commands.length}</span>
+                      <span
+                        role="button"
+                        tabIndex={-1}
+                        aria-label={intl.formatMessage({ id: "terminal.mirror.close" }, { host: group.host })}
+                        className="ml-0.5 shrink-0 rounded p-0.5 opacity-0 hover:bg-background group-hover/mirror:opacity-100"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void closeMirrorGroup(group);
+                        }}
+                      >
+                        {group.running ? <EyeOff className="h-3 w-3" /> : <Trash2 className="h-3 w-3" />}
+                      </span>
+                    </TabsTrigger>
+                  ))}
+                  {visibleMirrorHosts.length === 0 && hiddenMirrorHosts.length === 0 ? (
+                    <div className="px-2 py-3 text-ui-sm text-foreground-subtle">
+                      {intl.formatMessage({ id: "terminal.mirror.empty" })}
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                currentSessions.map((session) => {
+                  const projectName =
+                    getPathLeaf(session.cwd ?? "") || intl.formatMessage({ id: "terminal.title" });
+                  const title = formatTerminalTabTitle(projectName, session.index);
+                  return (
+                    <TabsTrigger
+                      key={session.id}
+                      value={session.id}
+                      className="group/native relative flex w-full items-center gap-1.5 rounded-sm border-l-2 border-transparent px-1.5 py-1 text-left text-ui-sm text-foreground-subtle transition-colors hover:bg-accent/50 hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-accent data-[state=active]:font-medium data-[state=active]:text-foreground"
+                      title={title}
+                    >
+                      <TerminalSquare className="h-3.5 w-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">{title}</span>
+                      <span
+                        role="button"
+                        tabIndex={-1}
+                        aria-label={intl.formatMessage({ id: "terminal.closeTab" }, { title })}
+                        className="shrink-0 rounded p-0.5 opacity-0 hover:bg-background group-hover/native:opacity-100"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleCloseSession(session.id);
+                        }}
+                      >
+                        <X className="h-3 w-3" />
+                      </span>
+                    </TabsTrigger>
+                  );
+                })
+              )}
             </TabsList>
           </aside>
         </div>
