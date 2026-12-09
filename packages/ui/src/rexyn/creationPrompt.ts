@@ -183,9 +183,10 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
    3.3 计划与执行：rexyn_deploy_plan 生成计划（缺 SSH 私钥会停在 BLOCKED，把 next_steps 原样告诉我）→ 补齐后 rexyn_deploy_apply → 用 rexyn_deploy_status 跟进步骤。
    3.4 任何一步返回权限不足，按【对话约定】就地补权后重试本步，**不要重新买机器、不要重建实例**。
 4. 收尾（**必须，且固定格式**）：
-   4.1 **先入库**：部署成功后立刻调 rexyn_vault_record，origin 传 project:<项目id> 或 workspace:<当前工作区>，rel_path=credentials/app/kkrepo.json，kind=credential.app.login，purpose="kkRepo 登录凭据"，content={login_url, admin_user, admin_password, api_token, host}。四个值来自 summary_path；入库后保险箱是唯一长期副本，后面总结里引用路径即可。
+   4.1 **先入库**：部署成功后立刻调 rexyn_vault_record，origin 传 project:<项目id> 或 workspace:<当前工作区>，rel_path=credentials/app/kkrepo.json，kind=credential.app.login，purpose="kkRepo 登录凭据"，content={public_url, internal_url, admin_user, admin_password, api_token, host, internal_host}。其中 public_url 供你在浏览器访问，internal_url 供同 VPC 的 k3s 集群拉制品；internal_host 取机器内网 IP（metadata 或 hostname -I），缺失时要回机器补查，不要留空。入库后保险箱是唯一长期副本。
    4.2 **再总结**：最后一条消息必须先给一个「部署完成总结」区块，四项缺一不可：
-   - 登录地址：http://<endpoint>（可点击）
+   - 公网地址：http://<endpoint>（可点击）
+   - 内网地址：http://<internal_url>（同 VPC 的 k3s 用这个拉制品）
    - 用户名：<admin_user>
    - 密码：<admin_password>
    - API Token：<admin_token>

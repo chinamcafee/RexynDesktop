@@ -2334,23 +2334,32 @@ function EntryDialog(props: {
 
         <dl className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-xs">
           <dt className="text-foreground-subtle">归属</dt>
-          <dd className="col-span-2">
-            {ORIGIN_KIND_LABEL[entry.originKind] ?? entry.originKind} ·{" "}
-            {entry.originName || entry.originId}
+          {/* 路径可能很长（项目工作区 + prj id），必须单独一行并允许断词，
+              否则会顶出对话框右边界（2026-12-09 截图）。 */}
+          <dd className="col-span-2 min-w-0">
+            <div className="min-w-0 break-words">
+              {ORIGIN_KIND_LABEL[entry.originKind] ?? entry.originKind} ·{" "}
+              {entry.originName || entry.originId}
+            </div>
             {entry.originPath ? (
-              <span className="ml-2 font-mono text-[10px] text-foreground-subtle">
+              <div
+                className="mt-0.5 max-h-16 overflow-y-auto break-all rounded bg-muted/40 px-1.5 py-1 font-mono text-[10px] leading-relaxed text-foreground-subtle"
+                title={entry.originPath}
+              >
                 {entry.originPath}
-              </span>
+              </div>
             ) : null}
           </dd>
           <dt className="text-foreground-subtle">
             {entry.externalPath ? "索引路径" : "路径"}
           </dt>
-          <dd className="col-span-2 break-all font-mono text-[11px]">{entry.relPath}</dd>
+          <dd className="col-span-2 min-w-0 break-all font-mono text-[11px] leading-relaxed">
+            {entry.relPath}
+          </dd>
           {entry.externalPath ? (
             <>
               <dt className="text-foreground-subtle">实际位置</dt>
-              <dd className="col-span-2 break-all font-mono text-[11px]">
+              <dd className="col-span-2 min-w-0 break-all font-mono text-[11px] leading-relaxed">
                 {tildify(entry.externalPath)}
                 <span className="ml-2 text-[10px] text-foreground-subtle">
                   （{externalReferenceLabel(entry)}：多个厂商共用同一个凭据文件）
