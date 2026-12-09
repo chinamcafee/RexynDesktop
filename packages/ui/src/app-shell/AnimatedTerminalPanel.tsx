@@ -15,6 +15,7 @@ export function AnimatedTerminalPanel({
   openWorkspaceKeys,
   isVisible,
   isWindowsDesktop,
+  sessionId,
   frameClassName = "rounded-xl border border-border",
   panelRef,
   panelElementRef,
@@ -27,6 +28,7 @@ export function AnimatedTerminalPanel({
   openWorkspaceKeys?: string[];
   isVisible: boolean;
   isWindowsDesktop?: boolean;
+  sessionId?: string;
   frameClassName?: string;
   panelRef: RefObject<PanelImperativeHandle | null>;
   panelElementRef: RefObject<HTMLDivElement | null>;
@@ -141,6 +143,7 @@ export function AnimatedTerminalPanel({
                   isVisible={isVisible}
                   isPanelResizing={isTerminalPanelResizing}
                   isWindowsDesktop={isWindowsDesktop}
+              sessionId={sessionId}
                   onClose={onClose}
                   onOpenBrowserUrl={onOpenBrowserUrl}
                 />

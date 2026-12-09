@@ -42,10 +42,13 @@ export function Terminal({
   isVisible,
   isPanelResizing = false,
   isWindowsDesktop = false,
+  sessionId,
   onClose,
   onOpenBrowserUrl,
 }: {
   services: IServiceAccessor;
+  /** 当前会话 id：镜像事件同时写入该会话的 debugLog/shell-mirror.jsonl */
+  sessionId?: string;
   cwd?: string;
   workspaceIdentity?: string;
   openWorkspaceKeys?: string[];

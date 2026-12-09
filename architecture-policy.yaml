@@ -2761,4 +2761,5 @@ exceptions:
       - packages/desktop/src/main/rexynShellMonitor.ts
       - packages/ui/src/terminal/shellMirror.ts
       - packages/ui/src/terminal/ShellMirrorSession.tsx
+      - packages/ui/src/terminal/ShellMirrorRecorder.tsx
     reason: 只读终端镜像（Bridge shell 事件 → main 代理 → 终端面板 tab）。三个文件各自只依赖既有 IPC/终端主题，不新增进程或状态 owner；接管仍走既有 TerminalSession，不改变 PTY 语义。

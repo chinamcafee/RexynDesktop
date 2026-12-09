@@ -31,7 +31,7 @@ import {
 } from "@desktop/main/file-open-apps/index.js";
 import type { FileApplicationTarget } from "@zcode/shared";
 import { getApplicationIcon } from "./applicationIcons.js";
-import { cancelRexynShellCommand, getRexynShellEvents } from "./rexynShellMonitor.js";
+import { appendRexynShellDebug, cancelRexynShellCommand, getRexynShellEvents } from "./rexynShellMonitor.js";
 import { exportLogs } from "./exportLogs.js";
 import { resolveCommunityUrl } from "./desktopCommandHandlers.js";
 import { openInEditor } from "./openInEditor.js";
@@ -475,6 +475,10 @@ export function registerPlatformIpcHandlers(options: {
   );
   ipcMain.handle(PlatformChannels.RexynShellCancel, (_event, commandId: string) =>
     cancelRexynShellCommand(String(commandId ?? "")),
+  );
+  ipcMain.handle(
+    PlatformChannels.RexynShellDebugAppend,
+    (_event, sessionId: string, events: unknown[]) => appendRexynShellDebug(sessionId, events),
   );
   ipcMain.handle(PlatformChannels.CaptureWindowScreenshot, async (event) => {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);

@@ -85,6 +85,7 @@ import {
   useBrowserScreenshotSurfaceRequest,
 } from "@/browser-use/useBrowserScreenshotSurfaceRequest.js";
 import { AnimatedTerminalPanel } from "@/app-shell/AnimatedTerminalPanel.js";
+import { ShellMirrorRecorder } from "@/terminal/ShellMirrorRecorder.js";
 import { SIDE_PANE_DEFAULT_EXPANDED_SIZE } from "@/app-shell/sidePaneLayout.js";
 import { useAnimatedResizablePanel } from "@/app-shell/useAnimatedResizablePanel.js";
 import { ensureTaskNavigationWorkspace } from "@/app-shell/taskNavigationWorkspace.js";
@@ -3146,6 +3147,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                       openWorkspaceKeys={openWorkspaceKeys}
                       isVisible={isTerminalVisible}
                       isWindowsDesktop={isWindowsDesktop}
+                      sessionId={activeSessionId ?? undefined}
                       panelRef={terminalPanelRef}
                       panelElementRef={terminalPanelElementRef}
                       onClose={() => setIsTerminalOpen(false)}
@@ -3157,6 +3159,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             </ResizablePanel>
             {/* Bugfix：Browser Guest Host 必须与主视图路由解耦，避免 automations/plugin
                     切换时卸载 Guest；截图请求期间由上层临时展开真实面板承载可合成的 WebContents。 */}
+            <ShellMirrorRecorder sessionId={activeSessionId ?? undefined} />
             {sidePanePanel}
           </ResizablePanelGroup>
         </div>

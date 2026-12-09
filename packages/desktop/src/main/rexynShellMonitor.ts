@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -43,4 +43,25 @@ export async function cancelRexynShellCommand(commandId: string): Promise<{ canc
     `/api/shell/cancel?command_id=${encodeURIComponent(commandId)}`,
   )) as { cancelled?: boolean };
   return { cancelled: Boolean(result?.cancelled) };
+}
+
+/**
+ * 镜像事件落盘：~/.RexynDesktop/debugLog/<session>/shell-mirror.jsonl
+ *
+ * 为什么要单独一条线：AI 只读终端是给"看"的，排查时需要能 grep 的原始行；
+ * 与 agent 事件分开存，避免把两种时间轴混在一个文件里。
+ */
+export function appendRexynShellDebug(sessionId: string, events: unknown[]): void {
+  const safeSession = String(sessionId ?? "").replace(/[^A-Za-z0-9_.-]/g, "");
+  if (!safeSession || !Array.isArray(events) || events.length === 0) return;
+  const dir = join(homedir(), ".RexynDesktop", "debugLog", safeSession);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const lines = events
+      .map((event) => JSON.stringify({ logged_at: new Date().toISOString(), ...(event as object) }))
+      .join("\n");
+    appendFileSync(join(dir, "shell-mirror.jsonl"), lines + "\n");
+  } catch {
+    // debugLog 失败不能影响终端显示
+  }
 }

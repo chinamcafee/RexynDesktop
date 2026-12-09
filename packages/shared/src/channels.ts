@@ -477,6 +477,7 @@ export const PlatformChannels = {
   ExportLogs: "zcode:export-logs",
   RexynShellEvents: "zcode:rexyn-shell-events",
   RexynShellCancel: "zcode:rexyn-shell-cancel",
+  RexynShellDebugAppend: "zcode:rexyn-shell-debug-append",
   /** Renderer → Main：截取当前窗口作为反馈附件 */
   CaptureWindowScreenshot: "zcode:capture-window-screenshot",
   /**

@@ -30,10 +30,15 @@ interface RawEvent {
  * 为什么用轮询而不是 SSE：事件从 Bridge → main → renderer 已经隔了一次 IPC，
  * 600ms 的批量拉取足够"实时"，却不用在渲染层维护长连接与重连。
  */
-export function useRexynShellMirror(enabled: boolean): MirrorCommand[] {
+export function useRexynShellMirror(
+  enabled: boolean,
+  onEvents?: (events: RawEvent[]) => void,
+): MirrorCommand[] {
   const [commands, setCommands] = useState<MirrorCommand[]>([]);
   const sinceRef = useRef(0);
   const disposedRef = useRef(false);
+  const onEventsRef = useRef(onEvents);
+  onEventsRef.current = onEvents;
 
   useEffect(() => {
     if (!enabled) {
@@ -53,6 +58,7 @@ export function useRexynShellMirror(enabled: boolean): MirrorCommand[] {
           const events = (batch.events ?? []) as RawEvent[];
           if (events.length > 0) {
             setCommands((current) => mergeEvents(current, events));
+            onEventsRef.current?.(events);
           }
         }
       } catch {

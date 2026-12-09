@@ -892,6 +892,9 @@ export interface IPlatformService {
   /** 中断一条正在执行的 Bridge 命令；UI「接管」用。 */
   cancelRexynShellCommand?(commandId: string): Promise<{ cancelled: boolean }>;
 
+  /** 把镜像事件追加到对应会话的 debugLog（独立排查路线）。 */
+  appendRexynShellDebug?(sessionId: string, events: unknown[]): Promise<void>;
+
   /** 把 Agent 已授权的 Desktop 本地视频路径转换为可供媒体元素读取的宿主 URL。 */
   createLocalMediaPreviewUrl?(path: string): string;
 
