@@ -295,7 +295,8 @@ export function resolveAgentStorageRoot(rexynRoot: string): string {
   } catch {
     // 读不到就用默认
   }
-  return join(homedir(), ".zcode", "cli");
+  // 回退到 Rexyn 自己的 CLI 存储根；绝不落到 ~/.zcode（那是独立 ZCode 安装的目录）。
+  return join(rexynRoot, "cli");
 }
 
 function readRange(path: string, start: number, end: number): Promise<string> {

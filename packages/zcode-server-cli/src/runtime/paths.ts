@@ -31,7 +31,8 @@ export interface ServerLayout {
 
 export function getDefaultServerDataRoot(): string {
   const configured = process.env.ZCODE_DATA_BASE_DIR?.trim();
-  return join(configured || homedir(), ".zcode", "server");
+  // Rexyn 的远端服务安装根，不要写进独立 ZCode 的 ~/.zcode。
+  return join(configured || homedir(), ".RexynDesktop", "server");
 }
 
 export function resolveServerLayout(serverRoot = getDefaultServerDataRoot()): ServerLayout {
@@ -61,7 +62,7 @@ export function resolveServerLayout(serverRoot = getDefaultServerDataRoot()): Se
     updateTransactionFile: join(root, "update-transaction.json"),
     updateLockFile: join(runDir, "update.lock"),
     supervisorStartupFailureFile: join(runDir, "supervisor-startup-failure.json"),
-    sharedCredentialsFile: join(dataBaseDir, ".zcode", "v2", "credentials.json"),
+    sharedCredentialsFile: join(rexynDataRoot(dataBaseDir), "v2", "credentials.json"),
     serverCredentialsFile: join(root, "credentials", "credentials.json"),
   };
 }
@@ -157,5 +158,10 @@ export function assertServerDataRoot(serverRoot: string): string {
 }
 
 export function serverDataRootFromBase(baseDir: string): string {
-  return join(resolve(baseDir), ".zcode", "server");
+  return join(rexynDataRoot(resolve(baseDir)), "server");
+}
+
+// Rexyn 的数据根：base 本身已经是 ~/.RexynDesktop 时不再重复拼一层。
+function rexynDataRoot(baseDir: string): string {
+  return basename(baseDir) === ".RexynDesktop" ? baseDir : join(baseDir, ".RexynDesktop");
 }

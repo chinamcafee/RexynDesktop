@@ -161,3 +161,23 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 Computer Use 运行时按这个变量取命令，缺省才回落到 PATH 里的 `cua-driver`。
 因此技能里直接调 `cua-driver` 即可，**不要**改内置 app 的可执行名——它属于 TCC 授权主体，
 改名需要重签与重新授权。Rexyn 自带技能仍优先用 `mcp__computer-use__*` 工具。
+
+### 数据目录纪律：禁止读写 `~/.zcode`（2026-12-09）
+
+RexynDesktop fork 自 ZCode，但 `~/.zcode` 属于**独立安装的 ZCode**。任何情况下都不得读写该目录。
+
+已修正的越界点：
+
+| 位置 | 原行为 | 现在 |
+| --- | --- | --- |
+| `desktopSessionDebugLog` 回退根 | `~/.zcode/cli` | `<REXYN_HOME>/cli` |
+| MCP 用户级配置（desktop） | `~/.zcode/cli/config.json` | `~/.RexynDesktop/cli/config.json` |
+| MCP 用户级配置（services/mcp-sync） | 同上 | 同上 |
+| 受管 worktree 根 | `<dataBaseDir>/.zcode/worktrees` | `<dataBaseDir>/.RexynDesktop/worktrees`（已是 Rexyn 根则不重复拼） |
+| 远端 server 安装根 | `~/.zcode/server` | `~/.RexynDesktop/server` |
+| 远端共享凭据 | `<dataBaseDir>/.zcode/v2/credentials.json` | `<dataBaseDir>/v2/credentials.json` |
+
+**仍然允许**：`<workspace>/.zcode/*`（项目级 hooks/skills/commands/mcp 配置）——那是项目配置，不是用户目录；
+但若 workspace 恰好是 `$HOME`，必须拒绝（待补校验）。
+
+验证方式：`lsof -p <Rexyn 主进程及其子进程> | grep \.zcode` 必须为 0。
