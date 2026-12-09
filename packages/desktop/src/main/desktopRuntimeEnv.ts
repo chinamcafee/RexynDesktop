@@ -585,9 +585,21 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
   ]) {
     delete agentTelemetryEnv[key];
   }
+  // 先算出 CUA 的注入值：一份进 host env，一份进 tool env passthrough JSON。
+  // 后者是 agent/Bash 重建环境时的唯一可信来源，漏了就只能在登录 shell 里碰运气。
+  const cuaDriverShimDir = ensureCuaDriverShim();
+  const basePathForCuaShim =
+    rawInheritedEnv.PATH?.trim() ||
+    process.env.PATH?.trim() ||
+    "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+  const cuaDriverPath = bundledCuaDriverPath();
+  const cuaToolEnv: Record<string, string> = {
+    ...(cuaDriverShimDir ? { PATH: [cuaDriverShimDir, basePathForCuaShim].join(":") } : {}),
+    ...(cuaDriverPath ? { REXYN_CUA_DRIVER: cuaDriverPath } : {}),
+  };
   const inheritedEnv = applySelectedZCodeEnvLinks({
     ...sanitizeZCodeRuntimeEnv(rawInheritedEnv),
-    ...buildZCodeToolEnvPassthroughEnv(rawInheritedEnv),
+    ...buildZCodeToolEnvPassthroughEnv({ ...rawInheritedEnv, ...cuaToolEnv }),
   });
   // A release app must never inherit the local unsigned-Helper escape hatch.
   // Otherwise a developer shell/launchctl variable can make the signed app
@@ -603,12 +615,6 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
   // 三层里有两层不写这个键，空对象无法覆盖 inheritedEnv，所以先无条件删掉继承值再按决策 spread 回去。
   // 少了这一行，production 包和 dev 的非法取值都会原样穿透到 Host。
   delete inheritedEnv[ZCODE_DYNAMIC_WORKFLOW_MODE_ENV];
-
-  const cuaDriverShimDir = ensureCuaDriverShim();
-  const basePathForCuaShim =
-    rawInheritedEnv.PATH?.trim() ||
-    process.env.PATH?.trim() ||
-    "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
   return {
     ...inheritedEnv,
@@ -656,7 +662,7 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
       : {}),
     // agent 的受限 shell 不继承 shim PATH（实测 2026-12-10 又出现 spawn cua-driver ENOENT），
     // 所以必须再给一个绝对路径；host 启动失败的真因是缺失 import，不是这个变量。
-    ...(bundledCuaDriverPath() ? { REXYN_CUA_DRIVER: bundledCuaDriverPath() as string } : {}),
+    ...(cuaDriverPath ? { REXYN_CUA_DRIVER: cuaDriverPath } : {}),
     ...(resolvedLarkCliBinaryPath ? { ZCODE_LARK_CLI_BINARY: resolvedLarkCliBinaryPath } : {}),
   };
 }
