@@ -107,5 +107,6 @@ function mergeEvents(current: MirrorCommand[], events: RawEvent[]): MirrorComman
     }
     next[position] = target;
   }
-  return next.slice(-24); // 保留最近 24 条命令，按主机聚合后最多 8 个 tab
+  // 保留最近 24 条命令；tab 数由主机数决定，不设上限，右栏可滚动。
+  return next.slice(-24);
 }
