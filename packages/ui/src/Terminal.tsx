@@ -511,9 +511,11 @@ export function Terminal({
                         ) : (
                           <>
                             <span>exit={latest?.exitCode ?? 0}</span>
-                            <Button type="button" size="sm" variant="outline" onClick={() => latest && handleMirrorTakeover(latest)}>
+                            {latest?.command.startsWith("ssh ") ? (
+                              <Button type="button" size="sm" variant="outline" onClick={() => latest && handleMirrorTakeover(latest)}>
                               {intl.formatMessage({ id: "terminal.mirror.takeover" })}
-                            </Button>
+                              </Button>
+                            ) : null}
                           </>
                         )}
                       </div>
