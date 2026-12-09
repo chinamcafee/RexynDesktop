@@ -106,6 +106,10 @@ export function Terminal({
     return Number.isFinite(stored) && stored >= 180 && stored <= 360 ? stored : 224;
   });
   const resizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  // 拖拽期间挂起 PTY resize：宽度连续变化会让 shell 每帧重绘一遍提示符，
+  // 看起来就是“条目疯狂刷新”。松手后再做一次 final fit。
+  const [railResizing, setRailResizing] = useState(false);
+  const resizeFrameRef = useRef<number | null>(null);
   const requestConfirmation = useConfirmDialog();
 
   useEffect(() => {
@@ -354,14 +358,24 @@ export function Terminal({
   const beginPanelResize = useCallback((event: React.PointerEvent) => {
     event.preventDefault();
     resizeRef.current = { startX: event.clientX, startWidth: panelWidth };
+    setRailResizing(true);
     const move = (moveEvent: PointerEvent) => {
       const state = resizeRef.current;
       if (!state) return;
       const next = state.startWidth - (moveEvent.clientX - state.startX);
-      setPanelWidth(Math.min(360, Math.max(180, next)));
+      if (resizeFrameRef.current !== null) return;
+      resizeFrameRef.current = window.requestAnimationFrame(() => {
+        resizeFrameRef.current = null;
+        setPanelWidth(Math.min(360, Math.max(180, next)));
+      });
     };
     const stop = () => {
       resizeRef.current = null;
+      if (resizeFrameRef.current !== null) {
+        window.cancelAnimationFrame(resizeFrameRef.current);
+        resizeFrameRef.current = null;
+      }
+      setRailResizing(false);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", stop);
     };
@@ -514,7 +528,7 @@ export function Terminal({
                   services={session.services}
                   cwd={session.cwd}
                   isVisible={isVisible && session.workspaceKey === workspaceKey && session.id === activeSession?.id}
-                  isPanelResizing={isPanelResizing}
+                  isPanelResizing={isPanelResizing || railResizing}
                   isWindowsDesktop={isWindowsDesktop}
                   onShellLabelChange={handleShellLabelChange}
                   onExit={handleSessionExit}
