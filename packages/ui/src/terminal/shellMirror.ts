@@ -107,5 +107,5 @@ function mergeEvents(current: MirrorCommand[], events: RawEvent[]): MirrorComman
     }
     next[position] = target;
   }
-  return next.slice(-4); // 终端面板最多保留 4 条镜像，避免堆成列表
+  return next.slice(-24); // 保留最近 24 条命令，按主机聚合后最多 8 个 tab
 }

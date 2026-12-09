@@ -1,5 +1,5 @@
 import { Bot, Lock, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IServiceAccessor } from "@zcode/services";
 import { TID_TERMINAL, TID_TERMINAL_CLOSE_BUTTON } from "@zcode/shared/test-ids";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -67,7 +67,26 @@ export function Terminal({
   const closePanelAfterSessionRemovalWorkspaceRef = useRef<string | null>(null);
   // AI 命令镜像：只读 tab，数据来自 Bridge，不 spawn PTY。
   const mirrorCommands = useRexynShellMirror(isVisible);
-  const [activeMirrorId, setActiveMirrorId] = useState<string | null>(null);
+  // 同一台主机的多条命令聚成一个只读 tab：同时操作 3 台机器就是 3 个 tab，
+  // 而不是一串命令各占一个 tab。
+  const mirrorHosts = useMemo(() => {
+    const groups = new Map<string, { key: string; host: string; user: string; commands: MirrorCommand[]; running: boolean }>();
+    for (const command of mirrorCommands) {
+      const key = command.host || "local";
+      const group = groups.get(key) ?? {
+        key,
+        host: command.host || "local",
+        user: command.user,
+        commands: [],
+        running: false,
+      };
+      group.commands.push(command);
+      if (command.exitCode === undefined) group.running = true;
+      groups.set(key, group);
+    }
+    return Array.from(groups.values());
+  }, [mirrorCommands]);
+  const [activeMirrorKey, setActiveMirrorKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isVisible) {
@@ -200,7 +219,7 @@ export function Terminal({
         void navigator.clipboard?.writeText(ssh).catch(() => undefined);
       }
       handleCreateSession();
-      setActiveMirrorId(null);
+      setActiveMirrorKey(null);
       logger.info("[Terminal] mirror takeover", { host: command.host, command: command.command });
     },
     [handleCreateSession],
@@ -302,13 +321,13 @@ export function Terminal({
       className="flex h-full min-h-0 flex-col gap-2 overflow-hidden bg-background p-3 pb-2"
     >
       <Tabs
-        value={activeMirrorId ? `mirror:${activeMirrorId}` : (activeSession?.id ?? "")}
+        value={activeMirrorKey ? `mirror:${activeMirrorKey}` : (activeSession?.id ?? "")}
         onValueChange={(value) => {
           if (value.startsWith("mirror:")) {
-            setActiveMirrorId(value.slice(7));
+            setActiveMirrorKey(value.slice(7));
             return;
           }
-          setActiveMirrorId(null);
+          setActiveMirrorKey(null);
           handleActivateSession(value);
         }}
         className="h-full min-h-0 gap-2"
@@ -318,13 +337,13 @@ export function Terminal({
             <div className="truncate text-ui-base font-medium text-foreground">
               {intl.formatMessage({ id: "terminal.title" })}
             </div>
-            {activeMirrorId ? (
+            {activeMirrorKey ? (
               <div className="flex shrink-0 items-center gap-1 text-ui-base text-foreground-subtle">
                 <Lock className="h-3.5 w-3.5" />
                 {intl.formatMessage({ id: "terminal.mirror.readonly" })}
               </div>
             ) : null}
-            {!activeMirrorId && activeSession?.shellLabel ? (
+            {!activeMirrorKey && activeSession?.shellLabel ? (
               <div className="shrink-0 text-ui-base text-foreground-subtle">
                 {activeSession.shellLabel}
               </div>
@@ -333,26 +352,38 @@ export function Terminal({
 
           <div className="min-w-0 flex-1 overflow-x-auto !scrollbar-hide">
             <TabsList className="flex !h-7 w-max justify-start gap-1 rounded-none bg-transparent p-0">
-              {mirrorCommands.map((command) => {
-                const running = command.exitCode === undefined;
-                return (
-                  <button
-                    key={`mirror:${command.id}`}
-                    type="button"
-                    onClick={() => setActiveMirrorId(command.id)}
-                    className={`flex h-7 max-w-[240px] items-center gap-1.5 rounded-sm border px-2 text-ui-sm ${
-                      activeMirrorId === command.id
-                        ? "border-border bg-accent text-foreground"
-                        : "border-transparent text-foreground-subtle hover:bg-accent/60"
-                    }`}
-                    title={command.command}
-                  >
-                    <Bot className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{command.host || "local"}</span>
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${running ? "animate-pulse bg-amber-500" : "bg-emerald-500"}`} />
-                  </button>
-                );
-              })}
+              {mirrorHosts.length > 0 ? (
+                <div className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/40 px-1">
+                  <span className="flex shrink-0 items-center gap-1 px-1 text-ui-sm text-foreground-subtle">
+                    <Bot className="h-3.5 w-3.5" />
+                    <span>AI</span>
+                    <Lock className="h-3 w-3" />
+                  </span>
+                  {mirrorHosts.map((group) => (
+                    <button
+                      key={`mirror:${group.key}`}
+                      type="button"
+                      onClick={() => setActiveMirrorKey(group.key)}
+                      className={`flex h-5 max-w-[160px] items-center gap-1.5 rounded-sm px-1.5 text-ui-sm ${
+                        activeMirrorKey === group.key
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-foreground-subtle hover:text-foreground"
+                      }`}
+                      title={group.commands.at(-1)?.command ?? group.host}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          group.running ? "animate-pulse bg-amber-500" : "bg-emerald-500"
+                        }`}
+                      />
+                      <span className="truncate">{group.host}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {mirrorHosts.length > 0 ? (
+                <div className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden />
+              ) : null}
               {currentSessions.map((session) => {
                 const projectName =
                   getPathLeaf(session.cwd ?? "") || intl.formatMessage({ id: "terminal.title" });
@@ -399,42 +430,49 @@ export function Terminal({
         </div>
 
         <div className="min-h-0 flex-1 overflow-hidden">
-          {mirrorCommands.map((command) => (
-            <TabsContent
-              key={`mirror:${command.id}`}
-              value={`mirror:${command.id}`}
-              forceMount
-              className="h-full min-h-0 flex-1 data-[state=inactive]:hidden"
-            >
-              <div className="flex h-full min-h-0 flex-col">
-                <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-2 py-1 text-ui-sm text-foreground-subtle">
-                  <Lock className="h-3.5 w-3.5" />
-                  <span>{intl.formatMessage({ id: "terminal.mirror.readonly" })}</span>
-                  <span className="truncate font-mono">{command.command}</span>
-                  <div className="ml-auto flex items-center gap-2">
-                    {command.exitCode === undefined ? (
-                      <span className="text-amber-500">{intl.formatMessage({ id: "terminal.mirror.running" })}</span>
-                    ) : (
-                      <>
-                        <span>exit={command.exitCode}</span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleMirrorTakeover(command)}
-                        >
-                          {intl.formatMessage({ id: "terminal.mirror.takeover" })}
-                        </Button>
-                      </>
-                    )}
+          {mirrorHosts.map((group) => {
+            const latest = group.commands.at(-1);
+            return (
+              <TabsContent
+                key={`mirror:${group.key}`}
+                value={`mirror:${group.key}`}
+                forceMount
+                className="h-full min-h-0 flex-1 data-[state=inactive]:hidden"
+              >
+                <div className="flex h-full min-h-0 flex-col">
+                  <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-2 py-1 text-ui-sm text-foreground-subtle">
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>{intl.formatMessage({ id: "terminal.mirror.readonly" })}</span>
+                    <span className="truncate font-mono">
+                      {group.user ? `${group.user}@` : ""}
+                      {group.host}
+                    </span>
+                    <span className="text-foreground-subtle">· {group.commands.length} 条命令</span>
+                    <div className="ml-auto flex items-center gap-2">
+                      {group.running ? (
+                        <span className="text-amber-500">{intl.formatMessage({ id: "terminal.mirror.running" })}</span>
+                      ) : (
+                        <>
+                          <span>exit={latest?.exitCode ?? 0}</span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => latest && handleMirrorTakeover(latest)}
+                          >
+                            {intl.formatMessage({ id: "terminal.mirror.takeover" })}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="min-h-0 flex-1">
+                    <ShellMirrorSession commands={group.commands} />
                   </div>
                 </div>
-                <div className="min-h-0 flex-1">
-                  <ShellMirrorSession command={command} />
-                </div>
-              </div>
-            </TabsContent>
-          ))}
+              </TabsContent>
+            );
+          })}
           {allSessions.map((session) => (
             <TabsContent
               key={session.id}

@@ -6,14 +6,13 @@ import { mergeTerminalTheme } from "@/terminal/terminalTheme.js";
 import type { MirrorCommand } from "@/terminal/shellMirror.js";
 
 /**
- * 只读镜像终端：AI 执行的命令在这里实时回放。
- * 输入被禁用（disableStdin），接管必须显式点按钮换一个真 PTY，而不是在这个缓冲里"假装输入"。
+ * 一台主机的只读镜像终端：把该主机上的多条命令按时间顺序追加进同一个 scrollback。
+ * 输入被禁用（disableStdin）；接管必须显式点按钮换真 PTY，不在这里"假装输入"。
  */
-export function ShellMirrorSession({ command }: { command: MirrorCommand }) {
+export function ShellMirrorSession({ commands }: { commands: MirrorCommand[] }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
-  const writtenRef = useRef(0);
-  const footerRef = useRef(false);
+  const renderedRef = useRef<Map<string, { chunks: number; footer: boolean }>>(new Map());
 
   useEffect(() => {
     const container = containerRef.current;
@@ -24,7 +23,7 @@ export function ShellMirrorSession({ command }: { command: MirrorCommand }) {
       cursorBlink: false,
       fontFamily: 'Menlo, Monaco, "SF Mono", monospace',
       fontSize: 12,
-      scrollback: 5000,
+      scrollback: 8000,
       theme: mergeTerminalTheme(undefined),
     });
     const fit = new FitAddon();
@@ -32,10 +31,7 @@ export function ShellMirrorSession({ command }: { command: MirrorCommand }) {
     term.open(container);
     fit.fit();
     termRef.current = term;
-    writtenRef.current = 0;
-    footerRef.current = false;
-    term.writeln(`\x1b[2m[AI 只读镜像]\x1b[0m ${command.user ? `${command.user}@` : ""}${command.host || "local"}`);
-    term.writeln(`\x1b[36m$\x1b[0m ${command.command}`);
+    renderedRef.current = new Map();
     const observer = new ResizeObserver(() => {
       try { fit.fit(); } catch { /* 容器隐藏时忽略 */ }
     });
@@ -45,21 +41,29 @@ export function ShellMirrorSession({ command }: { command: MirrorCommand }) {
       term.dispose();
       termRef.current = null;
     };
-  }, [command.host, command.user]);
+  }, []);
 
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    const pending = command.chunks.slice(writtenRef.current);
-    if (pending.length > 0) {
-      term.write(pending.join(""));
-      writtenRef.current = command.chunks.length;
+    for (const command of commands) {
+      const state = renderedRef.current.get(command.id) ?? { chunks: 0, footer: false };
+      if (state.chunks === 0) {
+        term.writeln(`\x1b[2m[AI 只读镜像]\x1b[0m ${command.user ? `${command.user}@` : ""}${command.host || "local"}`);
+        term.writeln(`\x1b[36m$\x1b[0m ${command.command}`);
+      }
+      const pending = command.chunks.slice(state.chunks);
+      if (pending.length > 0) {
+        term.write(pending.join(""));
+        state.chunks = command.chunks.length;
+      }
+      if (command.exitCode !== undefined && !state.footer && state.chunks >= command.chunks.length) {
+        state.footer = true;
+        term.writeln(`\r\n\x1b[2m[命令结束 exit=${command.exitCode}]\x1b[0m`);
+      }
+      renderedRef.current.set(command.id, state);
     }
-    if (command.exitCode !== undefined && !footerRef.current && writtenRef.current >= command.chunks.length) {
-      footerRef.current = true;
-      term.writeln(`\r\n\x1b[2m[命令结束 exit=${command.exitCode}]\x1b[0m`);
-    }
-  }, [command.chunks, command.exitCode]);
+  }, [commands]);
 
   return <div ref={containerRef} className="h-full w-full overflow-hidden px-2 py-1" />;
 }
