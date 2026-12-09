@@ -38,6 +38,7 @@ import {
   type ResolveRemoteCdnOptions,
 } from "./remoteCdn.js";
 import { getElectronAppPath, isElectronAppPackaged } from "./desktopElectronApp.js";
+import { ensureCuaDriverShim } from "./rexynCuaPermissions.js";
 
 declare const __ZCODE_PACKAGED_AGENT_TELEMETRY_ENV__: Readonly<Record<string, string>> | undefined;
 
@@ -604,9 +605,10 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
   delete inheritedEnv[ZCODE_DYNAMIC_WORKFLOW_MODE_ENV];
 
   const cuaDriverShimDir = ensureCuaDriverShim();
-  // node-repl-host（官方插件）的 Computer Use 运行时按 REXYN_CUA_DRIVER 取命令，
-  // 缺省才回落到 PATH 里的 cua-driver。显式给绝对路径，避免依赖 PATH/shim。
-  const cuaDriverPath = bundledCuaDriverPath();
+  const basePathForCuaShim =
+    rawInheritedEnv.PATH?.trim() ||
+    process.env.PATH?.trim() ||
+    "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
   return {
     ...inheritedEnv,
@@ -647,10 +649,14 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
     ...(resolvedGlmBinaryPath ? { GLM_BINARY_PATH: resolvedGlmBinaryPath } : {}),
     // 让 agent/Bash 能用 `cua-driver` 这个名字直接拉起内置引擎：
     // 真实二进制叫 cua-driver-local 且不在 PATH 上，旧技能按 cua-driver spawn 会 ENOENT。
+    // PATH 必须保留完整基础路径：host/agent 里有用 `#!/usr/bin/env node` 的入口，
+    // 只给 shim 目录会让它们 ENOENT（2026-12-09 启动卡在 startup-channel-unavailable）。
     ...(cuaDriverShimDir
-      ? { PATH: [cuaDriverShimDir, rawInheritedEnv.PATH].filter(Boolean).join(":") }
+      ? { PATH: [cuaDriverShimDir, basePathForCuaShim].join(":") }
       : {}),
-    ...(cuaDriverPath ? { REXYN_CUA_DRIVER: cuaDriverPath } : {}),
+    // 注意：不要把 REXYN_CUA_DRIVER 注入 host 环境——host/services 会把它当成
+    // "外部驱动已就绪"并提前拉起，缺 launcher 参数时会让 host 启动失败。
+    // 旧技能需要命令名时由 PATH shim 解决。
     ...(resolvedLarkCliBinaryPath ? { ZCODE_LARK_CLI_BINARY: resolvedLarkCliBinaryPath } : {}),
   };
 }

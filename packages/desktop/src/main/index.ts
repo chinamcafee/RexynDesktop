@@ -418,7 +418,12 @@ if (!shouldUseElectronDefaultUserDataPath) {
 process.title = runtimeApplicationName;
 
 process.on("unhandledRejection", (reason) => {
-  logger.error("unhandledRejection:", reason);
+  // 空对象 {} 等于什么线索都没有：把 name/message/stack 显式摊开。
+  logger.error("unhandledRejection:", {
+    name: reason instanceof Error ? reason.name : typeof reason,
+    message: reason instanceof Error ? reason.message : String(reason),
+    stack: reason instanceof Error ? reason.stack : undefined,
+  });
 });
 
 const iconPath =
