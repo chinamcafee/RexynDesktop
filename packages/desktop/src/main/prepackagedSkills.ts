@@ -19,7 +19,7 @@ import { dirname, join, relative, sep } from "node:path";
  *   3. **失败不影响启动**：这是附加能力，读写失败只记日志。
  *
  * 放在 `~/.agents/skills` 而不是 `~/.RexynDesktop/skills`：运行时扫描的是
- * `~/.zcode/skills` 与 `~/.agents/skills`，而设置页两个用户根都扫；只有 `.agents`
+ * `~/.RexynDesktop/skills` 与 `~/.agents/skills`，而设置页两个用户根都扫；只有 `.agents`
  * 同时满足「模型能加载」与「设置页能看见/能删」。
  */
 

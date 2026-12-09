@@ -3322,7 +3322,7 @@ const enUS: Record<string, string> = {
   "remote.connectingConfirmTitle": "Stop the current connection?",
   "remote.sourceServerInstallTitle": "RexynDesktop Server installation required",
   "remote.sourceServerInstallDescription":
-    "RexynDesktop will upload the matching release, install it under ~/.zcode/server, and start the remote service. Existing legacy remote files will be preserved.",
+    "RexynDesktop will upload the matching release, install it under ~/.RexynDesktop/server, and start the remote service. Existing legacy remote files will be preserved.",
   "remote.sourceServerInstallConfirm": "Install and continue",
   "remote.installTarget": "Target account",
   "remote.installVersion": "Install version",
@@ -7588,7 +7588,7 @@ const enUS: Record<string, string> = {
   "chat.toolCall.workflow.run.artifacts.nextVersion": "Next version",
   "chat.toolCall.workflow.run.artifacts.open": "Open artifact",
   // 动作。「下载」（存到用户挑的位置）仍缺席；「作为文件打开」
-  // 落的是宿主 ~/.zcode/tmp 下的副本，不是用户挑的位置。
+  // 落的是宿主 ~/.RexynDesktop/tmp 下的副本，不是用户挑的位置。
   "chat.toolCall.workflow.run.artifacts.reveal": "Reveal in workspace",
   "chat.toolCall.workflow.run.artifacts.copy": "Copy",
   "chat.toolCall.workflow.run.artifacts.copied": "Copied",
@@ -9061,7 +9061,7 @@ const enUS: Record<string, string> = {
   "remoteSync.device.status.online": "Connected",
   "remoteSync.empty.title": "No connected devices",
   "remoteSync.empty.description":
-    "Connect an SSH, WSL, or Docker device to push this device's configuration to its ~/.zcode directory.",
+    "Connect an SSH, WSL, or Docker device to push this device's configuration to its ~/.RexynDesktop directory.",
   "remoteSync.empty.connect": "Connect remote device",
   "remoteSync.device.neverSynced": "Not synced yet",
   "remoteSync.device.lastSynced.today": "Synced today at {time}",
@@ -9128,7 +9128,7 @@ const enUS: Record<string, string> = {
   "remoteSync.blocked.compatDirectory":
     "The remote item is in the ~/.agents compatibility directory and cannot be overwritten",
   "remoteSync.blocked.externalDirectory":
-    "The remote plugin with the same name is outside ~/.zcode/plugins (for example a development checkout) and cannot be updated",
+    "The remote plugin with the same name is outside ~/.RexynDesktop/plugins (for example a development checkout) and cannot be updated",
   "remoteSync.blocked.targetCompatConfig":
     "The remote device uses the ~/.agents compatibility config; pushing would disable it",
   "remoteSync.blocked.sourceRemoved": "The source was removed and cannot be synced",
