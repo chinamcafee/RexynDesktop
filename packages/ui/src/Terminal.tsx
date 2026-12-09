@@ -198,7 +198,7 @@ export function Terminal({
     });
   }, []);
 
-  const handleCreateSession = useCallback(() => {
+  const handleCreateSession = useCallback((initialInput?: string) => {
     setPanelCategory("terminal");
     setPanelState((current) => {
       const ensured = ensureWorkspaceTerminalState(current, {
@@ -242,11 +242,17 @@ export function Terminal({
   // 用户在新终端里粘贴即得到同一台机器的会话（不会假装"接管了原进程"）。
   const handleMirrorTakeover = useCallback(
     (command: MirrorCommand) => {
-      const ssh = command.host ? `ssh ${command.user ? `${command.user}@` : ""}${command.host}` : "";
+      // 从镜像命令里还原一个可交互的 ssh：去掉末尾的 `bash -s` / `sudo -n bash -s`，
+      // 其余 -i/key/Options 原样保留，直接在新 PTY 里执行，接管后就是远端 shell。
+      const base = command.command
+        .replace(/\s+sudo\s+-n\s+bash\s+-s\s*$/, "")
+        .replace(/\s+bash\s+-s\s*$/, "")
+        .trim();
+      const ssh = base.startsWith("ssh ") ? `${base}\n` : "";
       if (ssh) {
-        void navigator.clipboard?.writeText(ssh).catch(() => undefined);
+        void navigator.clipboard?.writeText(ssh.trim()).catch(() => undefined);
       }
-      handleCreateSession();
+      handleCreateSession(ssh || undefined);
       setActiveMirrorKey(null);
       logger.info("[Terminal] mirror takeover", { host: command.host, command: command.command });
     },
@@ -458,7 +464,7 @@ export function Terminal({
                 type="button"
                 size="icon-md"
                 variant="ghost"
-                onClick={handleCreateSession}
+                onClick={() => handleCreateSession()}
                 title={intl.formatMessage({ id: "terminal.new" })}
                 aria-label={intl.formatMessage({ id: "terminal.new" })}
               >
@@ -532,6 +538,7 @@ export function Terminal({
                   cwd={session.cwd}
                   isVisible={isVisible && session.workspaceKey === workspaceKey && session.id === activeSession?.id}
                   isPanelResizing={isPanelResizing || railResizing}
+                  initialInput={session.initialInput}
                   isWindowsDesktop={isWindowsDesktop}
                   onShellLabelChange={handleShellLabelChange}
                   onExit={handleSessionExit}

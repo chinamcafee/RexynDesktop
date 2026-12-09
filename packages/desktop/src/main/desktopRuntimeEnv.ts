@@ -38,7 +38,7 @@ import {
   type ResolveRemoteCdnOptions,
 } from "./remoteCdn.js";
 import { getElectronAppPath, isElectronAppPackaged } from "./desktopElectronApp.js";
-import { ensureCuaDriverShim } from "./rexynCuaPermissions.js";
+import { bundledCuaDriverPath, ensureCuaDriverShim } from "./rexynCuaPermissions.js";
 
 declare const __ZCODE_PACKAGED_AGENT_TELEMETRY_ENV__: Readonly<Record<string, string>> | undefined;
 
@@ -654,9 +654,9 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
     ...(cuaDriverShimDir
       ? { PATH: [cuaDriverShimDir, basePathForCuaShim].join(":") }
       : {}),
-    // 注意：不要把 REXYN_CUA_DRIVER 注入 host 环境——host/services 会把它当成
-    // "外部驱动已就绪"并提前拉起，缺 launcher 参数时会让 host 启动失败。
-    // 旧技能需要命令名时由 PATH shim 解决。
+    // agent 的受限 shell 不继承 shim PATH（实测 2026-12-10 又出现 spawn cua-driver ENOENT），
+    // 所以必须再给一个绝对路径；host 启动失败的真因是缺失 import，不是这个变量。
+    ...(bundledCuaDriverPath() ? { REXYN_CUA_DRIVER: bundledCuaDriverPath() as string } : {}),
     ...(resolvedLarkCliBinaryPath ? { ZCODE_LARK_CLI_BINARY: resolvedLarkCliBinaryPath } : {}),
   };
 }

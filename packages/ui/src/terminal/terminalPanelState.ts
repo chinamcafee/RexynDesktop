@@ -8,6 +8,8 @@ export interface TerminalSessionDescriptor {
   cwd?: string;
   index: number;
   shellLabel: string | null;
+  /** 新建后要自动输入的命令（接管 SSH 时用），只消费一次。 */
+  initialInput?: string;
 }
 
 export interface TerminalWorkspaceState {
@@ -25,6 +27,7 @@ export function createTerminalSession(params: {
   services: IServiceAccessor;
   cwd?: string;
   index: number;
+  initialInput?: string;
 }): TerminalSessionDescriptor {
   return {
     id: createUuid(),
@@ -33,6 +36,7 @@ export function createTerminalSession(params: {
     cwd: params.cwd,
     index: params.index,
     shellLabel: null,
+    ...(params.initialInput ? { initialInput: params.initialInput } : {}),
   };
 }
 

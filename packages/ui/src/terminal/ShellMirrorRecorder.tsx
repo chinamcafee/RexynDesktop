@@ -6,9 +6,11 @@ import { useRexynShellMirror } from "@/terminal/shellMirror.js";
  * 追加到当前会话的 debugLog/shell-mirror.jsonl。展示由 Terminal 自己负责。
  */
 export function ShellMirrorRecorder({ sessionId }: { sessionId?: string }) {
-  const sessionRef = useRef<string>(sessionId || "unscoped");
+  const sessionRef = useRef<string | undefined>(sessionId);
   sessionRef.current = sessionId || "unscoped";
   useRexynShellMirror(true, (events) => {
+    // 没有会话 id 时不落盘：debugLog 只属于具体会话，禁止产生 unscoped 这类目录。
+    if (!sessionRef.current) return;
     const api = (window as unknown as {
       zcode?: { appendRexynShellDebug?: (id: string, items: unknown[]) => Promise<void> };
     }).zcode;

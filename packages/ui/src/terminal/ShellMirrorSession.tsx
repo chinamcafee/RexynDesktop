@@ -12,7 +12,7 @@ import type { MirrorCommand } from "@/terminal/shellMirror.js";
 export function ShellMirrorSession({ commands }: { commands: MirrorCommand[] }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
-  const renderedRef = useRef<Map<string, { chunks: number; footer: boolean }>>(new Map());
+  const renderedRef = useRef<Map<string, { chunks: number; footer: boolean; header: boolean }>>(new Map());
 
   useEffect(() => {
     const container = containerRef.current;
@@ -47,8 +47,9 @@ export function ShellMirrorSession({ commands }: { commands: MirrorCommand[] }) 
     const term = termRef.current;
     if (!term) return;
     for (const command of commands) {
-      const state = renderedRef.current.get(command.id) ?? { chunks: 0, footer: false };
-      if (state.chunks === 0) {
+      const state = renderedRef.current.get(command.id) ?? { chunks: 0, footer: false, header: false };
+      if (!state.header) {
+        state.header = true;
         term.writeln(`\x1b[2m[AI 只读镜像]\x1b[0m ${command.user ? `${command.user}@` : ""}${command.host || "local"}`);
         term.writeln(`\x1b[36m$\x1b[0m ${command.command}`);
       }

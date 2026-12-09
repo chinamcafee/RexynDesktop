@@ -93,6 +93,7 @@ export function TerminalSession({
   cwd,
   isVisible,
   isPanelResizing = false,
+  initialInput,
   isWindowsDesktop = false,
   onShellLabelChange,
   onExit,
@@ -105,6 +106,8 @@ export function TerminalSession({
   cwd?: string;
   isVisible: boolean;
   isPanelResizing?: boolean;
+  /** PTY 就绪后自动写入一次（接管 SSH 场景）。 */
+  initialInput?: string;
   isWindowsDesktop?: boolean;
   onShellLabelChange: (sessionId: string, shellLabel: string | null) => void;
   onExit?: (sessionId: string, exitCode: number) => void;
@@ -135,6 +138,7 @@ export function TerminalSession({
   const resizeRAFRef = useRef(0);
   const resizeThrottleTimerRef = useRef<number | null>(null);
   const isPanelResizingRef = useRef(isPanelResizing);
+  const initialInputRef = useRef(initialInput);
   const resizeRequestStatsRef = useRef({ fit: 0, queued: 0, sent: 0, skipped: 0 });
   const lastSentTerminalSizeRef = useRef<TerminalSize | null>(null);
   const pendingTerminalSizeRef = useRef<TerminalSize | null>(null);
@@ -603,6 +607,11 @@ export function TerminalSession({
             terminalTabId: sessionId,
           });
           onShellLabelChange(sessionId, nextShellLabel);
+          if (initialInputRef.current) {
+            const pendingInput = initialInputRef.current;
+            initialInputRef.current = undefined;
+            void services.terminalService.write({ id, data: pendingInput });
+          }
           scheduleFitAndResize("init");
           if (isVisibleRef.current) {
             requestFocus();
