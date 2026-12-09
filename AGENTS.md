@@ -148,3 +148,14 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
   每打包一次就变，已授予的辅助功能 / 屏幕录制会立刻失效，且列表里残留「已开」的假记录。
   `afterPack` 会在追加 Bridge / 引擎 / 授权助手之后自动重签，无证书时退回 ad-hoc 并告警。
 - 详细设计见 `docs/RexynOps-DevDocs/30-vibeops-architecture/README.md`。
+
+### CUA 命令名与 PATH（2026-12-09）
+
+内置引擎二进制叫 `cua-driver-local`（避免与用户自装的 `cua-driver` 撞名），但它不在 PATH 上，
+旧技能按 `cua-driver` spawn 会 ENOENT。现在主进程在生成 agent 环境时：
+
+- 在 `~/.RexynDesktop/bin/cua-driver` 建软链指向内置引擎；
+- 把该目录前置到 `PATH`。
+
+因此技能里直接调 `cua-driver` 即可，**不要**改内置 app 的可执行名——它属于 TCC 授权主体，
+改名需要重签与重新授权。Rexyn 自带技能仍优先用 `mcp__computer-use__*` 工具。

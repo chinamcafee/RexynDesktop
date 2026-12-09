@@ -18,7 +18,7 @@
  *   驱动永远不会弹自己的窗口。
  */
 import { execFile, spawn } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -475,4 +475,32 @@ export function registerRexynCuaPermissionIpcHandlers(logger: DriverLogger): voi
   void ensureRexynCuaDaemon(logger).then((ready) => {
     if (!ready) logger.warn("[rexyn-cua] embedded daemon 未就绪，将在首次查询时重试");
   });
+}
+
+/**
+ * 给 agent/Bash 暴露一个 PATH 级的 `cua-driver` 命令。
+ *
+ * 内置引擎的真实二进制叫 `cua-driver-local`（避免和用户自装的 cua-driver 撞名），
+ * 但它不在 PATH 上；旧技能按 `cua-driver` 名字 spawn 时会 ENOENT，于是
+ * "Browser Use 失败 → Computer Use 兜底" 这条退路有一半是断的（2026-12-09 实测）。
+ *
+ * 做法：在 ~/.RexynDesktop/bin 下建一个同名软链，返回该目录，由调用方前置到 PATH。
+ * 不改内置 app 的二进制名——那是 TCC 授权主体的一部分，改名会带来额外风险。
+ */
+export function ensureCuaDriverShim(): string | null {
+  const target = resolveDriverCommand();
+  if (!target.startsWith("/") || !existsSync(target)) {
+    return null;
+  }
+  const shimDir = join(homedir(), ".RexynDesktop", "bin");
+  const shim = join(shimDir, "cua-driver");
+  try {
+    mkdirSync(shimDir, { recursive: true });
+    if (existsSync(shim)) rmSync(shim, { force: true });
+    symlinkSync(target, shim);
+    chmodSync(shim, 0o755);
+    return shimDir;
+  } catch {
+    return null;
+  }
 }

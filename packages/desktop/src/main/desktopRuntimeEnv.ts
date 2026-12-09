@@ -603,6 +603,8 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
   // 少了这一行，production 包和 dev 的非法取值都会原样穿透到 Host。
   delete inheritedEnv[ZCODE_DYNAMIC_WORKFLOW_MODE_ENV];
 
+  const cuaDriverShimDir = ensureCuaDriverShim();
+
   return {
     ...inheritedEnv,
     // OTLP 凭据只定向传到 host；host 初始化 services 时会立即捕获并从 process.env 清除，
@@ -640,6 +642,11 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
       ? { [ZCODE_CUA_BUNDLED_HELPER_APP_PATH_ENV]: bundledCuaHelperAppPath }
       : {}),
     ...(resolvedGlmBinaryPath ? { GLM_BINARY_PATH: resolvedGlmBinaryPath } : {}),
+    // 让 agent/Bash 能用 `cua-driver` 这个名字直接拉起内置引擎：
+    // 真实二进制叫 cua-driver-local 且不在 PATH 上，旧技能按 cua-driver spawn 会 ENOENT。
+    ...(cuaDriverShimDir
+      ? { PATH: [cuaDriverShimDir, rawInheritedEnv.PATH].filter(Boolean).join(":") }
+      : {}),
     ...(resolvedLarkCliBinaryPath ? { ZCODE_LARK_CLI_BINARY: resolvedLarkCliBinaryPath } : {}),
   };
 }
