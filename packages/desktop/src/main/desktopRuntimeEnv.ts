@@ -604,6 +604,9 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
   delete inheritedEnv[ZCODE_DYNAMIC_WORKFLOW_MODE_ENV];
 
   const cuaDriverShimDir = ensureCuaDriverShim();
+  // node-repl-host（官方插件）的 Computer Use 运行时按 REXYN_CUA_DRIVER 取命令，
+  // 缺省才回落到 PATH 里的 cua-driver。显式给绝对路径，避免依赖 PATH/shim。
+  const cuaDriverPath = bundledCuaDriverPath();
 
   return {
     ...inheritedEnv,
@@ -647,6 +650,7 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
     ...(cuaDriverShimDir
       ? { PATH: [cuaDriverShimDir, rawInheritedEnv.PATH].filter(Boolean).join(":") }
       : {}),
+    ...(cuaDriverPath ? { REXYN_CUA_DRIVER: cuaDriverPath } : {}),
     ...(resolvedLarkCliBinaryPath ? { ZCODE_LARK_CLI_BINARY: resolvedLarkCliBinaryPath } : {}),
   };
 }

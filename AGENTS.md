@@ -157,5 +157,7 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 - 在 `~/.RexynDesktop/bin/cua-driver` 建软链指向内置引擎；
 - 把该目录前置到 `PATH`。
 
+主进程还会显式注入 `REXYN_CUA_DRIVER=<内置引擎绝对路径>`——官方 `node-repl-host` 插件的
+Computer Use 运行时按这个变量取命令，缺省才回落到 PATH 里的 `cua-driver`。
 因此技能里直接调 `cua-driver` 即可，**不要**改内置 app 的可执行名——它属于 TCC 授权主体，
 改名需要重签与重新授权。Rexyn 自带技能仍优先用 `mcp__computer-use__*` 工具。

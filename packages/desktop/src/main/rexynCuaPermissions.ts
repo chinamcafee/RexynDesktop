@@ -487,6 +487,12 @@ export function registerRexynCuaPermissionIpcHandlers(logger: DriverLogger): voi
  * 做法：在 ~/.RexynDesktop/bin 下建一个同名软链，返回该目录，由调用方前置到 PATH。
  * 不改内置 app 的二进制名——那是 TCC 授权主体的一部分，改名会带来额外风险。
  */
+/** 返回内置引擎的绝对路径；不可用时返回 null。 */
+export function bundledCuaDriverPath(): string | null {
+  const candidate = resolveDriverCommand();
+  return candidate.startsWith("/") && existsSync(candidate) ? candidate : null;
+}
+
 export function ensureCuaDriverShim(): string | null {
   const target = resolveDriverCommand();
   if (!target.startsWith("/") || !existsSync(target)) {
