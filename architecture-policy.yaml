@@ -2749,3 +2749,9 @@ exceptions:
     paths:
       - packages/ui/src/settings/VaultBackupSection.tsx
     reason: 凭据保险箱的备份目录设置分区，只被 SettingsPage 按分区 id 渲染，读写的是既有的 /local/vault/settings 接口；不新增进程、协议或状态 owner，接管整个 settings 未受管目录不在本次范围内。
+  - id: rexyn-user-path-copy-existing-edit
+    rule: unmanaged-new-file
+    paths:
+      - packages/desktop/src/main/workflowArtifactFile.ts
+      - packages/ui/src/components/workflow-timeline/workflowRunSave.ts
+    reason: 用户可见路径文案与注释统一为 ~/.RexynDesktop（工作流落点预览、临时目录说明），只改字符串与注释，不改函数签名、状态归属或模块依赖；接管整个 desktop/ui 未受管目录不在本次范围内。
