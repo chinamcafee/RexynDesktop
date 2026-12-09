@@ -183,7 +183,7 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
    3.3 计划与执行：rexyn_deploy_plan 生成计划（缺 SSH 私钥会停在 BLOCKED，把 next_steps 原样告诉我）→ 补齐后 rexyn_deploy_apply → 用 rexyn_deploy_status 跟进步骤。
    3.4 任何一步返回权限不足，按【对话约定】就地补权后重试本步，**不要重新买机器、不要重建实例**。
 4. 收尾（**必须，且固定格式**）：
-   4.1 **先入库**：部署成功后立刻调 rexyn_vault_record，origin 传 project:<项目id> 或 workspace:<当前工作区>，rel_path=credentials/app/kkrepo.json，kind=credential.app.login，purpose="kkRepo 登录凭据"，content={public_url, internal_url, admin_user, admin_password, api_token, host, internal_host}。其中 public_url 供你在浏览器访问，internal_url 供同 VPC 的 k3s 集群拉制品；internal_host 取机器内网 IP（metadata 或 hostname -I），缺失时要回机器补查，不要留空。入库后保险箱是唯一长期副本。
+   4.1 **先入库**：部署成功后立刻调 rexyn_vault_record，origin **必须**传 project:<项目id>（不要用 device，否则删项目时无法按归属清理），rel_path=credentials/app/kkrepo.json，kind=credential.app.login，purpose="kkRepo 登录凭据"，content={public_url, internal_url, admin_user, admin_password, api_token, host, internal_host}。其中 public_url 供你在浏览器访问，internal_url 供同 VPC 的 k3s 集群拉制品；internal_host 取机器内网 IP（metadata 或 hostname -I），缺失时要回机器补查，不要留空。入库后保险箱是唯一长期副本。
    4.2 **再总结**：最后一条消息必须先给一个「部署完成总结」区块，四项缺一不可：
    - 公网地址：http://<endpoint>（可点击）
    - 内网地址：http://<internal_url>（同 VPC 的 k3s 用这个拉制品）
@@ -193,7 +193,7 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
    这四项取自 rexyn_deploy_status 的 outputs；密码与 Token 在记录里是掩码，**真实值从机器上的 summary_path（默认 /opt/kkrepo/conf/deploy-summary.txt，0600）读一次**，把值写进总结区块，不要只贴路径、也不要让我自己去翻文件。总结之后再说：项目仓库命名（proj-<slug>-oci/helm/raw）、可复制的 registries.yaml 片段，最后提示我可以去「RexynOps → 制品源」做 S-1。密码与 Token 只在这一次总结里出现，不要写进代码、文件或后续对话。
 
 5. 功能初始化（第二阶段，部署成功后接着做；先问我要不要现在做）：
-   5.1 COS：用 $control-browser 在已登录的腾讯云控制台创建**专用桶**（地域必须与 kkRepo 的 CVM 相同；私有读写；名称 <项目前缀>-kkrepo-<APPID>），再建 CAM 子用户（仅编程访问、不绑预设策略）与自定义策略，策略只给该桶的读写与分片动作（cos:HeadBucket/GetBucket/GetBucketLocation/GetObject/PutObject/DeleteObject/InitiateMultipartUpload/UploadPart/CompleteMultipartUpload/AbortMultipartUpload/ListMultipartUploads/ListParts，resource 限定到该桶及其 /*）。创建密钥后立刻 rexyn_vault_record，rel_path=credentials/cloud/tencent-cos-kkrepo.json，content={bucket,region,endpoint,access_key,secret_key,prefix}；密钥不在对话/总结里回显。桶可复用已有，但必须是私有且同地域。
+   5.1 COS：用 $control-browser 在已登录的腾讯云控制台创建**专用桶**（地域必须与 kkRepo 的 CVM 相同；私有读写；名称 <项目前缀>-kkrepo-<APPID>），再建 CAM 子用户（仅编程访问、不绑预设策略）与自定义策略，策略只给该桶的读写与分片动作（cos:HeadBucket/GetBucket/GetBucketLocation/GetObject/PutObject/DeleteObject/InitiateMultipartUpload/UploadPart/CompleteMultipartUpload/AbortMultipartUpload/ListMultipartUploads/ListParts，resource 限定到该桶及其 /*）。创建密钥后立刻 rexyn_vault_record，origin 必须传 project:<项目id>，rel_path=credentials/cloud/tencent-cos-kkrepo.json，content={bucket,region,endpoint,access_key,secret_key,prefix}；密钥不在对话/总结里回显。桶可复用已有，但必须是私有且同地域。
    5.2 初始化仓库：调 rexyn_kkrepo_bootstrap，base_url 用公网地址、admin_user/admin_password 用第 4 步拿到的管理员凭据、cos 用刚入库的四项。工具会读取清单文件 ~/.RexynDesktop/config/kkrepo-repositories.json（首次从内置模板生成），建 COS blob store 并探针，再按清单建 14 个仓库与 3 个组，最后验证 docker/helm/raw 三类拉取。**不要手写 14 个 curl**；清单要改镜像地址时改这个文件，不需要升级桌面端。
    5.3 收尾：registries_snippet 写入保险箱 credentials/app/kkrepo-registries.yaml（内网地址 <内网IP>:8080），并在总结里给出仓库清单、三项验证结果、以及"节点侧如何使用"的三行说明。任何一项验证非 2xx 都要如实报告，不要用"应该可以"带过。
 
