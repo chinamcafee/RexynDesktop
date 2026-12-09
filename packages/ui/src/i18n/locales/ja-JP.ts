@@ -3269,6 +3269,9 @@ const jaJP: Record<string, string> = {
   // Terminal
   "terminal.exited": "[プロセスが終了しました]",
   "terminal.title": "ターミナル",
+  "terminal.mirror.readonly": "AI 実行 · 読み取り専用",
+  "terminal.mirror.running": "実行中",
+  "terminal.mirror.takeover": "引き継ぐ",
   "terminal.show": "ターミナルの表示切り替え",
   "terminal.hide": "ターミナルの表示切り替え",
   "terminal.toggle": "ターミナルの表示切り替え",

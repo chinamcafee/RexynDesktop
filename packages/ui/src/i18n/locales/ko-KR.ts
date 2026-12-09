@@ -3182,6 +3182,9 @@ const koKR: Record<string, string> = {
   // Terminal
   "terminal.exited": "[프로세스 종료됨]",
   "terminal.title": "터미널",
+  "terminal.mirror.readonly": "AI 실행 · 읽기 전용",
+  "terminal.mirror.running": "실행 중",
+  "terminal.mirror.takeover": "인계",
   "terminal.show": "터미널 전환",
   "terminal.hide": "터미널 전환",
   "terminal.toggle": "터미널 전환",

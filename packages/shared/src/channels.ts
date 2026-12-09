@@ -475,6 +475,8 @@ export const PlatformChannels = {
   ExtensionNotificationClick: "zcode:extension-notification-click",
   /** Renderer → Main：导出日志（打包 ~/.zcode/v2 及外部 agent 日志为 zip 并在 Finder 中显示） */
   ExportLogs: "zcode:export-logs",
+  RexynShellEvents: "zcode:rexyn-shell-events",
+  RexynShellCancel: "zcode:rexyn-shell-cancel",
   /** Renderer → Main：截取当前窗口作为反馈附件 */
   CaptureWindowScreenshot: "zcode:capture-window-screenshot",
   /**

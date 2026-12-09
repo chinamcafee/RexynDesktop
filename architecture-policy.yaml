@@ -2755,3 +2755,10 @@ exceptions:
       - packages/desktop/src/main/workflowArtifactFile.ts
       - packages/ui/src/components/workflow-timeline/workflowRunSave.ts
     reason: 用户可见路径文案与注释统一为 ~/.RexynDesktop（工作流落点预览、临时目录说明），只改字符串与注释，不改函数签名、状态归属或模块依赖；接管整个 desktop/ui 未受管目录不在本次范围内。
+  - id: rexyn-shell-mirror
+    rule: unmanaged-new-file
+    paths:
+      - packages/desktop/src/main/rexynShellMonitor.ts
+      - packages/ui/src/terminal/shellMirror.ts
+      - packages/ui/src/terminal/ShellMirrorSession.tsx
+    reason: 只读终端镜像（Bridge shell 事件 → main 代理 → 终端面板 tab）。三个文件各自只依赖既有 IPC/终端主题，不新增进程或状态 owner；接管仍走既有 TerminalSession，不改变 PTY 语义。

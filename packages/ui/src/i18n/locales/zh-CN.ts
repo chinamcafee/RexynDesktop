@@ -3367,6 +3367,9 @@ const zhCN: Record<string, string> = {
   // 终端
   "terminal.exited": "[进程已退出]",
   "terminal.title": "终端",
+  "terminal.mirror.readonly": "AI 执行 · 只读",
+  "terminal.mirror.running": "执行中",
+  "terminal.mirror.takeover": "接管",
   "terminal.show": "打开终端",
   "terminal.hide": "收起终端",
   "terminal.toggle": "切换终端",

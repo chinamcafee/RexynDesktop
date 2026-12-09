@@ -946,6 +946,12 @@ contextBridge.exposeInMainWorld("zcode", {
     path?: string;
     error?: string;
   }> => ipcRenderer.invoke(PlatformChannels.ExportLogs),
+  /** 只读终端镜像：拉取 Bridge shell 事件增量 */
+  getRexynShellEvents: (since: number) =>
+    ipcRenderer.invoke(PlatformChannels.RexynShellEvents, since),
+  /** 接管前中断 AI 正在执行的命令 */
+  cancelRexynShellCommand: (commandId: string) =>
+    ipcRenderer.invoke(PlatformChannels.RexynShellCancel, commandId),
   /** 截取当前窗口，用于错误反馈携带现场画面 */
   captureWindowScreenshot: () => ipcRenderer.invoke(PlatformChannels.CaptureWindowScreenshot),
   // CDP-on-guest pivot：`<webview>` guest dom-ready 后上报 webContentsId 给 main attach。

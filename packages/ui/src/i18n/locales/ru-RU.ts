@@ -3243,6 +3243,9 @@ const ruRU: Record<string, string> = {
   // Terminal
   "terminal.exited": "[Процесс завершён]",
   "terminal.title": "Терминал",
+  "terminal.mirror.readonly": "Выполнение AI · только чтение",
+  "terminal.mirror.running": "Выполняется",
+  "terminal.mirror.takeover": "Перехватить",
   "terminal.show": "Показать/скрыть терминал",
   "terminal.hide": "Показать/скрыть терминал",
   "terminal.toggle": "Показать/скрыть терминал",

@@ -3622,6 +3622,9 @@ const enUS: Record<string, string> = {
   // Terminal
   "terminal.exited": "[Process exited]",
   "terminal.title": "Terminal",
+  "terminal.mirror.readonly": "AI run · read-only",
+  "terminal.mirror.running": "Running",
+  "terminal.mirror.takeover": "Take over",
   "terminal.show": "Toggle terminal",
   "terminal.hide": "Toggle terminal",
   "terminal.toggle": "Toggle terminal",

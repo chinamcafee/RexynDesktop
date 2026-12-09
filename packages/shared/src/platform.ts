@@ -886,6 +886,12 @@ export interface IPlatformService {
    */
   getPathForFile?(file: unknown): string | null;
 
+  /** 读取 Bridge 的 shell 事件增量（只读终端镜像）。 */
+  getRexynShellEvents?(since: number): Promise<{ seq: number; events: unknown[] }>;
+
+  /** 中断一条正在执行的 Bridge 命令；UI「接管」用。 */
+  cancelRexynShellCommand?(commandId: string): Promise<{ cancelled: boolean }>;
+
   /** 把 Agent 已授权的 Desktop 本地视频路径转换为可供媒体元素读取的宿主 URL。 */
   createLocalMediaPreviewUrl?(path: string): string;
 
