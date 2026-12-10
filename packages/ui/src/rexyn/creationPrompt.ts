@@ -81,7 +81,9 @@ export const REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS = [
 
 export const REXYN_PROJECT_CREATE_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
-${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 请按技能文档执行：先用选项卡片问清项目类型（部署项目 standard / 本地 Demo scratch）；若选部署项目，再问模板（K3s 集群 / kkRepo 制品源 / 空白）。然后问应用名、环境与计算资源来源，创建项目元数据；需要计算资源时在同一会话里按技能的步骤继续。具体流程以技能为准，这里不重复。`;
+${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} **通用收尾（所有项目类型固定执行，不允许省略）**：任何一次“新建项目 + 部署完成”之后，必须调用 LLM 对部署结果做一次信息提取，按凭据/公钥私钥、公网内网 IP、登录账号、API Token、kubeconfig、Secret Key 分类，写入凭据保险箱的「部署项目」Tab（origin=project:<项目id>）。这是固定流程，不依赖项目类型；提取由你完成，不要写成桌面端规则引擎。收纳完成后再做最终总结。
+
+请按技能文档执行：先用选项卡片问清项目类型（部署项目 standard / 本地 Demo scratch）；若选部署项目，再问模板（K3s 集群 / kkRepo 制品源 / 空白）。然后问应用名、环境与计算资源来源，创建项目元数据；需要计算资源时在同一会话里按技能的步骤继续。具体流程以技能为准，这里不重复。`;
 /**
  * 菜单里已经选过模板时用的提示词。
  *

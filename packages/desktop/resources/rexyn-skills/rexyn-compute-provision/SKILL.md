@@ -18,7 +18,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 1. **凭证就绪检查** → 缺则一次性开通（见“凭证开通”）。
 2. **实时发现** → `GET /api/providers/discover`（可用区、可售机型、镜像、VPC/子网/安全组/密钥对）。
 3. **网络就绪** → `POST /api/providers/<vendor>/network/ensure`（子网 + 安全组 + 固定端口规则，含出站）。
-4. **SSH 访问方式四选一** → 按选择导入本机已有私钥 / 生成新密钥对 / 云端新建 / 账号密码（见“SSH 访问方式”）。
+4. **SSH 访问方式四选一（固定顺序）** → 本机新建 / 本机已有 / 密码 / 云上新建并下载（见“SSH 访问方式”）。
 5. **出采购计划** → `RexynCloudPlan`（真实询价，超出预算即拒绝）。
 6. **人工审批（弹窗，不跳页）** → 调 `rexyn_cloud_approve`（或 `POST /api/cloud/compute/approve`）。RexynDesktop 会在当前会话之上弹出审批卡片，操作员点「批准并购买」或「拒绝」，工具等到决定才返回。**不要**让用户切到 RexynOps 页面，**不要**用 AskUserQuestion 问审批方式，也**不要**自己调 `/api/plans/approve` 签发。
 7. **执行** → `rexyn_cloud_buy`（或 `RexynCloudExecute`），回读校验 VPC/子网/安全组/计费方式/密钥。
@@ -31,7 +31,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 - 付费授权与**预算上限**（按量付费也是付费）。
 - 计算资源形态：`k3s-ha` / `k3s-single` / `docker` / `linux-bare`（可多选，后续可再加）。
 - 项目名不合法时：给 2–3 个规范前缀让用户选。
-- **SSH 访问方式**：三种选一（见下）。
+- **SSH 访问方式**：固定四选一（见下）。
 - 用户明确要求固定地域/可用区/机型/版本时才问细节。
 
 不要问：provider（项目已定）、可用区（用实时库存自动挑并报告）、VPC/子网（能自动建就自动建）、安全组规则、Ubuntu 镜像、系统盘、带宽、是否要公网 IP（默认要，用于 SSH）。
@@ -264,43 +264,38 @@ curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/network/ensure \
 
 NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.0/0` 一条了事：VPC CIDR 那条是**正确性**需要（kube-proxy DNAT 后流量可能落到另一台节点），`ssh_cidr` 那条是**可用性**需要（运维本机浏览器要能打开 NodePort 暴露的面板）。响应里的 `node_ports{exposed, range, cidrs}` 就是回显这个决定，报告时直接引用。
 
-## SSH 访问方式（四选一，由用户决定）
+## SSH 访问方式（四选一，固定文案与顺序）
 
-必须用一张 `AskUserQuestion` 问一次。**只使用下面四个选项，文案与顺序不得增删改**；
-用户本机没有 `~/.ssh/*.pub` 时省略第 1 项，其余三项仍要完整给出。
+**对一切接管云服务器的场景共用**：不分云厂商、不分 CVM/轻量/裸金属/已有实例，一律用同一张 `AskUserQuestion`，一次给全四个选项，**不得省略、不得改序、不得加第五项**（本机没有 `~/.ssh/*.pub` 也必须保留第 2 项，选它时再引导生成或改用第 1 项）。
 
-1. **用本机已有私钥（推荐）**：复用 `~/.ssh` 里已有的密钥对，只把公钥导入云端，私钥从不离开本机。
-   ```bash
-   ls ~/.ssh/*.pub   # 选一个已有公钥；没有就省略本项
-   curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
-     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat ~/.ssh/<已有公钥>)\"}"
-   # 返回 key_id，填入 RexynCloudPlan 的 key_ids
-   ```
-2. **Rexyn 生成一组新密钥对**：生成新的 ed25519 密钥，公钥导入云端，私钥**立刻收进凭据保险箱**（不是留在会话工作区）。
+1. **在本机新建 SSH 密钥对**：生成新的 ed25519 密钥，公钥导入云端，私钥立刻收进凭据保险箱（不是留在会话工作区）。
    ```bash
    ssh-keygen -t ed25519 -N '' -C "<项目前缀>@rexynops" -f <workspace>/ssh/<项目前缀>_ed25519
    curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
      -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat <workspace>/ssh/<项目前缀>_ed25519.pub)\"}"
    ```
-   然后调 **`rexyn_vault_import`**：`origin` 传 `project:<项目id>` 或 `workspace:<当前工作区>`，`source_path` 传私钥绝对路径，`kind=credential.ssh.private_key`，`remove_source=true`。**把返回的 `absolute_path` 作为后续所有 `ssh_key` / `--ssh-key` 的值。**
-   与第 1 项的区别：不动 `~/.ssh`，密钥与项目一一对应，删项目即删密钥。
-3. **在云端新建密钥对**：由云厂商侧生成，私钥只在创建时返回一次，Bridge 写成 0600 文件并只返回路径。
+   然后调 **`rexyn_vault_import`**：`origin=project:<项目id>`，`source_path` 传私钥绝对路径，`kind=credential.ssh.private_key`，`remove_source=true`；把返回的 `absolute_path` 作为后续所有 `ssh_key` / `--ssh-key`。
+
+2. **使用本机已有密钥对**：复用 `~/.ssh` 里已有的密钥对，只把公钥导入云端，私钥从不离开本机。
+   ```bash
+   ls ~/.ssh/*.pub
+   curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
+     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat ~/.ssh/<已有公钥>)\"}"
+   ```
+
+3. **使用密码**：`RexynCloudPlan` 传 `ssh_access_mode=password`（且不传 `key_ids`）。Bridge 生成强密码、写 0600 文件、只把路径放进计划。
+   ```bash
+   bash scripts/k3s-bootstrap.sh ... --ssh-password-file <password_file>
+   ```
+   本机没有 `sshpass` 时脚本会打印 `ssh-copy-id` 命令并退出码 3（需要人工一步，不是失败）；用户执行后原样重跑同一条命令即可。
+
+4. **在云上新建密钥对并把私钥下载回本机**：由云厂商侧生成，私钥只在创建时返回一次，Bridge 写成 0600 文件并只返回路径。
    ```bash
    curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
      -H 'Content-Type: application/json' -d '{"action":"create","region":"<region>","name":"<项目前缀>_k3s","output_dir":"<workspace>/ssh"}'
    ```
-   若用户在控制台创建：提醒「私钥只在创建时能下载一次」，并核对 `discover` 返回的密钥对列表中该密钥对本机是否真的持有私钥。**不要在未核对前断言“私钥没落盘”**。
-   拿到私钥文件后同样要 `rexyn_vault_import` 收进保险箱，再用返回路径。
-4. **账号密码**：`RexynCloudPlan` 传 `ssh_access_mode=password`（且不传 `key_ids`）。Bridge 生成强密码、写 0600 文件、只把路径放进计划，密码不出现在计划正文与响应里。
-   ```bash
-   # 引导阶段用密码换密钥：装一次公钥后即可改用密钥
-   bash scripts/k3s-bootstrap.sh ... --ssh-password-file <password_file>
-   ```
-   本机没有 `sshpass` 时，脚本会打印 `ssh-copy-id` 命令并**退出码 3**（不是失败，是“需要人工一步”）。请用户执行一次，然后**原样重跑同一条命令**：脚本会先验证私钥能否登录全部主机，能就自动继续，不需要 `--ssh-key`、不需要改参数。不要把退出码 3 当错误上报，也不要建议用户去装 `sshpass`。
+   若用户在控制台创建：提醒「私钥只在创建时能下载一次」，并核对 `discover` 的密钥对列表中本机是否真的持有私钥。拿到私钥后同样 `rexyn_vault_import` 收进保险箱，再用返回路径。
 
-> **私钥一律入库**：无论私钥来自本机生成、云端创建返回，还是密码换密钥后的新文件，只要落在 `<workspace>` 下，就立刻 `rexyn_vault_import`（`remove_source=true`），并用返回的 `absolute_path`。会话工作区会被清理，保险箱才是长期副本；留在工作区的私钥一旦丢失，已购机器就再也连不上。
-
-**已有实例补绑密钥**（例如购买时漏了）：`POST /api/providers/<vendor>/keypairs`，`action=attach`。Bridge 会自动「普通关机 → 绑定 → 启动」，并提示**公网 IP 可能变化**。不要自己按 Stop/Start，尤其不要用 `STOP_CHARGING`（该模式不支持绑定密钥）。
 
 ## 出采购计划
 
@@ -360,6 +355,15 @@ bash scripts/k3s-bootstrap.sh \
 三种形态：
 
 - `k3s-ha`：`--servers` 三台；全部 `Ready` 后 `RexynProjectBindCluster`。
+- **部署完成后的固定收纳（不能省）**：集群 READY 后，用 LLM 从部署结果、kubeconfig、机器清单里提取信息，按下面固定分类写入凭据保险箱（`origin=project:<项目id>`），不要写死在代码里的规则引擎：
+  | rel_path | kind | 内容 |
+  | --- | --- | --- |
+  | `credentials/app/kubeconfig` | `credential.k8s.kubeconfig` | `kubeconfig.yaml` 原文（`rexyn_vault_import` 直接导入文件，不要转 JSON） |
+  | `credentials/ssh/<项目>_ed25519` | `credential.ssh.private_key` | 私钥（`rexyn_vault_import`，`remove_source=true`） |
+  | `credentials/app/nodes.json` | `credential.app.inventory` | 3 台节点的 name/role/private_ip/public_ip/instance_id，LLM 从部署输出归纳 |
+  | `credentials/app/access.json` | `credential.app.login` | ssh_user、key_path（保险箱内）、cloud_key_id、api_endpoint_internal/public |
+  收纳后向用户汇报“已入库 N 条”，并检查保险箱「部署项目」Tab 对应该项目计数不为 0。
+
 - `k3s-single`：`--servers` 一台，**不要**声称 HA。
 - `docker`：只装 Docker Engine + compose 插件，`docker version` 与 `docker compose version` 都通过即止，不绑定集群。
 - `linux-bare`：只做基础准备，不装 Docker/K3s。

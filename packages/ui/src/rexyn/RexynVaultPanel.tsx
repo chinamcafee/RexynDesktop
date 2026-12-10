@@ -371,6 +371,14 @@ function originRelativeRoot(origin: { kind: string; id: string }): string {
 }
 
 /** 条目在磁盘上的绝对路径；外部引用直接用自己的路径。 */
+function isKubeconfigEntry(entry: VaultEntry): boolean {
+  return (
+    entry.kind.toLowerCase().includes("kubeconfig") ||
+    /kubeconfig.*\.ya?ml$/i.test(entry.relPath) ||
+    entry.relPath.endsWith(".kubeconfig")
+  );
+}
+
 function entryAbsolutePath(vaultRoot: string, entry: VaultEntry): string {
   if (entry.externalPath) return entry.externalPath;
   if (!vaultRoot) return "";
@@ -2225,6 +2233,34 @@ function EntryTable(props: {
                 >
                   <Trash2 className="size-3.5" />
                 </button>
+                {isKubeconfigEntry(entry) ? (
+                  <button
+                    type="button"
+                    title="一键设为/取消本机默认 kubeconfig（写入 shell rc 受管块）"
+                    aria-label="切换默认 kubeconfig"
+                    className="rounded p-1 text-[10px] font-semibold text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      const target = entryAbsolutePath(props.vaultRoot, entry);
+                      if (!target) return;
+                      void bridge<{ ok: boolean; active: boolean; shell: string; rc_path: string }>(
+                        "/local/kubeconfig/toggle",
+                        "POST",
+                        { path: target },
+                      )
+                        .then((result) =>
+                          window.alert(
+                            result.active
+                              ? `已设为默认 kubeconfig（${result.shell}：${result.rc_path}），新开终端生效。`
+                              : `已取消默认 kubeconfig（${result.rc_path}），新开终端生效。`,
+                          ),
+                        )
+                        .catch((error) => window.alert(`切换失败：${errorText(error)}`));
+                    }}
+                  >
+                    K
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   title={
