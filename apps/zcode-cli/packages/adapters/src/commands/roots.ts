@@ -16,6 +16,8 @@ export interface CustomCommandRootResolutionOptions {
   extraResolvedRoots?: CustomCommandRoot[];
   homeDirectory?: string;
   includeZcodeCommands?: boolean;
+  /** Rexyn：用户级命令只认这个目录（~/.RexynDesktop/commands），不再扫 .zcode/.agents。 */
+  userCommandDirectory?: string;
 }
 
 export async function resolveDefaultCustomCommandRoots(
@@ -44,7 +46,12 @@ export async function resolveDefaultCustomCommandRoots(
   }
 
   if (includeZcode) {
-    roots.push(...commandRootsForBase(home, "user", nextPriority));
+    const userCommandDirectory = options.userCommandDirectory?.trim();
+    if (userCommandDirectory) {
+      roots.push(root(resolve(userCommandDirectory), "user", "zcode", nextPriority()));
+    } else {
+      roots.push(...commandRootsForBase(home, "user", nextPriority));
+    }
   }
 
   const projectDirectories = await resolveProjectDirectories(resolvedWorkingDirectory);

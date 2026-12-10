@@ -4214,6 +4214,10 @@ async function snapshotWithDiagnostics(
         context.deps?.env?.REXYN_HOME?.trim() ||
         context.deps?.env?.ZCODE_HOME?.trim() ||
         undefined,
+      userCommandDirectory: (() => {
+        const home = context.deps?.env?.REXYN_HOME?.trim() || context.deps?.env?.ZCODE_HOME?.trim();
+        return home ? `${home}/commands` : undefined;
+      })(),
       extraRoots: context.deps?.env?.REXYN_BUILTIN_COMMANDS_DIR?.trim()
         ? [context.deps.env.REXYN_BUILTIN_COMMANDS_DIR.trim()]
         : undefined,

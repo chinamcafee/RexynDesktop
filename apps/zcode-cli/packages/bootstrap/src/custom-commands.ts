@@ -25,6 +25,8 @@ export interface ListZCodeCustomCommandsOptions {
   additionalDirectories?: readonly string[];
   /** 额外命令根（内置 bundle 的命令目录）：不经命名空间，直接按 /<name> 暴露。 */
   extraRoots?: string[];
+  /** Rexyn 用户级命令目录（~/.RexynDesktop/commands）。 */
+  userCommandDirectory?: string;
 }
 
 export interface InspectZCodeCustomCommandOptions extends ListZCodeCustomCommandsOptions {
@@ -104,6 +106,7 @@ async function createCustomCommandDiscovery(options: ListZCodeCustomCommandsOpti
       disabledPaths: collectDisabledPaths(configResult.config.commandOverrides),
       homeDirectory: options.homeDirectory,
       extraRoots: options.extraRoots,
+      userCommandDirectory: options.userCommandDirectory,
       additionalDirectories: options.additionalDirectories,
     }),
     workingDirectory,
