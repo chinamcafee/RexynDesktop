@@ -336,6 +336,11 @@ bash scripts/k3s-bootstrap.sh \
 要点：
 
 - **先发现制品源，再装集群**：先调 **`rexyn_artifact_source`**（自动读 Bridge 项目/机器记录并 SSH 读 kkRepo 部署摘要，返回 `artifact_base_url`、`registry_endpoint`、`api_token`）；失败再退回 `rexyn_project_dependencies` / `preview_dependency`。调用脚本时显式传 `--private-base <artifact_base_url> --private-token <api_token> --mirror private`（kkRepo 读仓库需要认证；token 不要回显）。只有两者都失败或私有源探测失败时才退回 `--mirror auto`，并在总结里说明退回了公网。
+- **版本由用户决定（固定弹窗）**：装集群前先跑 `scripts/k3s-list-versions.sh` 拿到最近三个稳定版本，用一张 `AskUserQuestion` 给三个选项：①latest（写明版本号）②latest 之前一个版本（写明版本号）③latest 之前两个版本（写明版本号）。用户可以用 Other 自行填写任意版本。**不要默认 latest，也不要跳过这一步。**
+- **任意版本缺失都走同步，不是 latest 特例**：用选中版本跑 `--fetch-only --mirror private`；若预检 404，立刻执行
+  `bash scripts/k3s-artifact-sync.sh --version <版本> --kkrepo-base <内网地址> --token <api_token>`
+  把 binary / install.sh / airgap / sha256 下载校验后 PUT 到 `raw-hosted`，然后**同步等待**它结束并重跑预检；通过后再买机器。同步失败就停下来报告缺哪个文件，不要退回公网。
+  说明：kkRepo 的 proxy 是**请求时同步回源**，没有后台补版本任务；404 还会进负缓存，所以不能靠“等一会儿再试”，必须显式同步到 hosted。
 - **操作者上行不是瓶颈**：私有源模式下脚本默认 `--artifact-mode node`，由每台节点直接从 kkRepo 拉 binary/install.sh/airgap 并校验 sha256；只有公网源才由操作者下载后 SCP。若节点访问不了制品源，显式传 `--artifact-mode operator`。
 - **join 必须用首台内网 IP**：脚本会回读 `/var/lib/rancher/k3s/server/node-token` 并把 `K3S_URL` 改成 `https://<首台内网IP>:6443`；不要用自造 token 或公网地址。
 - **买机器前先做一次 `--fetch-only --mirror private --private-base ...` 预检**：在本机把 binary/install.sh/airgap 全部拉一遍并校验；预检不过就不要先买机器，先把缺的制品补进 kkRepo `raw-hosted`（组 `raw-k3s` 会优先命中 hosted）。
