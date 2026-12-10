@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import {
   AlertTriangle,
   Archive,
+  Cable,
   ArrowRightLeft,
   Download,
   FolderOpen,
@@ -2234,33 +2235,61 @@ function EntryTable(props: {
                   <Trash2 className="size-3.5" />
                 </button>
                 {isKubeconfigEntry(entry) ? (
-                  <button
-                    type="button"
-                    title="一键设为/取消本机默认 kubeconfig（写入 shell rc 受管块）"
-                    aria-label="切换默认 kubeconfig"
-                    className="rounded p-1 text-[10px] font-semibold text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      const target = entryAbsolutePath(props.vaultRoot, entry);
-                      if (!target) return;
-                      void bridge<{ ok: boolean; active: boolean; shell: string; rc_path: string; warning?: string }>(
-                        "/local/kubeconfig/toggle",
-                        "POST",
-                        { path: target },
-                      )
-                        .then((result) =>
-                          window.alert(
-                            (result.active
-                              ? `已设为默认 kubeconfig（${result.shell}：${result.rc_path}），新开终端生效。`
-                              : `已取消默认 kubeconfig（${result.rc_path}），新开终端生效。`) +
-                              (result.warning ? `\n\n${result.warning}` : ""),
-                          ),
+                  <span className="mr-1 inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-surface/40 p-0.5">
+                    <button
+                      type="button"
+                      title="设为 / 取消本机默认 kubeconfig"
+                      aria-label="切换默认 kubeconfig"
+                      className="rounded p-1 text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        const target = entryAbsolutePath(props.vaultRoot, entry);
+                        if (!target) return;
+                        void bridge<{ ok: boolean; active: boolean; shell: string; rc_path: string; warning?: string }>(
+                          "/local/kubeconfig/toggle",
+                          "POST",
+                          { path: target },
                         )
-                        .catch((error) => window.alert(`切换失败：${errorText(error)}`));
-                    }}
-                  >
-                    K
-                  </button>
+                          .then((result) =>
+                            window.alert(
+                              (result.active
+                                ? `已设为默认 kubeconfig（${result.shell}：${result.rc_path}），新开终端生效。`
+                                : `已取消默认 kubeconfig（${result.rc_path}），新开终端生效。`) +
+                                (result.warning ? `\n\n${result.warning}` : ""),
+                            ),
+                          )
+                          .catch((error) => window.alert(`切换失败：${errorText(error)}`));
+                      }}
+                    >
+                      <KeyRound className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="拉起 / 停止 SSH 隧道并托管进程"
+                      aria-label="切换 SSH 隧道"
+                      className="rounded p-1 text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        const target = entryAbsolutePath(props.vaultRoot, entry);
+                        if (!target) return;
+                        void bridge<{ active: boolean; pid?: number; stopped_pid?: number; local_port?: string; ssh?: string; remote?: string; error?: string }>(
+                          "/local/kubeconfig/tunnel",
+                          "POST",
+                          { path: target },
+                        )
+                          .then((result) =>
+                            window.alert(
+                              result.active
+                                ? `SSH 隧道已托管（pid ${result.pid}）：127.0.0.1:${result.local_port} → ${result.remote}，经 ${result.ssh}。`
+                                : `SSH 隧道已停止（pid ${result.stopped_pid ?? "-"}）。`,
+                            ),
+                          )
+                          .catch((error) => window.alert(`隧道操作失败：${errorText(error)}`));
+                      }}
+                    >
+                      <Cable className="size-3.5" />
+                    </button>
+                  </span>
                 ) : null}
                 <button
                   type="button"
