@@ -2104,6 +2104,14 @@ exceptions:
     rule: unmanaged-new-file
     paths: [packages/ui/src/ToolCallBlocks/renderers/ExecuteOutput.tsx]
     reason: 完整 Shell 输出需要可折叠滚动与运行期预览回退；该既有渲染器位于未受管 ui 模块，本次不接管整个 ToolCallBlocks 目录。
+  - id: rexyn-path-migration-legacy-files
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/core/src/permission/workflow-draft-path.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/workflow-drafts.ts
+      - packages/services/src/subagents/subagentRuntimeConfig.ts
+      - packages/shared/src/onboardingRecord.ts
+    reason: 路径迁移前已存在于工作区的既有文件，随 git add -A 首次入库；不在此基础上接管所属模块。
   - id: rexyn-cloud-credentials-section
     rule: unmanaged-new-file
     paths: [packages/ui/src/settings/CloudCredentialsSection.tsx]
