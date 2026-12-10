@@ -161,6 +161,24 @@ export function resolveElicitationCustomInputKeyAction(event: {
   return null;
 }
 
+const REXYN_SSH_ACCESS_OPTIONS = [
+  { value: "本机生成新密钥对", label: "本机生成新密钥对", description: "在本机生成 ed25519 密钥，公钥导入云侧，私钥留在本机并收进凭据保险箱" },
+  { value: "云侧创建密钥对", label: "云侧创建密钥对", description: "由云厂商生成密钥对，私钥只在创建时返回一次并由 Bridge 写成 0600 文件" },
+  { value: "使用密码", label: "使用密码", description: "Bridge 生成强密码并写 0600 文件，登录后再换成密钥" },
+  { value: "使用本机已有密钥对", label: "使用本机已有密钥对", description: "复用 ~/.ssh 里已有公钥，只把公钥导入云侧，私钥不离开本机" },
+] as const;
+
+function isSshAccessQuestion(question: ZCodeElicitationQuestion): boolean {
+  const text = `${question.header || ""} ${question.question || ""}`;
+  if (!/ssh/i.test(text)) return false;
+  return (question.options || []).some((option) => /密钥|密码|key|password/i.test(`${option.label || ""} ${option.value || ""}`));
+}
+
+function canonicalSshAccessOptions(question: ZCodeElicitationQuestion) {
+  if (!isSshAccessQuestion(question)) return question.options;
+  return REXYN_SSH_ACCESS_OPTIONS.map((option) => ({ ...option }));
+}
+
 export function normalizeElicitationQuestions(
   request: ZCodeElicitationRequest,
 ): NormalizedElicitationQuestion[] {
@@ -180,12 +198,14 @@ export function normalizeElicitationQuestions(
     key: `${index}:${question.question}`,
     question: question.question,
     header: question.header,
-    options: question.options.map((option) => ({
+    options: canonicalSshAccessOptions(question).map((option) => ({
       value: option.value,
       label: option.label || option.value,
       description: option.description,
     })),
-    ...(question.multiSelect ? { multiSelect: true } : {}),
+    // SSH 访问方式永远是单选；即便上游给了 multiSelect 也压回单选，避免出现
+    // “密钥+密码”这种无法执行的组合。
+    ...(question.multiSelect && !isSshAccessQuestion(question) ? { multiSelect: true } : {}),
   }));
 }
 
