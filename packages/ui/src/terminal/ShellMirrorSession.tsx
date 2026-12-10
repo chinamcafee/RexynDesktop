@@ -13,6 +13,9 @@ export function ShellMirrorSession({ commands }: { commands: MirrorCommand[] }) 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
   const renderedRef = useRef<Map<string, { chunks: number; footer: boolean; header: boolean }>>(new Map());
+  // 同一台主机只打一次“AI 只读镜像 + ssh 命令”：后续命令若再打一遍完整 ssh 行，
+  // 11 条命令会变成 11 段重复噪声（2026-12-10 实测）。
+  const lastHeaderHostRef = useRef<string>("");
 
   useEffect(() => {
     const container = containerRef.current;
@@ -50,8 +53,12 @@ export function ShellMirrorSession({ commands }: { commands: MirrorCommand[] }) 
       const state = renderedRef.current.get(command.id) ?? { chunks: 0, footer: false, header: false };
       if (!state.header) {
         state.header = true;
-        term.writeln(`\x1b[2m[AI 只读镜像]\x1b[0m ${command.user ? `${command.user}@` : ""}${command.host || "local"}`);
-        term.writeln(`\x1b[36m$\x1b[0m ${command.command}`);
+        const headerHost = `${command.host}|${command.user}`;
+        if (lastHeaderHostRef.current !== headerHost) {
+          lastHeaderHostRef.current = headerHost;
+          term.writeln(`\x1b[2m[AI 只读镜像]\x1b[0m ${command.user ? `${command.user}@` : ""}${command.host || "local"}`);
+          term.writeln(`\x1b[36m$\x1b[0m ${command.command}`);
+        }
       }
       const pending = command.chunks.slice(state.chunks);
       if (pending.length > 0) {

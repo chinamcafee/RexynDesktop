@@ -225,7 +225,7 @@ export interface BrowserViewViewportChangedPayload extends BrowserViewOperationP
 
 // 旧默认预算 1500ms 在慢机器或后台窗口中不足以等待连续稳定帧；main 与 renderer
 // 共用这个默认值，并由 prepare payload 传递实际覆盖值，避免两端 deadline 再次漂移。
-export const BROWSER_SCREENSHOT_SURFACE_PREPARE_TIMEOUT_MS = 3_000;
+export const BROWSER_SCREENSHOT_SURFACE_PREPARE_TIMEOUT_MS = 15_000;
 
 /** 截图/录制握手对 renderer 预览比例的瞬时要求；缺失时沿用用户当前预览。 */
 export type BrowserViewSurfaceScaleMode = "current" | "unscaled";

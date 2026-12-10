@@ -26,12 +26,14 @@ description: "跨网站的人机验证通用能力：图片选择、点选文字
 - **L1 DOM / canvas（同源）**：`tab.playwright.domSnapshot()` 读题目文字；canvas 用
   `canvas.toDataURL()`，背景图用 `fetch(url)` 转 base64，再 `nodeRepl.emitImage(...)`。
 - **L2 页面截图**：`tab.screenshot({ clip })` 只截验证码区域；失败或超时改全页
-  `tab.screenshot({})`。拿到图后**在同一个 JS 调用里** `nodeRepl.emitImage(shot)`。
+  `tab.screenshot({})`。截图表面准备超时已放宽到 **15s**；若仍超时，**间隔 1s 重试一次全页截图**（合成器取帧槽位需要冷却）。
+  拿到图后**在同一个 JS 调用里** `nodeRepl.emitImage(shot)`。
 - **L3 CDP 截图**：通过 `mcp__node_repl__js` 对当前 tab 发
   `Page.captureScreenshot`（`fromSurface: true`）。它绕过页面合成器的常见超时。
-- **L4 桌面截图（兜底）**：调 `mcp__computer-use__*` 截图当前 RexynDesktop 窗口。
-  这是跨域 iframe + 页面截图超时**唯一可靠**的取图方式：它截的是屏幕像素，不受同源策略影响。
-  先 `list_apps` 找到应用，再截图；坐标用桌面截图的坐标系。
+- **L4 桌面截图（兜底）**：
+  1. **优先调 `rexyn_capture_screen`**（内置系统级 screencapture）：默认全屏，传 `window_id` 截指定窗口。它不依赖浏览器合成器，也不依赖 CUA 的窗口可访问性，是最可靠的一层；返回 PNG 路径后用 `node_repl` 读取并 `emitImage`。
+  2. 需要窗口级坐标时再用 `mcp__computer-use__*`：**必须重新 `list_windows` 取当前 pid 的窗口 id**，绝不能复用应用重启前的旧 `window_id`（旧 id 会让 `get_app_state` 返回空 app/window，这不是权限问题）。
+  3. `get_app_state` 返回空时，先重新列窗口；仍为空则回到 `rexyn_capture_screen` 全屏截图，再按屏幕坐标换算。
 
 如果 `nodeRepl.emitImage` 返回不支持，或图片没有进入你的上下文：说明当前模型不支持视觉。
 此时**不要再反复截图**——图片类验证直接进入第 5 步，并在提问里说明“当前模型不支持图片”。
