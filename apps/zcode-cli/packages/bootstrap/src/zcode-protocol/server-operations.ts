@@ -4210,7 +4210,13 @@ async function snapshotWithDiagnostics(
       logger: context.logger,
       // Rexyn 的用户级命令只认自己的 home，避免把 ~/.zcode/commands 带进来：
       // 两个产品共享 CLI 代码，但命令目录不应该共享。
-      homeDirectory: context.deps?.env?.REXYN_HOME?.trim() || undefined,
+      homeDirectory:
+        context.deps?.env?.REXYN_HOME?.trim() ||
+        context.deps?.env?.ZCODE_HOME?.trim() ||
+        undefined,
+      extraRoots: context.deps?.env?.REXYN_BUILTIN_COMMANDS_DIR?.trim()
+        ? [context.deps.env.REXYN_BUILTIN_COMMANDS_DIR.trim()]
+        : undefined,
     },
     stateRevision: record.stateRevision,
     target: persistedTarget,

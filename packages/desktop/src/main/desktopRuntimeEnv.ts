@@ -626,6 +626,10 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
     [ZCODE_RUNTIME_ENV_KEY]: resolveHostProcessNodeEnv(),
     // RexynDesktop-owned roots; inherited ZCode paths must not leak into host/agent.
     ZCODE_HOME: rexynHome,
+    // 随应用打包的斜杠命令目录（Resources/commands）：不依赖用户 home，也不会被其它产品读到。
+    ...(existsSync(join(process.resourcesPath, "commands"))
+      ? { REXYN_BUILTIN_COMMANDS_DIR: join(process.resourcesPath, "commands") }
+      : {}),
     // 显式数据根必须下发给 Host，否则 settings/provider_config 会回落到 HOME 下的另一套目录。
     REXYN_HOME: rexynHome,
     ZCODE_DATA_BASE_DIR: dataBaseDir,

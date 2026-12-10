@@ -23,6 +23,8 @@ export interface ListZCodeCustomCommandsOptions {
   userConfigPath?: string;
   workingDirectory?: string;
   additionalDirectories?: readonly string[];
+  /** 额外命令根（内置 bundle 的命令目录）：不经命名空间，直接按 /<name> 暴露。 */
+  extraRoots?: string[];
 }
 
 export interface InspectZCodeCustomCommandOptions extends ListZCodeCustomCommandsOptions {
@@ -101,6 +103,7 @@ async function createCustomCommandDiscovery(options: ListZCodeCustomCommandsOpti
       extraResolvedRoots: pluginOutcome.commandRoots,
       disabledPaths: collectDisabledPaths(configResult.config.commandOverrides),
       homeDirectory: options.homeDirectory,
+      extraRoots: options.extraRoots,
       additionalDirectories: options.additionalDirectories,
     }),
     workingDirectory,
