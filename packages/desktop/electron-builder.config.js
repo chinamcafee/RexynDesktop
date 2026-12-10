@@ -1057,6 +1057,12 @@ export default {
     { from: resolve(workspaceRoot, noticesFileName), to: noticesFileName },
     // 内置斜杠命令：随应用走，不依赖 ~/.RexynDesktop 或用户 home。
     { from: resolve(dirname(new URL(import.meta.url).pathname), "resources/commands"), to: "commands" },
+    // K3s bootstrap 脚本与制品源配置必须随包分发：Bridge 会把它们复制进项目工作区，
+    // 缺了它们 AI 只能回退公网或在节点上 curl | sh。
+    { from: resolve(workspaceRoot, "..", "scripts", "k3s-bootstrap.sh"), to: "scripts/k3s-bootstrap.sh" },
+    { from: resolve(workspaceRoot, "..", "scripts", "headlamp-install.sh"), to: "scripts/headlamp-install.sh" },
+    { from: resolve(workspaceRoot, "..", "configs", "artifact-sources.conf"), to: "configs/artifact-sources.conf" },
+
     ...(targetPlatform.os === "darwin"
       ? [
           ...(shouldPackageComputerUseHelper

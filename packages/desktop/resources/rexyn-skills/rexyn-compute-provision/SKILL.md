@@ -340,6 +340,8 @@ bash scripts/k3s-bootstrap.sh \
 
 要点：
 
+- **先发现制品源，再装集群**：调用 `rexyn_project_dependencies` / `rexyn_project_preview_dependency` 读取 `artifact-source`（kkRepo）服务的 `endpoint` 与凭据；把 raw 基址换算成 `<endpoint>/repository/raw-k3s`，调用脚本时显式传 `--private-base <该地址> --mirror private`。只有依赖缺失或私有源探测失败时才退回 `--mirror auto`，并在总结里说明退回了公网。
+- **买机器前先做一次 `--fetch-only --mirror private --private-base ...` 预检**：在本机把 binary/install.sh/airgap 全部拉一遍并校验；预检不过就不要先买机器，先把缺的制品补进 kkRepo `raw-hosted`（组 `raw-k3s` 会优先命中 hosted）。
 - `--servers` 只接受 1 或 3。K3s 内置 etcd 只支持 1 或 3 个 server，**3 就是产品上限**（已决策不做 5：收益有限，成本与故障面都翻倍）。要更多算力请加 `--agents`，不要试图绕开这个校验。
 - **镜像地址不在脚本里。** `scripts/k3s-bootstrap.sh` 与 `scripts/headlamp-install.sh` 都从 `artifact-sources.conf` 读源（`configs/artifact-sources.conf`，或与脚本同目录的一份）。脚本找不到配置会**直接失败**，不会静默用内置地址。因此调用前先确认配置已随脚本一起就位（Bridge 会把两者一起装进 `scripts/`）。
 - 切换源用参数，不要改文件、不要改代码：`--mirror public`（跳过私有源，私有源故障时用）、`--mirror mirror`（只用私有源，未配置则报错）、`--mirror daocloud`（钉死单源定位问题）、`--mirror none`（不联网）。`--artifact-config PATH` 可指定另一份配置。
