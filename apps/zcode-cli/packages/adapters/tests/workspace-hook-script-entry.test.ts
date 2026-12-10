@@ -74,9 +74,9 @@ describe("identifyWorkspaceHookScriptPath", () => {
   it.each([
     ["./scripts/x.sh", "scripts/x.sh"],
     ["scripts/x.sh --log=out.log", "scripts/x.sh"],
-    ["bash .zcode/hook.sh", ".RexynDesktop/hook.sh"],
+    ["bash .zcode/hook.sh", ".zcode/hook.sh"],
     ["bash hook.sh", "hook.sh"],
-    ["node .zcode/audit.mjs --log=.zcode/audit.log", ".RexynDesktop/audit.mjs"],
+    ["node .zcode/audit.mjs --log=.zcode/audit.log", ".zcode/audit.mjs"],
     ["python3 tools/check.py arg", "tools/check.py"],
     ['"$CLAUDE_PROJECT_DIR"/hooks/x.sh', "hooks/x.sh"],
     ['bash "$ZCODE_PROJECT_DIR"/x.sh', "x.sh"],
