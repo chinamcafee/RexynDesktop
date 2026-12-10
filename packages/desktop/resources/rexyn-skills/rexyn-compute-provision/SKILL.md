@@ -336,6 +336,8 @@ bash scripts/k3s-bootstrap.sh \
 要点：
 
 - **先发现制品源，再装集群**：先调 **`rexyn_artifact_source`**（自动读 Bridge 项目/机器记录并 SSH 读 kkRepo 部署摘要，返回 `artifact_base_url`、`registry_endpoint`、`api_token`）；失败再退回 `rexyn_project_dependencies` / `preview_dependency`。调用脚本时显式传 `--private-base <artifact_base_url> --private-token <api_token> --mirror private`（kkRepo 读仓库需要认证；token 不要回显）。只有两者都失败或私有源探测失败时才退回 `--mirror auto`，并在总结里说明退回了公网。
+- **操作者上行不是瓶颈**：私有源模式下脚本默认 `--artifact-mode node`，由每台节点直接从 kkRepo 拉 binary/install.sh/airgap 并校验 sha256；只有公网源才由操作者下载后 SCP。若节点访问不了制品源，显式传 `--artifact-mode operator`。
+- **join 必须用首台内网 IP**：脚本会回读 `/var/lib/rancher/k3s/server/node-token` 并把 `K3S_URL` 改成 `https://<首台内网IP>:6443`；不要用自造 token 或公网地址。
 - **买机器前先做一次 `--fetch-only --mirror private --private-base ...` 预检**：在本机把 binary/install.sh/airgap 全部拉一遍并校验；预检不过就不要先买机器，先把缺的制品补进 kkRepo `raw-hosted`（组 `raw-k3s` 会优先命中 hosted）。
 - `--servers` 只接受 1 或 3。K3s 内置 etcd 只支持 1 或 3 个 server，**3 就是产品上限**（已决策不做 5：收益有限，成本与故障面都翻倍）。要更多算力请加 `--agents`，不要试图绕开这个校验。
 - **镜像地址不在脚本里。** `scripts/k3s-bootstrap.sh` 与 `scripts/headlamp-install.sh` 都从 `artifact-sources.conf` 读源（`configs/artifact-sources.conf`，或与脚本同目录的一份）。脚本找不到配置会**直接失败**，不会静默用内置地址。因此调用前先确认配置已随脚本一起就位（Bridge 会把两者一起装进 `scripts/`）。
