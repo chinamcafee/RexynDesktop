@@ -264,6 +264,13 @@ curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/network/ensure \
 
 NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.0/0` 一条了事：VPC CIDR 那条是**正确性**需要（kube-proxy DNAT 后流量可能落到另一台节点），`ssh_cidr` 那条是**可用性**需要（运维本机浏览器要能打开 NodePort 暴露的面板）。响应里的 `node_ports{exposed, range, cidrs}` 就是回显这个决定，报告时直接引用。
 
+## 云资源命名与备注（通用底层规则，先于一切场景）
+
+- 项目名只允许英文、数字、`_`、`-`；创建项目时后端会硬校验，不通过就不要继续调云 API。
+- 所有资源名固定 `<类型>_<项目>_<环境>_<短码>`：`vm_…` / `sg_…` / `subnet_…` / `kp_…` / `vpc_…` / `cos_…`。不要出现 `kkRepo-hub-subnet`、`link-u-k3s-cluster-sg` 这类场景自拼名。
+- 云表单有“简介/备注/描述”时必须填写具体用途，模板：`RexynOps managed <类型> for project <项目> (<环境>) - <用途>`。
+- 该规则对腾讯云、阿里云及后续厂商一致，不因资源类型或部署场景改变。
+
 ## SSH 访问方式（四选一，固定文案与顺序）
 
 **对一切接管云服务器的场景共用**：不分云厂商、不分 CVM/轻量/裸金属/已有实例，一律用同一张 `AskUserQuestion`，一次给全四个选项，**不得省略、不得改序、不得加第五项**（本机没有 `~/.ssh/*.pub` 也必须保留第 2 项，选它时再引导生成或改用第 1 项）。
@@ -272,7 +279,7 @@ NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.
    ```bash
    ssh-keygen -t ed25519 -N '' -C "<项目前缀>@rexynops" -f <workspace>/ssh/<项目前缀>_ed25519
    curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
-     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat <workspace>/ssh/<项目前缀>_ed25519.pub)\"}"
+     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"environment\":\"<env>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat <workspace>/ssh/<项目前缀>_ed25519.pub)\"}"
    ```
    然后调 **`rexyn_vault_import`**：`origin=project:<项目id>`，`source_path` 传私钥绝对路径，`kind=credential.ssh.private_key`，`remove_source=true`；把返回的 `absolute_path` 作为后续所有 `ssh_key` / `--ssh-key`。
 
@@ -280,7 +287,7 @@ NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.
    ```bash
    ls ~/.ssh/*.pub
    curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/keypairs \
-     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat ~/.ssh/<已有公钥>)\"}"
+     -H 'Content-Type: application/json' -d "{\"action\":\"import\",\"region\":\"<region>\",\"environment\":\"<env>\",\"name\":\"<项目前缀>_k3s\",\"public_key\":\"$(cat ~/.ssh/<已有公钥>)\"}"
    ```
 
 3. **使用密码**：`RexynCloudPlan` 传 `ssh_access_mode=password`（且不传 `key_ids`）。Bridge 生成强密码、写 0600 文件、只把路径放进计划。

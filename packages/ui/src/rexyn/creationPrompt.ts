@@ -81,7 +81,12 @@ export const REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS = [
 
 export const REXYN_PROJECT_CREATE_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
-${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} **通用收尾（所有项目类型固定执行，不允许省略）**：任何一次“新建项目 + 部署完成”之后，必须调用 LLM 对部署结果做一次信息提取，按凭据/公钥私钥、公网内网 IP、登录账号、API Token、kubeconfig、Secret Key 分类，写入凭据保险箱的「部署项目」Tab（origin=project:<项目id>）。这是固定流程，不依赖项目类型；提取由你完成，不要写成桌面端规则引擎。收纳完成后再做最终总结。
+${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} **通用底层规则：云资源命名与备注（所有云厂商、所有资源类型、所有场景默认生效）**
+- 项目名只允许英文、数字、'_'、'-'；不合规直接拒绝创建，不放行到任何云 API。
+- 所有云资源名统一为 '<类型简称>_<项目名>_<环境>_<短码>'，例如 'sg_kkrepo_dev_a1b2'、'vm_kkrepo_dev_a1b2'、'subnet_kkrepo_dev_a1b2'、'kp_kkrepo_dev_a1b2'。类型简称固定：vm / sg / subnet / vpc / kp / cos 等；不得按场景另起一套命名。
+- 云表单有“简介/备注/描述”字段时必须填写，内容为“RexynOps managed <类型> for project <项目> (<环境>) - <用途>”，用途要具体（如 K3s control plane and NodePort traffic），不得留空或写占位词。
+
+**通用收尾（所有项目类型固定执行，不允许省略）**：任何一次“新建项目 + 部署完成”之后，必须调用 LLM 对部署结果做一次信息提取，按凭据/公钥私钥、公网内网 IP、登录账号、API Token、kubeconfig、Secret Key 分类，写入凭据保险箱的「部署项目」Tab（origin=project:<项目id>）。这是固定流程，不依赖项目类型；提取由你完成，不要写成桌面端规则引擎。收纳完成后再做最终总结。
 
 请按技能文档执行：先用选项卡片问清项目类型（部署项目 standard / 本地 Demo scratch）；若选部署项目，再问模板（K3s 集群 / kkRepo 制品源 / 空白）。然后问应用名、环境与计算资源来源，创建项目元数据；需要计算资源时在同一会话里按技能的步骤继续。具体流程以技能为准，这里不重复。`;
 /**
