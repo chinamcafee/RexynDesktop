@@ -45,7 +45,7 @@ describe("visualize protocol-only skill discovery", () => {
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "loads skills with a read-only project config directory",
     async () => {
-      const directory = join(root, ".zcode");
+      const directory = join(root, ".RexynDesktop");
       const configPath = join(directory, "config.json");
       const original = JSON.stringify({
         plugins: { enabledPlugins: { [VISUALIZE_PLUGIN_ID]: true } },
@@ -271,9 +271,9 @@ describe("visualize protocol-only skill discovery", () => {
     "keeps protocol draft discovery consistent with enabled=%s",
     async (enabled) => {
       if (enabled) {
-        await mkdir(join(root, ".zcode"));
+        await mkdir(join(root, ".RexynDesktop"));
         await writeFile(
-          join(root, ".zcode", "config.json"),
+          join(root, ".RexynDesktop", "config.json"),
           JSON.stringify({
             plugins: {
               visualizeDefaultOffMigrated: true,

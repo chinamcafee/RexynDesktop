@@ -64,7 +64,7 @@ const DEFAULT_CONFIG_FILE = "config.json";
  * 用户配置根。
  *
  * RexynDesktop 是独立产品，配置必须落在自己的目录下（默认 ~/.RexynDesktop/cli），
- * 不再读写上游的 ~/.zcode/cli——那是另一个产品的数据目录，混用会导致
+ * 不再读写上游的 ~/.RexynDesktop/cli——那是另一个产品的数据目录，混用会导致
  * "设置页改的是 A、运行时读的是 B"。
  * 需要隔离时用 REXYN_AGENT_CONFIG_DIR 覆盖（测试与多实例用）。
  */

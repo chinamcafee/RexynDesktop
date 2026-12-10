@@ -8,14 +8,14 @@ describe("workspace hook project provenance", () => {
         {
           type: "command",
           command: "./scripts/session-start.sh",
-          source: { kind: "project", path: "/workspace/.zcode/config.json" },
+          source: { kind: "project", path: "/workspace/.RexynDesktop/config.json" },
         },
         60_000,
       ),
     ).toMatchObject({
       clientVisible: true,
       sourceKind: "project",
-      sourcePath: "/workspace/.zcode/config.json",
+      sourcePath: "/workspace/.RexynDesktop/config.json",
     });
   });
 });

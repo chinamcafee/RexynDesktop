@@ -11,11 +11,11 @@ import {
 afterEach(() => setDataBaseDir(null));
 
 describe("RexynDesktop data isolation", () => {
-  it("uses ~/.RexynDesktop and never ~/.zcode", () => {
+  it("uses ~/.RexynDesktop and never ~/.RexynDesktop", () => {
     setDataBaseDir("/tmp/rexyn-home");
     expect(REXYN_DATA_ROOT_DIR_NAME).toBe(".RexynDesktop");
     expect(basename(getZCodeDataRootDir())).toBe(".RexynDesktop");
-    expect(getZCodeDataRootDir()).not.toContain(".zcode");
+    expect(getZCodeDataRootDir()).not.toContain(".RexynDesktop");
     expect(getAppConfigDir().endsWith("/.RexynDesktop/v2")).toBe(true);
   });
 

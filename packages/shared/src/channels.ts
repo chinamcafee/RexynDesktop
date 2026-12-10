@@ -249,7 +249,7 @@ export const PlatformChannels = {
   SelectFile: "zcode:select-file",
   /** 打开系统多文件选择框 */
   SelectFiles: "zcode:select-files",
-  /** Renderer → Main：写入宿主 ~/.zcode 临时文本附件 */
+  /** Renderer → Main：写入宿主 ~/.RexynDesktop 临时文本附件 */
   CreateTempTextAttachment: "zcode:create-temp-text-attachment",
   /** Renderer → Main：把 dwf 产物某一版的字节落成本机副本（「作为文件打开」） */
   MaterializeWorkflowArtifactFile: "zcode:materialize-workflow-artifact-file",
@@ -473,7 +473,7 @@ export const PlatformChannels = {
   ShowExtensionNotification: "zcode:show-extension-notification",
   /** Main → Preload：用户点了扩展通知，携带插件 id 与要打开的视图 */
   ExtensionNotificationClick: "zcode:extension-notification-click",
-  /** Renderer → Main：导出日志（打包 ~/.zcode/v2 及外部 agent 日志为 zip 并在 Finder 中显示） */
+  /** Renderer → Main：导出日志（打包 ~/.RexynDesktop/v2 及外部 agent 日志为 zip 并在 Finder 中显示） */
   ExportLogs: "zcode:export-logs",
   RexynShellEvents: "zcode:rexyn-shell-events",
   RexynShellCancel: "zcode:rexyn-shell-cancel",

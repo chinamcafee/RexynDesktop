@@ -170,7 +170,7 @@ export function inferScriptWorkflowScope(
   scriptPath: string,
   workingDirectory: string,
 ): "explicit" | "project" | "user" {
-  if (isWithin(scriptPath, join(workingDirectory, ".zcode", "workflows"))) return "project";
+  if (isWithin(scriptPath, join(workingDirectory, ".RexynDesktop", "workflows"))) return "project";
   if (isWithin(scriptPath, join(process.env.ZCODE_HOME?.trim() || homedir(), "workflows"))) return "user";
   return "explicit";
 }

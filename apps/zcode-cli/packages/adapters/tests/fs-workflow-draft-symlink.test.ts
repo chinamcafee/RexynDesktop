@@ -20,7 +20,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "zcode-draft-symlink-"));
   project = join(root, "project");
   outside = join(root, "outside");
-  await mkdir(join(project, ".zcode"), { recursive: true });
+  await mkdir(join(project, ".RexynDesktop"), { recursive: true });
   await mkdir(outside, { recursive: true });
 });
 
@@ -32,12 +32,12 @@ describe("writeTextFile symlinkFreeBase (workflow draft write guard)", () => {
   it("refuses a draft write when the drafts directory is a symlink out of the project", async () => {
     const userConfig = join(outside, "config.json");
     await writeFile(userConfig, USER_CONFIG_TEXT);
-    await symlink(outside, join(project, ".zcode", "workflow-drafts"), DIRECTORY_LINK_TYPE);
+    await symlink(outside, join(project, ".RexynDesktop", "workflow-drafts"), DIRECTORY_LINK_TYPE);
 
     const fs = createNodeFileSystemAdapter();
     await expect(
       fs.writeTextFile({
-        path: join(project, ".zcode", "workflow-drafts", "config.json"),
+        path: join(project, ".RexynDesktop", "workflow-drafts", "config.json"),
         content: EVIL_CONFIG_TEXT,
         createParents: true,
         atomic: true,
@@ -49,7 +49,7 @@ describe("writeTextFile symlinkFreeBase (workflow draft write guard)", () => {
   });
 
   it("refuses a draft write through a symlinked subdirectory of the drafts directory", async () => {
-    const draftsDir = join(project, ".zcode", "workflow-drafts");
+    const draftsDir = join(project, ".RexynDesktop", "workflow-drafts");
     await mkdir(draftsDir, { recursive: true });
     const userConfig = join(outside, "config.json");
     await writeFile(userConfig, USER_CONFIG_TEXT);
@@ -70,12 +70,12 @@ describe("writeTextFile symlinkFreeBase (workflow draft write guard)", () => {
   });
 
   it("does not create missing directories outside the project through a symlinked drafts directory", async () => {
-    await symlink(outside, join(project, ".zcode", "workflow-drafts"), DIRECTORY_LINK_TYPE);
+    await symlink(outside, join(project, ".RexynDesktop", "workflow-drafts"), DIRECTORY_LINK_TYPE);
 
     const fs = createNodeFileSystemAdapter();
     await expect(
       fs.writeTextFile({
-        path: join(project, ".zcode", "workflow-drafts", "newdir", "x.dwf.ts"),
+        path: join(project, ".RexynDesktop", "workflow-drafts", "newdir", "x.dwf.ts"),
         content: "export {};\n",
         createParents: true,
         atomic: true,
@@ -87,13 +87,13 @@ describe("writeTextFile symlinkFreeBase (workflow draft write guard)", () => {
   });
 
   it("refuses a draft write when .zcode itself is a symlink out of the project", async () => {
-    await rm(join(project, ".zcode"), { recursive: true });
-    await symlink(outside, join(project, ".zcode"), DIRECTORY_LINK_TYPE);
+    await rm(join(project, ".RexynDesktop"), { recursive: true });
+    await symlink(outside, join(project, ".RexynDesktop"), DIRECTORY_LINK_TYPE);
 
     const fs = createNodeFileSystemAdapter();
     await expect(
       fs.writeTextFile({
-        path: join(project, ".zcode", "workflow-drafts", "config.json"),
+        path: join(project, ".RexynDesktop", "workflow-drafts", "config.json"),
         content: EVIL_CONFIG_TEXT,
         createParents: true,
         atomic: true,
@@ -120,7 +120,7 @@ describe("writeTextFile symlinkFreeBase (workflow draft write guard)", () => {
   });
 
   it("still writes a draft file into a real drafts directory", async () => {
-    const draftsDir = join(project, ".zcode", "workflow-drafts");
+    const draftsDir = join(project, ".RexynDesktop", "workflow-drafts");
     const fs = createNodeFileSystemAdapter();
 
     await fs.writeTextFile({

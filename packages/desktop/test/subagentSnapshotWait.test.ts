@@ -20,7 +20,7 @@ async function fixture() {
   return root;
 }
 const paths = [
-  "/workspace/.zcode/agents/reviewer.md",
+  "/workspace/.RexynDesktop/agents/reviewer.md",
   String.raw`D:\workspace\.zcode\agents\reviewer.md`,
   String.raw`\\server\share\workspace\.zcode\agents\reviewer.md`,
 ];

@@ -117,7 +117,7 @@ it("publishes private workspace options on save and falls back to user options o
   state.config = JSON.stringify({
     plugins: { dirs: ["/workspace/plugin"], options: { "example@inline": { label: "user" } } },
   });
-  const project = "/workspace/project/.zcode/config.json";
+  const project = "/workspace/project/.RexynDesktop/config.json";
   const secrets = "/workspace/plugin-secrets.json";
   state.files.set(
     project,

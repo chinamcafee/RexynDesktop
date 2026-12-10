@@ -36,7 +36,7 @@ import { setPluginPresentation } from "#e2e/helpers/plugin-management-lifecycle"
 const paths = getE2EAppDataPaths();
 const name = "e2e_workspace_mcp_trust";
 const marker = join(paths.workspace, ".mcp-trust-wire.ndjson");
-const configPath = join(paths.workspace, ".zcode", "config.json");
+const configPath = join(paths.workspace, ".RexynDesktop", "config.json");
 const trustPath = join(paths.storageRoot, "security", "workspace-mcp-trust-v1.json");
 const rowId = testId(TID_MCP_SERVER_ROW, name);
 const pendingTriggerId = "v4-workspace-mcp-pending-trigger";

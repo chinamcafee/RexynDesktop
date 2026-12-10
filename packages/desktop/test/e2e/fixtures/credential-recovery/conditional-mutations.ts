@@ -8,8 +8,8 @@ import { acquireFileLock, atomicWritePrivateTextFile } from "@zcode/shared/node"
 const home = await mkdtemp(join(tmpdir(), "credential-conditional-recovery-"));
 process.env.ZCODE_DATA_BASE_DIR = home;
 const { createCredentialService } = await import("@zcode/services/node");
-const file = join(home, ".zcode", "v2", "credentials.json");
-await mkdir(join(home, ".zcode", "v2"), { recursive: true });
+const file = join(home, ".RexynDesktop", "v2", "credentials.json");
+await mkdir(join(home, ".RexynDesktop", "v2"), { recursive: true });
 const events: string[] = [];
 const service = createCredentialService({
   cipherProvider: { encrypt: (value) => value, decrypt: (value) => value },

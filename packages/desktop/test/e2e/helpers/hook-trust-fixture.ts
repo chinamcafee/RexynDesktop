@@ -21,7 +21,7 @@ export const E2E_HOOK_TRUST_LABELS = {
 /** HK18：入口脚本不存在的声明，没有可审核的内容，不能信任也不会执行（D24）。 */
 export const E2E_HOOK_TRUST_SCRIPT_MISSING_LABEL = "hook-trust-script-missing";
 
-const WORKSPACE_ZCODE_DIR = join(DEFAULT_WORKSPACE, ".zcode");
+const WORKSPACE_ZCODE_DIR = join(DEFAULT_WORKSPACE, ".RexynDesktop");
 const CONFIG_PATH = join(WORKSPACE_ZCODE_DIR, "config.json");
 const RECORDER_PATH = join(WORKSPACE_ZCODE_DIR, "hook-trust-e2e-recorder.mjs");
 const EVIDENCE_DIR = join(DEFAULT_WORKSPACE, ".hook-trust-e2e");
@@ -30,7 +30,7 @@ const EVIDENCE_PATH = join(EVIDENCE_DIR, "executions.jsonl");
 // 与 adapters 的 resolveWorkspaceHookTrustStorePath 默认值一致。
 const TRUST_STORE_PATH = join(
   dirname(DEFAULT_WORKSPACE),
-  ".zcode",
+  ".RexynDesktop",
   "security",
   "workspace-hook-trust-v1.json",
 );
@@ -65,7 +65,7 @@ function missingScriptHook(): Record<string, unknown> {
   return {
     type: "process",
     command: "node",
-    args: [".zcode/hook-trust-missing-script.mjs", E2E_HOOK_TRUST_SCRIPT_MISSING_LABEL],
+    args: [".RexynDesktop/hook-trust-missing-script.mjs", E2E_HOOK_TRUST_SCRIPT_MISSING_LABEL],
     enabled: true,
     timeoutMs: 10000,
   };

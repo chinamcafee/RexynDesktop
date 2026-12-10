@@ -124,7 +124,7 @@ export function summarizeProjectConfigs(files: ProjectConfigFile[]): ProjectConf
 
 export function getProjectConfigBaseDir(path: string): string {
   const configDirectory = dirname(path);
-  return basename(configDirectory) === ".zcode" ? dirname(configDirectory) : configDirectory;
+  return basename(configDirectory) === ".RexynDesktop" ? dirname(configDirectory) : configDirectory;
 }
 
 export function normalizeProjectConfig(

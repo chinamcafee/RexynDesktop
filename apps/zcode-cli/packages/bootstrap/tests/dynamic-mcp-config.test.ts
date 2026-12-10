@@ -16,9 +16,9 @@ it("workspace snapshots reload disk configuration while explicit maps and childr
   const root = await mkdtemp(join(tmpdir(), "mcp-app-source-"));
   const workspace = join(root, "workspace");
   const user = join(root, "user.json");
-  await mkdir(join(workspace, ".zcode"), { recursive: true });
+  await mkdir(join(workspace, ".RexynDesktop"), { recursive: true });
   await writeFile(
-    join(workspace, ".zcode", "config.json"),
+    join(workspace, ".RexynDesktop", "config.json"),
     JSON.stringify({ mcp: { servers: { shared: { command: "project" } } } }),
   );
   await writeFile(
@@ -93,7 +93,7 @@ it("produces the same first snapshot as the startup configuration path", async (
   const inline = join(root, "inline-plugin");
   const installed = join(root, "installed-plugin");
   try {
-    await mkdir(join(workspace, ".zcode"), { recursive: true });
+    await mkdir(join(workspace, ".RexynDesktop"), { recursive: true });
     await mkdir(pluginStorageRoot, { recursive: true });
     for (const [pluginRoot, name] of [
       [inline, "inline-example"],
@@ -123,7 +123,7 @@ it("produces the same first snapshot as the startup configuration path", async (
       }),
     );
     await writeFile(
-      join(workspace, ".zcode", "config.json"),
+      join(workspace, ".RexynDesktop", "config.json"),
       JSON.stringify({
         mcp: {
           servers: {

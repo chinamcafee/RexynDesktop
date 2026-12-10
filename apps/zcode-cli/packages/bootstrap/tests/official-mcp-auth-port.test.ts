@@ -83,14 +83,14 @@ describe("official mcp auth headers port", () => {
 
     await port.resolveHeaders({
       ...BASE_REQUEST,
-      workspacePath: "/data/.zcode/worktrees/3f2a/repo",
+      workspacePath: "/data/.RexynDesktop/worktrees/3f2a/repo",
       workspaceKey: "/projects/repo",
     });
 
     // Host 按 workspaceKey 路由；按工作目录重算会被拒为"未通过工作区路由"（§9.3）。
     expect(sentWorkspace(0)).toEqual({
       workspaceKey: "/projects/repo",
-      workspacePath: "/data/.zcode/worktrees/3f2a/repo",
+      workspacePath: "/data/.RexynDesktop/worktrees/3f2a/repo",
     });
   });
 

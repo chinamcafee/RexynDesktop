@@ -16,7 +16,7 @@ it("imports OAuth without reading an unrelated cached Team key, and re-encrypts 
   fixture.homeDir = join(root, "target");
   // Rexyn fork 把数据根目录改名为 .RexynDesktop；凭据实际写到 {dataBaseDir}/.RexynDesktop/v2。
   fixture.credentialsFile = join(fixture.homeDir, ".RexynDesktop/v2/credentials.json");
-  const sourceDirectory = join(sourceHome, ".zcode/v2");
+  const sourceDirectory = join(sourceHome, ".RexynDesktop/v2");
   const previousHome = process.env.R3_LIVE_SOURCE_HOME;
   const previousSecret = process.env.ZCODE_CREDENTIAL_SECRET;
   const previousDataBaseDir = getDataBaseDir();

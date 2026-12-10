@@ -11,7 +11,7 @@ import {
 } from "@zcode/shared";
 
 let _dataBaseDir: string | null = null;
-/** RexynDesktop owns this directory; ZCode data under ~/.zcode is never read or migrated. */
+/** RexynDesktop owns this directory; ZCode data under ~/.RexynDesktop is never read or migrated. */
 export const REXYN_DATA_ROOT_DIR_NAME = ".RexynDesktop";
 export const ZCODE_WINDOWS_APP_INSTALL_DIR_ENV = "ZCODE_WINDOWS_APP_INSTALL_DIR";
 const envDataBaseDir = process.env.ZCODE_DATA_BASE_DIR?.trim() || null;

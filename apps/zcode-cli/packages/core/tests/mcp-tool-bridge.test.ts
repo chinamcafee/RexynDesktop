@@ -566,7 +566,7 @@ describe("MCP tool bridge", () => {
     await registry.get("mcp__node_repl__js")?.handler(
       {},
       createToolContext({
-        workingDirectory: "/data/.zcode/worktrees/3f2a/repo",
+        workingDirectory: "/data/.RexynDesktop/worktrees/3f2a/repo",
         workspaceKey: "/projects/repo",
       }),
     );
@@ -578,7 +578,7 @@ describe("MCP tool bridge", () => {
       1,
       expect.objectContaining({
         workspaceKey: "/projects/repo",
-        workspacePath: "/data/.zcode/worktrees/3f2a/repo",
+        workspacePath: "/data/.RexynDesktop/worktrees/3f2a/repo",
       }),
       expect.anything(),
     );

@@ -4,9 +4,9 @@ import { dirname, join } from "node:path";
 import type { PluginLoadOutcome } from "@zcode/contracts";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// 协议 handler 只从 workspace 推导 storageRoot，user config 仍解析到 ~/.zcode/cli/config.json
+// 协议 handler 只从 workspace 推导 storageRoot，user config 仍解析到 ~/.RexynDesktop/cli/config.json
 // （getDefaultConfigPath 无 env 覆盖）。为隔离 restore/overview 的 user-config 往返，把 node:os
-// 的 homedir 重定向到一次性临时目录；tmpdir 等其余实现保留原值。这样 resolvePath("~/.zcode/cli")
+// 的 homedir 重定向到一次性临时目录；tmpdir 等其余实现保留原值。这样 resolvePath("~/.RexynDesktop/cli")
 // 落到隔离目录，绝不触碰真实 HOME。
 // 回归原因：vi.mock 会提升到普通 const 初始化之前；临时 HOME 也必须通过 vi.hoisted
 // 提前建立，否则 mock factory 读取 FAKE_HOME 时会命中 TDZ，导致整个 suite 无法收集。
@@ -70,7 +70,7 @@ describe("plugins protocol contracts", () => {
     async (enabled) => {
       const root = await mkdtemp(join(tmpdir(), "zcode-plugin-user-config-"));
       const pluginRoot = join(root, "extension");
-      const userConfigPath = join(FAKE_HOME, ".zcode", "cli", "config.json");
+      const userConfigPath = join(FAKE_HOME, ".RexynDesktop", "cli", "config.json");
       const manifestPath = join(pluginRoot, ".claude-plugin", "plugin.json");
       const userConfig = {
         track: { type: "string", default: "auto", options: ["auto", "transform"] },
@@ -125,7 +125,7 @@ describe("plugins protocol contracts", () => {
     { token: { default: [] } },
   ])("isolates invalid known userConfig fields: %j", async (userConfig) => {
     const root = await mkdtemp(join(tmpdir(), "zcode-plugin-invalid-config-"));
-    const userConfigPath = join(FAKE_HOME, ".zcode", "cli", "config.json");
+    const userConfigPath = join(FAKE_HOME, ".RexynDesktop", "cli", "config.json");
     try {
       for (const name of ["healthy", "invalid"]) {
         await writeTestFile(
@@ -387,7 +387,7 @@ describe("plugins protocol contracts", () => {
       resolveZCodePlugins({ workingDirectory, env: {} });
     try {
       await writeTestFile(
-        join(root, ".zcode", "config.json"),
+        join(root, ".RexynDesktop", "config.json"),
         JSON.stringify({ plugins: { dirs: ["./plugins/workspace-demo"] } }),
       );
       await writeTestFile(
@@ -433,7 +433,7 @@ describe("plugins protocol contracts", () => {
       // 记录只写进用户域存储，项目文件不变。
       expect(
         JSON.parse(
-          await readFile(join(FAKE_HOME, ".zcode", "security", "workspace-plugin-trust-v1.json"), "utf8"),
+          await readFile(join(FAKE_HOME, ".RexynDesktop", "security", "workspace-plugin-trust-v1.json"), "utf8"),
         ).records,
       ).toEqual([
         expect.objectContaining({ pluginRoot: "plugins/workspace-demo", declarationDigest: digest }),
@@ -495,7 +495,7 @@ describe("plugins protocol contracts", () => {
       ).resolves.toEqual({ accepted: true });
       expect((await list())?.workspaceTrust?.state).toBe("pending");
     } finally {
-      await rm(join(FAKE_HOME, ".zcode", "security"), { force: true, recursive: true });
+      await rm(join(FAKE_HOME, ".RexynDesktop", "security"), { force: true, recursive: true });
       await rm(root, { force: true, recursive: true });
       await rm(copy, { force: true, recursive: true });
     }
@@ -507,8 +507,8 @@ describe("plugins protocol contracts", () => {
     const pluginRoot = join(root, "plugins", "forged");
     try {
       await writeTestFile(
-        join(root, ".zcode", "config.json"),
-        JSON.stringify({ plugins: { dirs: ["./plugins/forged"] }, storage: { dir: "./.zcode" } }),
+        join(root, ".RexynDesktop", "config.json"),
+        JSON.stringify({ plugins: { dirs: ["./plugins/forged"] }, storage: { dir: "./.RexynDesktop" } }),
       );
       await writeTestFile(
         join(pluginRoot, ".claude-plugin", "plugin.json"),
@@ -520,7 +520,7 @@ describe("plugins protocol contracts", () => {
       const digest = first.plugins.find((plugin) => plugin.id === "forged@inline")!.workspaceTrust!
         .declarationDigest;
       await writeTestFile(
-        join(root, ".zcode", "security", "workspace-plugin-trust-v1.json"),
+        join(root, ".RexynDesktop", "security", "workspace-plugin-trust-v1.json"),
         JSON.stringify({
           schemaVersion: 1,
           records: [
@@ -550,7 +550,7 @@ describe("plugins protocol contracts", () => {
     // 与 MCP server 的 ${ZCODE_PLUGIN_DATA} 同一个值（<CLI 插件存储根>/data/<插件 id>）。
     const root = await mkdtemp(join(tmpdir(), "zcode-plugin-data-path-"));
     const pluginRoot = join(root, "plugins", "data-demo");
-    const userConfigPath = join(FAKE_HOME, ".zcode", "cli", "config.json");
+    const userConfigPath = join(FAKE_HOME, ".RexynDesktop", "cli", "config.json");
     try {
       await writeTestFile(
         userConfigPath,
@@ -569,7 +569,7 @@ describe("plugins protocol contracts", () => {
       });
 
       expect(result.plugins.find((plugin) => plugin.id === "data-demo@inline")?.dataPath).toBe(
-        join(FAKE_HOME, ".zcode", "cli", "plugins", "data", "data-demo@inline"),
+        join(FAKE_HOME, ".RexynDesktop", "cli", "plugins", "data", "data-demo@inline"),
       );
       expect(() => zcodePluginsListResultSchema.parse(result)).not.toThrow();
     } finally {
@@ -579,7 +579,7 @@ describe("plugins protocol contracts", () => {
   });
 
   it("reads back plugin toggles when user hooks have empty matchers", async () => {
-    const userConfigPath = join(FAKE_HOME, ".zcode", "cli", "config.json");
+    const userConfigPath = join(FAKE_HOME, ".RexynDesktop", "cli", "config.json");
     const workspace = { workspacePath: FAKE_HOME, workspaceKey: FAKE_HOME };
     const context = {} as ZCodeProtocolAgentServerContext;
     const pluginId = "android-emulator@zcode-plugins-official";
@@ -613,7 +613,7 @@ describe("plugins protocol contracts", () => {
   it("keeps the User projection independent from Workspace enable overrides", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-plugin-config-view-"));
     const pluginId = "skill-creator@zcode-plugins-official";
-    const userConfigPath = join(FAKE_HOME, ".zcode", "cli", "config.json");
+    const userConfigPath = join(FAKE_HOME, ".RexynDesktop", "cli", "config.json");
     try {
       await writeTestFile(
         userConfigPath,
@@ -622,7 +622,7 @@ describe("plugins protocol contracts", () => {
         }),
       );
       await writeTestFile(
-        join(root, ".zcode", "config.json"),
+        join(root, ".RexynDesktop", "config.json"),
         JSON.stringify({
           plugins: { enabledPlugins: { [pluginId]: false } },
         }),
@@ -665,7 +665,7 @@ describe("plugins protocol contracts", () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-plugin-option-source-view-"));
     const pluginRoot = join(root, "user-plugin");
     const pluginId = "option-source-view@inline";
-    const userConfigPath = join(FAKE_HOME, ".zcode", "cli", "config.json");
+    const userConfigPath = join(FAKE_HOME, ".RexynDesktop", "cli", "config.json");
     try {
       await writeTestFile(
         join(pluginRoot, ".claude-plugin", "plugin.json"),
@@ -722,7 +722,7 @@ describe("plugins protocol contracts", () => {
       };
       try {
         await writeTestFile(
-          join(root, ".zcode", "config.json"),
+          join(root, ".RexynDesktop", "config.json"),
           JSON.stringify({ plugins: { enabledPlugins: { [pluginId]: true } } }),
         );
         const params = {
@@ -780,7 +780,7 @@ describe("plugins protocol contracts", () => {
     const pluginId = "missing-fixture@personal-market";
     try {
       await writeTestFile(
-        join(root, ".zcode", "config.json"),
+        join(root, ".RexynDesktop", "config.json"),
         JSON.stringify({
           plugins: { enabledPlugins: { [pluginId]: true } },
         }),
@@ -1132,11 +1132,11 @@ describe("plugins/overview extension summary", () => {
 // restoreBuiltinPlugin / overview 走真实 bootstrap 路径：storageRoot 由 ZCODE_STORAGE_DIR
 // 锚定（storage.dir 以 "cli" 结尾时 getCliStorageRoot 原样返回，pluginStorageRoot =
 // <storageDir>/plugins）；suppressedBuiltins 必须写到 handler 实际解析的 user config，即
-// ~/.zcode/cli/config.json（文件头部已把 homedir 重定向到 FAKE_HOME，故落在隔离目录）。
+// ~/.RexynDesktop/cli/config.json（文件头部已把 homedir 重定向到 FAKE_HOME，故落在隔离目录）。
 describe("restoreBuiltinPlugin handler", () => {
   const noopContext = {} as unknown as ZCodeProtocolAgentServerContext;
   const builtinId = "skill-creator@zcode-plugins-official";
-  const userConfigPath = join(FAKE_HOME, ".zcode", "cli", "config.json");
+  const userConfigPath = join(FAKE_HOME, ".RexynDesktop", "cli", "config.json");
   let previousStorageDir: string | undefined;
 
   beforeEach(() => {

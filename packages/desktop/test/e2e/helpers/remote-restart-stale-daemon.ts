@@ -47,17 +47,17 @@ export async function installAndStartRemoteDaemon(
       "set -eu",
       ...(options.nodeOptions
         ? [
-            `"$HOME/.zcode/server/bin/zcode" stop --wait --server-root "$HOME/.zcode/server" --json >/dev/null`,
+            `"$HOME/.RexynDesktop/server/bin/zcode" stop --wait --server-root "$HOME/.RexynDesktop/server" --json >/dev/null`,
           ]
         : []),
       // 直接预装绕过了 Desktop 的 ensureDaemon；未准备密钥会让 Core 在进入待测场景前退出。
       // 复用生产启动入口创建私有凭据密钥，不能写入任意测试密钥或绕过安全校验。
-      `${options.nodeOptions ? `NODE_OPTIONS='${options.nodeOptions}' ` : ""}ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1 "$HOME/.zcode/server/bin/zcode" serve --daemon --prepare-credentials --server-root "$HOME/.zcode/server" --json >/dev/null`,
+      `${options.nodeOptions ? `NODE_OPTIONS='${options.nodeOptions}' ` : ""}ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1 "$HOME/.RexynDesktop/server/bin/zcode" serve --daemon --prepare-credentials --server-root "$HOME/.RexynDesktop/server" --json >/dev/null`,
     ].join("; "),
   );
 }
 
-/** 用 Desktop 将要安装的同一份 archive 安装到远端 `~/.zcode/server`，不启动 daemon。 */
+/** 用 Desktop 将要安装的同一份 archive 安装到远端 `~/.RexynDesktop/server`，不启动 daemon。 */
 export async function installRemoteServerArchive(
   container: string,
   account: RemoteAccount,
@@ -83,13 +83,13 @@ export async function installRemoteServerArchive(
     account,
     [
       "set -eu",
-      'b="$HOME/.zcode/server/.e2e-bootstrap"',
+      'b="$HOME/.RexynDesktop/server/.e2e-bootstrap"',
       'rm -rf "$b"',
       'mkdir -p "$b"',
       `tar -xzf ${remoteArchive} -C "$b" --strip-components=1`,
       // WSL/Docker 的 daemon 不注册 OS service，与 Desktop 的 Docker transport 一致。
       // 仅安装的调用方也会直接启动 user service；与生产 update 一样先准备凭据存储。
-      `ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1 "$b/bin/zcode" update --from-archive ${remoteArchive} --prepare-credentials --server-root "$HOME/.zcode/server" --json >/dev/null`,
+      `ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1 "$b/bin/zcode" update --from-archive ${remoteArchive} --prepare-credentials --server-root "$HOME/.RexynDesktop/server" --json >/dev/null`,
       `rm -rf "$b" ${remoteArchive}`,
     ].join("; "),
   );
@@ -102,7 +102,7 @@ export async function readRemoteDaemonFiles(
   const read = async (name: string): Promise<Record<string, unknown> | null> => {
     try {
       return JSON.parse(
-        await shAs(container, account, `cat "$HOME/.zcode/server/run/${name}"`),
+        await shAs(container, account, `cat "$HOME/.RexynDesktop/server/run/${name}"`),
       ) as Record<string, unknown>;
     } catch {
       return null;
@@ -163,7 +163,7 @@ export async function pointStaleDaemonFilesAt(
   pids: { lockPid: number; statusPid: number; lockIdentity?: string },
 ): Promise<void> {
   const replacePid = (file: string, pid: number) =>
-    `sed -i -E '0,/"pid"[[:space:]]*:[[:space:]]*[0-9]+/s//"pid":${pid}/' "$HOME/.zcode/server/run/${file}"`;
+    `sed -i -E '0,/"pid"[[:space:]]*:[[:space:]]*[0-9]+/s//"pid":${pid}/' "$HOME/.RexynDesktop/server/run/${file}"`;
   await shAs(
     container,
     account,
@@ -173,7 +173,7 @@ export async function pointStaleDaemonFilesAt(
       replacePid("status.json", pids.statusPid),
       ...(pids.lockIdentity
         ? [
-            `sed -i -E 's/"processIdentity":"[^"]*"/"processIdentity":"${pids.lockIdentity}"/' "$HOME/.zcode/server/run/server.lock"`,
+            `sed -i -E 's/"processIdentity":"[^"]*"/"processIdentity":"${pids.lockIdentity}"/' "$HOME/.RexynDesktop/server/run/server.lock"`,
           ]
         : []),
     ].join("; "),

@@ -469,7 +469,7 @@ describe("bundled dynamic-workflows skill", () => {
   // 而 run 真正出错时脚本正文往往已被 compaction 丢出上下文，只有文件还在。
   it("teaches the script-file loop: edit the file, resubmit by path", async () => {
     const skill = await readSkillFile("SKILL.md");
-    expect(skill).toContain(".zcode/workflow-drafts/");
+    expect(skill).toContain(".RexynDesktop/workflow-drafts/");
     expect(skill).toContain("{path}:L{line}:C{column} {message}");
     expect(skill).toContain(
       "**Edit that file and resubmit with `path`. Do not paste the script inline again**",

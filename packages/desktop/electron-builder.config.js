@@ -1055,7 +1055,7 @@ export default {
         ]
       : []),
     { from: resolve(workspaceRoot, noticesFileName), to: noticesFileName },
-    // 内置斜杠命令：随应用走，不依赖 ~/.zcode 或用户 home。
+    // 内置斜杠命令：随应用走，不依赖 ~/.RexynDesktop 或用户 home。
     { from: resolve(dirname(new URL(import.meta.url).pathname), "resources/commands"), to: "commands" },
     ...(targetPlatform.os === "darwin"
       ? [

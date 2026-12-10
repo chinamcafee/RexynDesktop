@@ -50,14 +50,14 @@ describe("config adapters", () => {
   it("resets legacy visualize flags per config once and preserves later opt-in", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-visualize-migration-"));
     const userConfigPath = join(root, "user.json");
-    const projectConfigPath = join(root, ".zcode", "config.json");
+    const projectConfigPath = join(root, ".RexynDesktop", "config.json");
     const id = "visualize@zcode-plugins-official";
     const original = {
       keep: "unknown",
       plugins: { enabledPlugins: { [id]: true, "other@fixture": true } },
     };
     try {
-      await mkdir(join(root, ".zcode"));
+      await mkdir(join(root, ".RexynDesktop"));
       await writeFile(userConfigPath, JSON.stringify(original));
       await writeFile(projectConfigPath, JSON.stringify(original));
       const options = { env: {}, userConfigPath, workingDirectory: root };
@@ -156,9 +156,9 @@ describe("config adapters", () => {
       const root = await mkdtemp(join(tmpdir(), "zcode-visualize-layer-failure-"));
       const id = "visualize@zcode-plugins-official";
       const userConfigPath = join(root, "user.json");
-      const parentPath = join(root, ".zcode", "config.json");
+      const parentPath = join(root, ".RexynDesktop", "config.json");
       const child = join(root, "child");
-      const childPath = join(child, ".zcode", "config.json");
+      const childPath = join(child, ".RexynDesktop", "config.json");
       const explicitPath = join(root, "explicit.json");
       const paths = {
         user: userConfigPath,
@@ -177,8 +177,8 @@ describe("config adapters", () => {
       const { loggerFactory, warn } = captureConfigLogger();
       try {
         await mkdir(join(root, ".git"));
-        await mkdir(join(root, ".zcode"));
-        await mkdir(join(child, ".zcode"), { recursive: true });
+        await mkdir(join(root, ".RexynDesktop"));
+        await mkdir(join(child, ".RexynDesktop"), { recursive: true });
         await writeFile(userConfigPath, config(true));
         await writeFile(parentPath, config(true));
         if (scope === "ancestor") await writeFile(childPath, config(true));
@@ -273,11 +273,11 @@ describe("config adapters", () => {
     },
   );
 
-  it.each(["zcode.json", ".zcode/config.json", "explicit-project.json"])(
+  it.each(["zcode.json", ".RexynDesktop/config.json", "explicit-project.json"])(
     "restricts project runtime parameters while retaining extension settings in %s",
     async (fileName) => {
       const root = await mkdtemp(join(tmpdir(), "zcode-project-runtime-boundary-"));
-      const userPath = join(root, ".zcode", "cli", "config.json");
+      const userPath = join(root, ".RexynDesktop", "cli", "config.json");
       const projectPath = join(root, fileName);
       const skillPath = join(root, "skills", "demo", "SKILL.md");
       const commandPath = join(root, "commands", "demo.md");
@@ -329,7 +329,7 @@ describe("config adapters", () => {
         vi.stubEnv("HOME", root);
         vi.stubEnv("USERPROFILE", root);
         await mkdir(join(root, ".git"));
-        await mkdir(join(root, ".zcode", "cli"), { recursive: true });
+        await mkdir(join(root, ".RexynDesktop", "cli"), { recursive: true });
         await writeFile(userPath, JSON.stringify(userConfig));
         await writeFile(projectPath, JSON.stringify(projectConfig));
         const baseline = createConfig({ env: {}, userConfigPath: userPath });
@@ -558,10 +558,10 @@ describe("config adapters", () => {
   it("merges Workspace Plugin enablement without trusting repository options", async () => {
     const dir = await mkdtemp(join(tmpdir(), "zcode-config-workspace-plugins-"));
     const userPath = join(dir, "user.json");
-    const workspacePath = join(dir, ".zcode", "config.json");
+    const workspacePath = join(dir, ".RexynDesktop", "config.json");
 
     try {
-      await mkdir(join(dir, ".zcode"), { recursive: true });
+      await mkdir(join(dir, ".RexynDesktop"), { recursive: true });
       await writeFile(
         userPath,
         JSON.stringify({
@@ -637,14 +637,14 @@ describe("config adapters", () => {
     }
   });
 
-  it.each(["zcode.json", ".zcode/config.json", "explicit-project.json"])(
+  it.each(["zcode.json", ".RexynDesktop/config.json", "explicit-project.json"])(
     "strips plugin options before validating project config %s",
     async (fileName) => {
       const root = await mkdtemp(join(tmpdir(), "zcode-project-plugin-options-"));
       const path = join(root, fileName);
       try {
         await mkdir(join(root, ".git"));
-        await mkdir(join(root, ".zcode"));
+        await mkdir(join(root, ".RexynDesktop"));
         const original = JSON.stringify({
           plugins: {
             enabledPlugins: { "runner@fixture": true },
@@ -679,13 +679,13 @@ describe("config adapters", () => {
   it("merges skill and command toggles by path across user and project config", async () => {
     const dir = await mkdtemp(join(tmpdir(), "zcode-config-toggle-merge-"));
     const userPath = join(dir, "user.json");
-    const workspacePath = join(dir, ".zcode", "config.json");
+    const workspacePath = join(dir, ".RexynDesktop", "config.json");
     const userSkill = join(dir, "user", "SKILL.md");
     const workspaceSkill = join(dir, "workspace", "SKILL.md");
     const userCommand = join(dir, "user", "command.md");
     const workspaceCommand = join(dir, "workspace", "command.md");
     try {
-      await mkdir(join(dir, ".zcode"), { recursive: true });
+      await mkdir(join(dir, ".RexynDesktop"), { recursive: true });
       await writeFile(
         userPath,
         JSON.stringify({
@@ -720,14 +720,14 @@ describe("config adapters", () => {
     }
   });
 
-  it.each(["zcode.json", ".zcode/config.json", "explicit-project.json"])(
+  it.each(["zcode.json", ".RexynDesktop/config.json", "explicit-project.json"])(
     "keeps plugin directories from project config %s as untrusted candidates only",
     async (fileName) => {
       const dir = await mkdtemp(join(tmpdir(), "zcode-project-plugin-dirs-"));
       const projectConfigPath = join(dir, fileName);
       try {
         await mkdir(join(dir, ".git"));
-        await mkdir(join(dir, ".zcode"));
+        await mkdir(join(dir, ".RexynDesktop"));
         await writeFile(
           projectConfigPath,
           JSON.stringify({ plugins: { dirs: ["./plugin", join(dir, "absolute-plugin")] } }),
@@ -757,9 +757,9 @@ describe("config adapters", () => {
     const dir = await mkdtemp(join(tmpdir(), "zcode-project-plugin-dirs-invalid-"));
     try {
       await mkdir(join(dir, ".git"));
-      await mkdir(join(dir, ".zcode"));
+      await mkdir(join(dir, ".RexynDesktop"));
       await writeFile(
-        join(dir, ".zcode", "config.json"),
+        join(dir, ".RexynDesktop", "config.json"),
         JSON.stringify({
           plugins: { dirs: "./plugin", enabledPlugins: { "demo@inline": false } },
           mcp: { servers: { local: { type: "stdio", command: "node" } } },
@@ -1810,7 +1810,7 @@ describe("config adapters", () => {
   it("merges project configs from root to cwd with nearest config winning", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-project-config-"));
     const cwd = join(root, "packages", "app");
-    const cwdConfigDir = join(cwd, ".zcode");
+    const cwdConfigDir = join(cwd, ".RexynDesktop");
 
     try {
       await mkdir(join(root, ".git"));
@@ -2055,7 +2055,7 @@ describe("config adapters", () => {
 
     try {
       await mkdir(join(root, ".git"));
-      await mkdir(join(root, ".zcode"), { recursive: true });
+      await mkdir(join(root, ".RexynDesktop"), { recursive: true });
       await writeFile(
         join(root, "zcode.json"),
         JSON.stringify({
@@ -2073,7 +2073,7 @@ describe("config adapters", () => {
         }),
       );
       await writeFile(
-        join(root, ".zcode", "config.json"),
+        join(root, ".RexynDesktop", "config.json"),
         JSON.stringify({
           hooks: {
             enabled: true,
@@ -2101,7 +2101,7 @@ describe("config adapters", () => {
           (diagnostic) => diagnostic.code === "config_project_hooks_pending_trust",
         ),
       ).toHaveLength(2);
-      for (const configPath of [join(root, "zcode.json"), join(root, ".zcode", "config.json")]) {
+      for (const configPath of [join(root, "zcode.json"), join(root, ".RexynDesktop", "config.json")]) {
         expect(result.sources.project.diagnostics).toContainEqual(
           expect.objectContaining({
             code: "config_project_hooks_pending_trust",
@@ -2125,7 +2125,7 @@ describe("config adapters", () => {
 
     try {
       await mkdir(join(root, ".git"));
-      await mkdir(join(root, ".zcode"), { recursive: true });
+      await mkdir(join(root, ".RexynDesktop"), { recursive: true });
       await writeFile(
         userConfigPath,
         JSON.stringify({
@@ -2143,7 +2143,7 @@ describe("config adapters", () => {
         }),
       );
       await writeFile(
-        join(root, ".zcode", "config.json"),
+        join(root, ".RexynDesktop", "config.json"),
         JSON.stringify({
           hooks: {
             enabled: true,
@@ -2420,7 +2420,7 @@ describe("config adapters", () => {
 
   it("falls back to ~/.agents/mcp.json when the user config has no MCP servers", async () => {
     const home = await mkdtemp(join(tmpdir(), "zcode-agents-mcp-home-"));
-    const userConfigPath = join(home, ".zcode", "cli", "config.json");
+    const userConfigPath = join(home, ".RexynDesktop", "cli", "config.json");
     try {
       await mkdir(dirname(userConfigPath), { recursive: true });
       await writeFile(userConfigPath, JSON.stringify({ plugins: { enabledPlugins: {} } }));
@@ -2454,7 +2454,7 @@ describe("config adapters", () => {
 
   it("does not read the .agents fallback when the user config already declares MCP servers", async () => {
     const home = await mkdtemp(join(tmpdir(), "zcode-agents-mcp-precedence-"));
-    const userConfigPath = join(home, ".zcode", "cli", "config.json");
+    const userConfigPath = join(home, ".RexynDesktop", "cli", "config.json");
     try {
       await mkdir(dirname(userConfigPath), { recursive: true });
       await writeFile(

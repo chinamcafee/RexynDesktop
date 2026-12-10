@@ -33,10 +33,10 @@ function snapshot(
     discoveredAt: "2026-08-06T00:00:00.000Z",
     sourceFiles: [
       {
-        canonicalPath: "/workspace/.zcode/config.json",
+        canonicalPath: "/workspace/.RexynDesktop/config.json",
         baseDir: "/workspace",
         discoveryOrder: 0,
-        configFileKind: ".zcode/config.json",
+        configFileKind: ".RexynDesktop/config.json",
         explicitProjectConfig: false,
         editable: true,
         hooksRoot: { enabled: true },
@@ -49,7 +49,7 @@ function snapshot(
         matcherIndex: 0,
         hookIndex: 0,
         sourceFileIndex: 0,
-        sourceRelativePath: ".zcode/config.json",
+        sourceRelativePath: ".RexynDesktop/config.json",
         matcher: "startup",
         type: "command",
         command: "echo project",
@@ -71,7 +71,7 @@ function snapshot(
               matcherIndex: 0,
               hookIndex: 1,
               sourceFileIndex: 0,
-              sourceRelativePath: ".zcode/config.json",
+              sourceRelativePath: ".RexynDesktop/config.json",
               matcher: null,
               type: "command" as const,
               command: "echo disabled-project",
@@ -666,7 +666,7 @@ describe("WorkspaceHookReviewController", () => {
   });
 
   it("D23：worktree target（workspaceKey）经 resolver 归一后与 Trust identity snapshot 匹配，不再误判 mismatch", async () => {
-    const WORKTREE_KEY = "/data/.zcode/worktrees/3f2a/workspace";
+    const WORKTREE_KEY = "/data/.RexynDesktop/worktrees/3f2a/workspace";
     const resolveTargetTrustIdentity = vi.fn(async (identity: string) =>
       identity === WORKTREE_KEY ? WORKSPACE : identity,
     );
@@ -704,7 +704,7 @@ describe("WorkspaceHookReviewController", () => {
   });
 
   it("D23：对外 request 与 AdmissionUpdated 只发会话 workspaceKey，Trust identity 只留在内部", async () => {
-    const WORKTREE_KEY = "/data/.zcode/worktrees/3f2a/workspace";
+    const WORKTREE_KEY = "/data/.RexynDesktop/worktrees/3f2a/workspace";
     const value = fixture({
       workspaceKey: WORKTREE_KEY,
       resolveTargetTrustIdentity: async (identity) =>

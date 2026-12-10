@@ -115,7 +115,7 @@ describe("custom command expansion", () => {
 
     const expanded = expandCustomCommandPrompt({ args: "", command }).prompt;
     // Git Bash 会去掉引号外的反斜杠；正斜杠写法在引号内外都保持原路径。
-    expect(expanded).toContain("```bash\nbash C:/Users/dev/.zcode/plugins/p/scripts/run.sh\n```");
+    expect(expanded).toContain("```bash\nbash C:/Users/dev/.RexynDesktop/plugins/p/scripts/run.sh\n```");
     expect(expanded).toContain('```bash\nls "//server/share/data/p"\n```');
   });
 

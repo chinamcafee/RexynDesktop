@@ -82,7 +82,7 @@ describe("Skill live catalog in an open session E2E", () => {
 
 async function disableWorkspacePlugin(): Promise<void> {
   const { workspace } = getE2EAppDataPaths();
-  const configPath = join(workspace, ".zcode", "config.json");
+  const configPath = join(workspace, ".RexynDesktop", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8")) as {
     plugins?: { enabledPlugins?: Record<string, boolean> };
   };
@@ -105,7 +105,7 @@ async function disableWorkspacePlugin(): Promise<void> {
 
 async function writeWorkspaceSkill(): Promise<void> {
   const { workspace } = getE2EAppDataPaths();
-  const directory = join(workspace, ".zcode", "skills", LIVE_SKILL_NAME);
+  const directory = join(workspace, ".RexynDesktop", "skills", LIVE_SKILL_NAME);
   await mkdir(directory, { recursive: true });
   await writeFile(
     join(directory, "SKILL.md"),

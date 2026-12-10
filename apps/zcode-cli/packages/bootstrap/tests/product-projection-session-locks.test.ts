@@ -310,7 +310,7 @@ describe("fork / 文件撤销的 session 锁走 availability", () => {
           type: "command",
           displayName: "SessionStart · startup",
           displayCommand: "echo project",
-          sourcePath: ".zcode/config.json",
+          sourcePath: ".RexynDesktop/config.json",
           resolvedTimeoutMs: 60_000,
           resolvedMaxOutputBytes: 32_768,
           executionMode: "foreground",

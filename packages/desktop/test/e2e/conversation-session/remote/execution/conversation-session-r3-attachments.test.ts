@@ -136,7 +136,7 @@ describe(`${CASE_MARKER}: 远端 workspace 附件上传、远端工具读取与 
     facts.composerAttachments = statuses;
     const stagedNative = await runSSHCommand(
       prepared.config,
-      `find "$HOME/.zcode/tmp/prompt-attachments" -type f -name '*${NATIVE_FILE}' -exec cat {} +`,
+      `find "$HOME/.RexynDesktop/tmp/prompt-attachments" -type f -name '*${NATIVE_FILE}' -exec cat {} +`,
     );
     expect(stagedNative.code).toBe(0);
     expect(stagedNative.stdout).toContain(NATIVE_MARKER);

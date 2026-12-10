@@ -9,7 +9,7 @@ import * as provider from "#e2e/helpers/custom-openai-provider";
 import * as models from "#e2e/helpers/upstream-provider";
 import * as network from "#e2e/helpers/conversation-session-network";
 
-// ZCT-2120452663971209216：远端与同一用户的 Desktop 共用 ~/.zcode/v2，且 Desktop 已把凭据库
+// ZCT-2120452663971209216：远端与同一用户的 Desktop 共用 ~/.RexynDesktop/v2，且 Desktop 已把凭据库
 // 固定为系统库来源。修复前 Server Core 只能去读 Desktop 的系统密钥（容器内没有 Secret Service），
 // 启动失败；修复后 Server 改用 <server-root>/credentials/ 自有库，共享库保持不变。
 const marker = "E2E_R3_SSH_SHARED_CRED";
@@ -19,8 +19,8 @@ const modelId = "e2e-r3-ssh-shared-cred-model";
 const artifactDir = resolve(
   process.env.ZCODE_E2E_ARTIFACT_DIR ?? ".e2e-artifacts/r3-ssh-shared-desktop-credentials",
 );
-const SHARED_DIR = '"$HOME/.zcode/v2"';
-const SERVER_CREDENTIALS_DIR = '"$HOME/.zcode/server/credentials"';
+const SHARED_DIR = '"$HOME/.RexynDesktop/v2"';
+const SERVER_CREDENTIALS_DIR = '"$HOME/.RexynDesktop/server/credentials"';
 // 合成的 Desktop 系统库密文，只用于让共享库呈现“已固定 os”的状态，不含任何真实凭据。
 const SHARED_DESKTOP_RECORD =
   '{"e2e:shared-desktop-sentinel":"enc:v2:os:0123456789abcdef01234567:AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.AAAA"}';
@@ -47,7 +47,7 @@ describe(`${marker}: 同机 Desktop 已固定系统库时远端使用 Server 自
       // 本 case 预置的共享库与 Server 自有库只属于本次运行；停止本次连接启动的 Server 后清理。
       await ssh.runSSHCommand(
         ownedConfig,
-        `"$HOME/.zcode/server/bin/zcode" stop --wait --json >/dev/null 2>&1; rm -rf ${SERVER_CREDENTIALS_DIR} ${SHARED_DIR}/credential-source ${SHARED_DIR}/credentials.json`,
+        `"$HOME/.RexynDesktop/server/bin/zcode" stop --wait --json >/dev/null 2>&1; rm -rf ${SERVER_CREDENTIALS_DIR} ${SHARED_DIR}/credential-source ${SHARED_DIR}/credentials.json`,
       );
     }
   });

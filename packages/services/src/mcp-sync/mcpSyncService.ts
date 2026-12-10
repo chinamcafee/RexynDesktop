@@ -41,9 +41,9 @@ const ZCODE_MCP_DESCRIPTOR: DirectoryMcpDescriptor = {
   source: "zcode",
   directorySource: "zcode",
   // Rexyn CLI 的 HOME 是 ~/.RexynDesktop（ZCODE_HOME），用户级 MCP 配置在 cli/config.json。
-  // 写成 ~/.zcode/cli 会改到独立 ZCode 的配置，同时让设置页对运行时无效。
+  // 写成 ~/.RexynDesktop/cli 会改到独立 ZCode 的配置，同时让设置页对运行时无效。
   userConfigDirSegments: [".RexynDesktop", "cli"],
-  workspaceConfigDirSegments: [".zcode"],
+  workspaceConfigDirSegments: [".RexynDesktop"],
   fileName: "config.json",
   configKeyName: "mcp.servers",
 };

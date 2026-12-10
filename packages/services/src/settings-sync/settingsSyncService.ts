@@ -413,7 +413,7 @@ function resolveUserHomeDir(): string {
 }
 
 function getWorkspaceZcodeSkillRoot(workspacePath: string): string {
-  return join(workspacePath, ".zcode", "skills");
+  return join(workspacePath, ".RexynDesktop", "skills");
 }
 
 function getUserZcodeSkillRoot(): string {
@@ -421,7 +421,7 @@ function getUserZcodeSkillRoot(): string {
 }
 
 function getWorkspaceZcodeCommandRoot(workspacePath: string): string {
-  return join(workspacePath, ".zcode", "commands");
+  return join(workspacePath, ".RexynDesktop", "commands");
 }
 
 function getUserZcodeCommandRoot(): string {
@@ -429,7 +429,7 @@ function getUserZcodeCommandRoot(): string {
 }
 
 function getWorkspaceZcodePluginRoot(workspacePath: string): string {
-  return join(workspacePath, ".zcode", "plugins");
+  return join(workspacePath, ".RexynDesktop", "plugins");
 }
 
 function getUserZcodePluginRoot(): string {
@@ -441,7 +441,7 @@ function getUserZcodeCliConfigPath(): string {
 }
 
 function getWorkspaceZcodeConfigPath(workspacePath: string): string {
-  return join(workspacePath, ".zcode", "config.json");
+  return join(workspacePath, ".RexynDesktop", "config.json");
 }
 
 function getClaudeUserAgentsFileSourcePath(): string {

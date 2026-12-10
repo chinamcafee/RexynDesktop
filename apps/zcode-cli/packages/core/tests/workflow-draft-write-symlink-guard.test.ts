@@ -18,7 +18,7 @@ describe("Write handler workflow draft symlink guard", () => {
   it("passes the working directory as symlinkFreeBase for an absolute draft path", async () => {
     const port = createRecordingPort();
     await writeHandler(
-      { file_path: `${WORKING_DIRECTORY}/.zcode/workflow-drafts/nightly.dwf.ts`, content: "x" },
+      { file_path: `${WORKING_DIRECTORY}/.RexynDesktop/workflow-drafts/nightly.dwf.ts`, content: "x" },
       contextWith(port),
     );
 
@@ -29,7 +29,7 @@ describe("Write handler workflow draft symlink guard", () => {
   it("passes symlinkFreeBase for a relative draft path resolved against the working directory", async () => {
     const port = createRecordingPort();
     await writeHandler(
-      { file_path: ".zcode/workflow-drafts/nightly.dwf.ts", content: "x" },
+      { file_path: ".RexynDesktop/workflow-drafts/nightly.dwf.ts", content: "x" },
       contextWith(port),
     );
 
@@ -51,7 +51,7 @@ describe("Edit handler workflow draft symlink guard", () => {
   it("passes the working directory as symlinkFreeBase for a draft path", async () => {
     const port = createRecordingPort();
     await editHandler(
-      { file_path: ".zcode/workflow-drafts/nightly.dwf.ts", old_string: "", new_string: "x" },
+      { file_path: ".RexynDesktop/workflow-drafts/nightly.dwf.ts", old_string: "", new_string: "x" },
       contextWith(port),
     );
 

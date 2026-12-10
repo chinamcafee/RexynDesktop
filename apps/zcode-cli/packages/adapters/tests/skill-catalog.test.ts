@@ -29,12 +29,12 @@ beforeEach(async () => {
   const root = await mkdtemp(join(tmpdir(), "skill-catalog-"));
   const home = join(root, "home");
   const workspace = join(root, "workspace");
-  const userConfig = join(home, ".zcode", "cli", "config.json");
-  const plugins = join(home, ".zcode", "cli", "plugins");
+  const userConfig = join(home, ".RexynDesktop", "cli", "config.json");
+  const plugins = join(home, ".RexynDesktop", "cli", "plugins");
   await mkdir(plugins, { recursive: true });
-  await mkdir(join(home, ".zcode", "skills"), { recursive: true });
+  await mkdir(join(home, ".RexynDesktop", "skills"), { recursive: true });
   await mkdir(join(workspace, ".git"), { recursive: true });
-  const projectConfig = join(workspace, ".zcode", "config.json");
+  const projectConfig = join(workspace, ".RexynDesktop", "config.json");
   fixture = {
     root,
     home,
@@ -169,7 +169,7 @@ it("finds an installed plugin without installPath in its cache directory, like s
 });
 
 it("applies skill toggles from both configuration files and keeps project roots out", async () => {
-  const user = join(fixture.home, ".zcode", "skills", "user-skill");
+  const user = join(fixture.home, ".RexynDesktop", "skills", "user-skill");
   const project = join(fixture.workspace, ".agents", "skills", "project-skill");
   const extra = join(fixture.root, "extra");
   await writeSkill(user, "user-skill");
@@ -224,9 +224,9 @@ it("watches skill roots but not existing skills, plain subdirectories or bundled
   expect(names(loaded.outcome)).toEqual(["alpha", "builtin"]);
   expect([...loaded.directories!].toSorted()).toEqual(
     [
-      join(fixture.home, ".zcode", "skills"),
+      join(fixture.home, ".RexynDesktop", "skills"),
       userRoot,
-      join(fixture.workspace, ".zcode", "skills"),
+      join(fixture.workspace, ".RexynDesktop", "skills"),
       join(fixture.workspace, ".agents", "skills"),
     ].toSorted(),
   );
@@ -248,7 +248,7 @@ it("publishes new and removed skill directories in an open source", async () => 
     await vi.waitFor(() => expect(names(source.getSnapshot())).toEqual(["fresh"]), {
       timeout: 5_000,
     });
-    await writeSkill(join(fixture.home, ".zcode", "skills", "second"), "second");
+    await writeSkill(join(fixture.home, ".RexynDesktop", "skills", "second"), "second");
     await vi.waitFor(() => expect(names(source.getSnapshot())).toEqual(["fresh", "second"]), {
       timeout: 5_000,
     });
@@ -282,7 +282,7 @@ it("loads a skill written inside the debounce window by flushing once on a miss"
     expect(await port.discoverSkills({ workingDirectory: fixture.workspace })).toBe(
       port.currentCatalog(),
     );
-    await writeSkill(join(fixture.home, ".zcode", "skills", "just-written"), "just-written");
+    await writeSkill(join(fixture.home, ".RexynDesktop", "skills", "just-written"), "just-written");
     const content = await port.loadSkill({
       name: "just-written",
       workingDirectory: fixture.workspace,
@@ -299,7 +299,7 @@ it("loads a skill written inside the debounce window by flushing once on a miss"
 });
 
 it("reloads once when a listed skill file is gone and reports it as not found", async () => {
-  const gone = join(fixture.home, ".zcode", "skills", "gone");
+  const gone = join(fixture.home, ".RexynDesktop", "skills", "gone");
   await writeSkill(gone, "gone");
   const source = await createSkillCatalogSource(fixture.options);
   const port = createCatalogSkillPort(source);
@@ -361,7 +361,7 @@ it("keeps loading a user skill that is a link", async () => {
   await writeSkill(target, "linked");
   await symlink(
     target,
-    join(fixture.home, ".zcode", "skills", "linked"),
+    join(fixture.home, ".RexynDesktop", "skills", "linked"),
     process.platform === "win32" ? "junction" : "dir",
   );
   const source = await createSkillCatalogSource(fixture.options);

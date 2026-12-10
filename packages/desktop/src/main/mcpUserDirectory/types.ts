@@ -37,7 +37,7 @@ export interface McpSourceDescriptor {
 export const MCP_SOURCE_DESCRIPTORS: McpSourceDescriptor[] = [
   {
     source: "zcodeagentmcp",
-    // 必须是 Rexyn 自己的数据根；读 ~/.zcode/cli 会把独立 ZCode 的 MCP 配置当成自己的。
+    // 必须是 Rexyn 自己的数据根；读 ~/.RexynDesktop/cli 会把独立 ZCode 的 MCP 配置当成自己的。
     configDirSegments: [".RexynDesktop", "cli"],
     fileName: "config.json",
     format: "json",

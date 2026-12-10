@@ -295,7 +295,7 @@ test("plugins enable forwards the mapped scope", async () => {
     {
       setPluginEnabled: (async (options: Record<string, unknown>) => {
         received = options;
-        return { enabled: true, path: "/repo/.zcode/config.json", plugin: loadedPlugin() };
+        return { enabled: true, path: "/repo/.RexynDesktop/config.json", plugin: loadedPlugin() };
       }) as never,
     },
     ["enable", "ios-dev"],
@@ -325,7 +325,7 @@ test("plugins disable --all disables every enabled plugin and rejects mixed usag
         assert.equal(options.enabled, false);
         const target = plugins.find((plugin) => plugin.id === options.plugin);
         if (target) target.enabled = false;
-        return { enabled: false, path: "/home/u/.zcode/config.json", plugin: loadedPlugin({ id: options.plugin, enabled: false }) };
+        return { enabled: false, path: "/home/u/.RexynDesktop/config.json", plugin: loadedPlugin({ id: options.plugin, enabled: false }) };
       }) as never,
     },
     ["disable"],
@@ -361,7 +361,7 @@ test("plugins disable --all reports plugins still enabled by a higher-priority c
       if (options.plugin === "broken@market") throw new Error("config write failed");
       const target = plugins.find((plugin) => plugin.id === options.plugin);
       if (target && options.plugin !== "pinned@market") target.enabled = false;
-      return { enabled: false, path: "/home/u/.zcode/config.json", plugin: loadedPlugin({ id: options.plugin, enabled: false }) };
+      return { enabled: false, path: "/home/u/.RexynDesktop/config.json", plugin: loadedPlugin({ id: options.plugin, enabled: false }) };
     }) as never,
   };
 

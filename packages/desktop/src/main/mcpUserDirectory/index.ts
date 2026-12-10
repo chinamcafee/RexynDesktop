@@ -41,7 +41,7 @@ const ZCODE_MCP_DESCRIPTOR: DirectoryMcpDescriptor = {
   // 反过来的教训同样成立：只要两处不一致，设置页改的就不是运行时会话读的文件——
   // MCP 看起来启用，会话里却从未启动。
   userConfigDirSegments: [".RexynDesktop", "cli"],
-  workspaceConfigDirSegments: [".zcode"],
+  workspaceConfigDirSegments: [".RexynDesktop"],
   fileName: "config.json",
   format: "json",
   configKeyName: "mcp.servers",

@@ -144,7 +144,7 @@ describe(`${CASE_MARKER}: Telegram 私聊输入投到远端 workspace 不被 cli
     // 远端 CLI 输入账本里这一轮的 clientId 是 bot 形状：证明命令以 bot: clientId 进入远端并被接纳。
     const ledger = await runSSHCommand(
       prepared.config,
-      `grep -rao '"clientId":"bot:[^"]*"' "$HOME/.zcode/cli/db" 2>/dev/null | head -n 5`,
+      `grep -rao '"clientId":"bot:[^"]*"' "$HOME/.RexynDesktop/cli/db" 2>/dev/null | head -n 5`,
     );
     const clientIds = [...ledger.stdout.matchAll(/"clientId":"([^"]+)"/gu)].map((m) => m[1]!);
     facts.remoteClientIds = clientIds;

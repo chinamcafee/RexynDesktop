@@ -42,7 +42,7 @@ describe("conversation session plan file compact continuity", () => {
   it("keeps the approved ExitPlanMode plan visible after manual compact", async function () {
     this.timeout(180000);
 
-    await rm(join(DEFAULT_WORKSPACE, ".zcode", "plans"), {
+    await rm(join(DEFAULT_WORKSPACE, ".RexynDesktop", "plans"), {
       force: true,
       recursive: true,
     });
@@ -67,7 +67,7 @@ describe("conversation session plan file compact continuity", () => {
     if (!sessionId) {
       throw new Error("plan file compact case sessionId 为空");
     }
-    const planFilePath = join(DEFAULT_WORKSPACE, ".zcode", "plans", `plan-${sessionId}.md`);
+    const planFilePath = join(DEFAULT_WORKSPACE, ".RexynDesktop", "plans", `plan-${sessionId}.md`);
 
     await waitForUpstreamRequest(
       {
@@ -159,7 +159,7 @@ describe("conversation session plan file compact continuity", () => {
       {
         // 修复原因：plan file 路径在 Windows 捕获里使用反斜杠，等待条件只校验语义；
         // 下面会用平台原生 planFilePath 精确断言完整路径。case-local fixture 的匹配条件
-        // 同理拆成 ".zcode" 与 "plans"：旧的 ".zcode/plans/plan-" 在 Windows 永远不命中，
+        // 同理拆成 ".RexynDesktop" 与 "plans"：旧的 ".RexynDesktop/plans/plan-" 在 Windows 永远不命中，
         // replay 返回 Missing Fixture 500，后续轮一直重试、停在 streaming。
         includes: [
           AFTER_COMPACT_MARKER,

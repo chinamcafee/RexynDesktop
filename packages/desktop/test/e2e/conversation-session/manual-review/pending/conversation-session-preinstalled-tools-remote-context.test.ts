@@ -41,7 +41,7 @@ describe("远端工作区的本机预装工具（待审核）", () => {
     const before = await execInRemoteContainer(container, [
       "sh",
       "-c",
-      'test ! -e "$HOME/.zcode/preinstalled-tools" && printf "E2E_LOP_REMOTE_ABSENT\\n"',
+      'test ! -e "$HOME/.RexynDesktop/preinstalled-tools" && printf "E2E_LOP_REMOTE_ABSENT\\n"',
     ]);
     expect(before.stdout.trim()).toBe("E2E_LOP_REMOTE_ABSENT");
     await $('[data-testid="workspace-help-menu-trigger"]').click();
@@ -92,7 +92,7 @@ describe("远端工作区的本机预装工具（待审核）", () => {
     const after = await execInRemoteContainer(container, [
       "sh",
       "-c",
-      'test ! -e "$HOME/.zcode/preinstalled-tools" && printf "E2E_LOP_REMOTE_ABSENT\\n"',
+      'test ! -e "$HOME/.RexynDesktop/preinstalled-tools" && printf "E2E_LOP_REMOTE_ABSENT\\n"',
     ]);
     expect(after.stdout.trim()).toBe("E2E_LOP_REMOTE_ABSENT");
     // CLI 会设置 process.title，Linux 的 cmdline 因而不再保留 app-server 参数。

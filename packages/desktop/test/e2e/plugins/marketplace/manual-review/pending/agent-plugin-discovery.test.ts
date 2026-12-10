@@ -58,9 +58,9 @@ async function startWorkspaceDraft() {
 async function seedDisabledPlugin() {
   const { homeDir, workspace } = getE2EAppDataPaths();
   const paths = [
-    join(homeDir, ".zcode", "cli", "config.json"),
-    join(workspace, ".zcode", "config.json"),
-    join(homeDir, "other-workspace", ".zcode", "config.json"),
+    join(homeDir, ".RexynDesktop", "cli", "config.json"),
+    join(workspace, ".RexynDesktop", "config.json"),
+    join(homeDir, "other-workspace", ".RexynDesktop", "config.json"),
   ];
   for (const path of paths) {
     const raw = await readFile(path, "utf8").catch((error) => {

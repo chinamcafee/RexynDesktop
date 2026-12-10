@@ -28,7 +28,7 @@ export async function createToolSearchCliFixture(
   const repoRoot = resolve(process.cwd(), "../..");
   const root = await mkdtemp(join(tmpdir(), "zcode-toolsearch-process-"));
   const workspace = join(root, "workspace");
-  const configPath = join(root, ".zcode", "cli", "config.json");
+  const configPath = join(root, ".RexynDesktop", "cli", "config.json");
   const personalPath = join(root, "provider.json");
   const requests: CliWireRequest[] = [];
   const active = new Set<ReturnType<typeof spawn>>();
@@ -60,7 +60,7 @@ export async function createToolSearchCliFixture(
   if (!address || typeof address === "string") throw new Error("CLI fixture failed to listen");
   const port = address.port;
   await mkdir(workspace, { recursive: true });
-  await mkdir(join(root, ".zcode", "cli"), { recursive: true });
+  await mkdir(join(root, ".RexynDesktop", "cli"), { recursive: true });
   let config = {
     features: { memory: false, skill: false, mcp: false, subagent: false },
     permission: { mode: "yolo", allowedTools: [] as string[], disallowedTools: [] as string[] },
@@ -94,7 +94,7 @@ export async function createToolSearchCliFixture(
       process.env.ZCODE_E2E_RUN_ID ?? "",
       "official-plugin-cache-home",
     ),
-    ".zcode",
+    ".RexynDesktop",
     "cli",
     "plugins",
     "cache",

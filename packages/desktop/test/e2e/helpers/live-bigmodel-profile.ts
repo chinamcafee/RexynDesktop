@@ -42,7 +42,7 @@ export async function importLiveBigModelCredentials(caseMarker: string): Promise
     },
   });
   const original = JSON.parse(
-    await readFile(resolve(sourceHome, ".zcode", "v2", "credentials.json"), "utf8"),
+    await readFile(resolve(sourceHome, ".RexynDesktop", "v2", "credentials.json"), "utf8"),
   ) as Record<string, string>;
   const values = new Map<string, string>();
   for (const [key, value] of Object.entries(original)) {
@@ -83,7 +83,7 @@ export async function importLiveBigModelCredentials(caseMarker: string): Promise
     if (!(key in written)) throw new Error(`${caseMarker}: 凭据未写入隔离 profile: ${key}`);
   }
   const sourceSettings = JSON.parse(
-    await readFile(resolve(sourceHome, ".zcode", "v2", "setting.json"), "utf8"),
+    await readFile(resolve(sourceHome, ".RexynDesktop", "v2", "setting.json"), "utf8"),
   ) as Record<string, unknown>;
   const sourceSelection = (
     sourceSettings.providerFamilyConnectionSelections as Record<string, unknown> | undefined

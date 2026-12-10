@@ -146,7 +146,7 @@ export interface CreateHasExistingLocalTaskOptions {
   listIndexTasks: () => Promise<unknown[]>;
   /** agent 会话库行查询（组合 resolveAgentSessionDbPath + hasAnyAgentSessionRow）；惰性调用。 */
   hasAgentSessionRow: () => Promise<boolean>;
-  /** 旧版任务快照目录（{dataBaseDir}/.zcode/v2/sessions，含 .deleted.json）；惰性解析。 */
+  /** 旧版任务快照目录（{dataBaseDir}/.RexynDesktop/v2/sessions，含 .deleted.json）；惰性解析。 */
   resolveLegacyTaskSessionsDir: () => string;
 }
 

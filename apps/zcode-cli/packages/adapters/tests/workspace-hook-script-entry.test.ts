@@ -33,9 +33,9 @@ afterEach(async () => {
 
 async function writeHooks(workspace: string, hooks: WorkspaceHookDefinition[]): Promise<void> {
   await mkdir(join(workspace, ".git"), { recursive: true });
-  await mkdir(join(workspace, ".zcode"), { recursive: true });
+  await mkdir(join(workspace, ".RexynDesktop"), { recursive: true });
   await writeFile(
-    join(workspace, ".zcode", "config.json"),
+    join(workspace, ".RexynDesktop", "config.json"),
     JSON.stringify({ hooks: { enabled: true, events: { SessionStart: [{ hooks }] } } }),
     "utf8",
   );
@@ -74,9 +74,9 @@ describe("identifyWorkspaceHookScriptPath", () => {
   it.each([
     ["./scripts/x.sh", "scripts/x.sh"],
     ["scripts/x.sh --log=out.log", "scripts/x.sh"],
-    ["bash .zcode/hook.sh", ".zcode/hook.sh"],
+    ["bash .zcode/hook.sh", ".RexynDesktop/hook.sh"],
     ["bash hook.sh", "hook.sh"],
-    ["node .zcode/audit.mjs --log=.zcode/audit.log", ".zcode/audit.mjs"],
+    ["node .zcode/audit.mjs --log=.zcode/audit.log", ".RexynDesktop/audit.mjs"],
     ["python3 tools/check.py arg", "tools/check.py"],
     ['"$CLAUDE_PROJECT_DIR"/hooks/x.sh', "hooks/x.sh"],
     ['bash "$ZCODE_PROJECT_DIR"/x.sh', "x.sh"],
@@ -124,7 +124,7 @@ describe("identifyWorkspaceHookScriptPath", () => {
   // % 会被 cmd.exe 展开。第二轮 SG-01：含 : 的路径在 Windows 上是盘符相对路径或备用数据流。
   it.each([
     "bash .zcode/check.sh\u00a0run",
-    "./.zcode/check.sh\u00a0",
+    "./.RexynDesktop/check.sh\u00a0",
     "bash\u3000good.sh",
     "bash good.sh\varg",
     "bash good.sh\farg",
@@ -170,7 +170,7 @@ describe("identifyWorkspaceHookScriptPath", () => {
         { type: "process", command, ...(args ? { args } : {}) },
         "win32",
       );
-    expect(win("node", [".zcode/h.js"])).toBe(".zcode/h.js");
+    expect(win("node", [".RexynDesktop/h.js"])).toBe(".RexynDesktop/h.js");
     expect(win("./tools/check.exe")).toBe("tools/check.exe");
     // 无扩展名时 Windows 会按 PATHEXT 补 .cmd/.exe，执行的不是绑定的文件。
     expect(win("./tools/check")).toBeUndefined();
@@ -219,7 +219,7 @@ describe("identifyWorkspaceHookScriptPath", () => {
   });
 
   it.each([
-    [["node", [".zcode/audit.mjs", "--log=.zcode/audit.log"]], ".zcode/audit.mjs"],
+    [["node", [".RexynDesktop/audit.mjs", "--log=.zcode/audit.log"]], ".RexynDesktop/audit.mjs"],
     [["./scripts/x.sh", ["a b"]], "scripts/x.sh"],
     [["${ZCODE_PROJECT_DIR}/x.sh", []], "x.sh"],
     [["bash", ["${CLAUDE_PROJECT_DIR}/x.sh"]], "x.sh"],
@@ -267,22 +267,22 @@ describe("workspace hook snapshot 绑定入口脚本（D24）", () => {
     const workspace = makeRoot();
     await writeHooks(workspace, [
       // process 写法在所有平台都绑定入口，Windows CI 上同样成立。
-      { type: "process", command: "bash", args: [".zcode/hook.sh", "--log=.zcode/hook.log"] },
+      { type: "process", command: "bash", args: [".RexynDesktop/hook.sh", "--log=.zcode/hook.log"] },
     ]);
-    await writeFile(join(workspace, ".zcode", "hook.sh"), "echo one\n", "utf8");
-    await writeFile(join(workspace, ".zcode", "hook.log"), "a\n", "utf8");
+    await writeFile(join(workspace, ".RexynDesktop", "hook.sh"), "echo one\n", "utf8");
+    await writeFile(join(workspace, ".RexynDesktop", "hook.log"), "a\n", "utf8");
 
     const before = await snapshotOf(workspace);
     expect(before.hooks[0]?.scriptEntry).toEqual({
-      path: ".zcode/hook.sh",
+      path: ".RexynDesktop/hook.sh",
       state: { kind: "file", sha256: expect.any(String) },
     });
 
-    await writeFile(join(workspace, ".zcode", "hook.log"), "a\nb\n", "utf8");
+    await writeFile(join(workspace, ".RexynDesktop", "hook.log"), "a\nb\n", "utf8");
     const dataChanged = await snapshotOf(workspace);
     expect(dataChanged.hooks[0]?.hookDeclarationDigest).toBe(before.hooks[0]?.hookDeclarationDigest);
 
-    await writeFile(join(workspace, ".zcode", "hook.sh"), "echo two\n", "utf8");
+    await writeFile(join(workspace, ".RexynDesktop", "hook.sh"), "echo two\n", "utf8");
     const scriptChanged = await snapshotOf(workspace);
     expect(scriptChanged.hooks[0]?.hookDeclarationDigest).not.toBe(
       before.hooks[0]?.hookDeclarationDigest,
@@ -349,7 +349,7 @@ describe("workspace hook snapshot 绑定入口脚本（D24）", () => {
     await writeFile(join(workspace, "hook.mjs"), "console.log(1)\n", "utf8");
     const options = {
       workingDirectory: workspace,
-      userConfigPath: join(home, ".zcode", "cli", "config.json"),
+      userConfigPath: join(home, ".RexynDesktop", "cli", "config.json"),
       env: {},
     };
 

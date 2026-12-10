@@ -57,7 +57,7 @@ describe("预装工具清除数据边界（待审核）", () => {
     }));
     expect(resolve(environment.home!)).toBe(resolve(resolveE2EHomeDir()));
     if (environment.base) expect(resolve(environment.base)).toBe(resolve(resolveE2EHomeDir()));
-    expect(storageRoot).toBe(join(resolveE2EHomeDir(), ".zcode"));
+    expect(storageRoot).toBe(join(resolveE2EHomeDir(), ".RexynDesktop"));
     const sentinel = join(storageRoot, "v2", "lop-clear-canary.txt");
     await writeFile(sentinel, "must-be-cleared");
     const identities = await browser.electron.execute((electron) => {

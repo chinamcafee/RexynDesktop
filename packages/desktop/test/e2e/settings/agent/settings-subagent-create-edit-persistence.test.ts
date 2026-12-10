@@ -94,7 +94,7 @@ const REMOVED_DOCUMENT_JUDGE_AGENT_NAMES = [
   "presentations:visual-judge",
   "spreadsheets:visual-judge",
 ];
-const WORKSPACE_AGENT_ROOT = join(DEFAULT_WORKSPACE, ".zcode", "agents");
+const WORKSPACE_AGENT_ROOT = join(DEFAULT_WORKSPACE, ".RexynDesktop", "agents");
 const SUBAGENT_FORM_SELECTOR = `form:has(input[type="text"]):has(${sel(
   TID_CHAT_MODEL_SELECT_TRIGGER,
 )})`;

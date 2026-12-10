@@ -3892,7 +3892,7 @@ async function createRecord(
       // Memory Settings 是现有 CLI features.memory/use 之外的总开关。只在关闭时
       // 写入 override，避免开启值反向覆盖用户已有的 CLI 禁用配置。
       ...(startupPreferences.memoryEnabled ? {} : { memory: { enabled: false } }),
-      // desktop-continuous session/create 由 UI 先解析 ~/.zcode/.agents 的 enabled MCP，
+      // desktop-continuous session/create 由 UI 先解析 ~/.RexynDesktop/.agents 的 enabled MCP，
       // 但 protocol app-server 自己不会读取 UI/main 侧的 MCP store；之前 createRecord 没把
       // params.mcpServers 注入 runtimeConfig，导致日志里 runtimeHasMcpConfig=false，工具永远不启动。
       // MCP 是 runtime 启动期配置，因此必须在 session 创建/恢复边界一次性写入 runtimeConfig.mcp。
@@ -4208,7 +4208,7 @@ async function snapshotWithDiagnostics(
       dynamicWorkflowEnabled: context.appRuntimePreferences.dynamicWorkflowEnabled,
       env: context.deps.env,
       logger: context.logger,
-      // Rexyn 的用户级命令只认自己的 home，避免把 ~/.zcode/commands 带进来：
+      // Rexyn 的用户级命令只认自己的 home，避免把 ~/.RexynDesktop/commands 带进来：
       // 两个产品共享 CLI 代码，但命令目录不应该共享。
       homeDirectory:
         context.deps?.env?.REXYN_HOME?.trim() ||

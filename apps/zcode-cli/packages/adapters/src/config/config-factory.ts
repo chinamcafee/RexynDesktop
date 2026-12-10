@@ -53,7 +53,7 @@ import {
 import { ZCodeConfigFileSchema } from "./schema.js";
 
 export interface ConfigFactoryOptions {
-  /** Path to user config file (default: ~/.zcode/cli/config.json) */
+  /** Path to user config file (default: ~/.RexynDesktop/cli/config.json) */
   userConfigPath?: string;
   /** Path to project config file */
   projectConfigPath?: string;
@@ -161,7 +161,7 @@ interface LoadedConfigSources {
 
 /**
  * `~/.agents/mcp.json` 是跨 Agent 的通用目录；桌面设置页把它与
- * `~/.zcode/cli/config.json` 一起展示，且 `.zcode` 里已有 MCP server 时不再读它。
+ * `~/.RexynDesktop/cli/config.json` 一起展示，且 `.zcode` 里已有 MCP server 时不再读它。
  * 运行时过去只读 `.zcode`，于是「在设置页显示为已启用、会话里却没有」成为常态
  * （rexyn-bridge 就这样整组工具消失）。
  *
@@ -282,7 +282,7 @@ export async function createConfigWithPluginMigrations(
  *
  * Priority (lowest to highest):
  * 1. System defaults
- * 2. User config file (~/.zcode/cli/config.json)
+ * 2. User config file (~/.RexynDesktop/cli/config.json)
  * 3. Project config files (root to cwd, then explicit projectConfigPath)
  * 4. Environment variables (ZCODE_*)
  * 5. CLI overrides

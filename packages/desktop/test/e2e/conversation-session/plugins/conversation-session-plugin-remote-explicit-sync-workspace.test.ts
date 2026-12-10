@@ -115,7 +115,7 @@ describe("WPL-011 remote Workspace Plugin explicit sync E2E", () => {
     const localInstalledBefore = await readFile(localInstalledPath, "utf8");
     const workspaceConfigBefore = await readRemoteFile(
       target,
-      posix.join(workspacePath, ".zcode", "config.json"),
+      posix.join(workspacePath, ".RexynDesktop", "config.json"),
     );
 
     provider = await createSSHLifecycleProvider(target, CASE_MARKER);
@@ -147,7 +147,7 @@ describe("WPL-011 remote Workspace Plugin explicit sync E2E", () => {
       packageStatus: "missing",
       source: "missing",
     });
-    expect(await readRemoteFile(target, posix.join(workspacePath, ".zcode", "config.json"))).toBe(
+    expect(await readRemoteFile(target, posix.join(workspacePath, ".RexynDesktop", "config.json"))).toBe(
       workspaceConfigBefore,
     );
 
@@ -172,7 +172,7 @@ describe("WPL-011 remote Workspace Plugin explicit sync E2E", () => {
         timeoutMsg: `${CASE_MARKER}: 显式同步完成后 remote package/cache 没有物化`,
       },
     );
-    expect(await readRemoteFile(target, posix.join(workspacePath, ".zcode", "config.json"))).toBe(
+    expect(await readRemoteFile(target, posix.join(workspacePath, ".RexynDesktop", "config.json"))).toBe(
       workspaceConfigBefore,
     );
     expect(await readFile(localConfigPath, "utf8")).toBe(localConfigBefore);
@@ -269,10 +269,10 @@ async function seedRemoteWorkspace(
   const command = [
     "set -eu",
     // 远端用户不一定是 root（服务器上是 dev），配置目录一律走 $HOME 展开。
-    `rm -rf -- "$HOME/.zcode" ${quoteShell(workspacePath)}`,
-    `mkdir -p -- ${quoteShell(posix.join(workspacePath, ".zcode"))}`,
+    `rm -rf -- "$HOME/.RexynDesktop" ${quoteShell(workspacePath)}`,
+    `mkdir -p -- ${quoteShell(posix.join(workspacePath, ".RexynDesktop"))}`,
     writeBase64Command(
-      posix.join(workspacePath, ".zcode", "config.json"),
+      posix.join(workspacePath, ".RexynDesktop", "config.json"),
       `${JSON.stringify(config, null, 2)}\n`,
     ),
   ].join(" && ");
@@ -298,11 +298,11 @@ async function readRemotePluginStorageState(target: SSHConnectionConfig): Promis
 }> {
   const command = [
     "installed=false",
-    `if test -f "$HOME/.zcode/cli/plugins/installed_plugins.json" && grep -Fq -- ${quoteShell(PLUGIN_LIFECYCLE_ID)} "$HOME/.zcode/cli/plugins/installed_plugins.json"; then installed=true; fi`,
+    `if test -f "$HOME/.RexynDesktop/cli/plugins/installed_plugins.json" && grep -Fq -- ${quoteShell(PLUGIN_LIFECYCLE_ID)} "$HOME/.RexynDesktop/cli/plugins/installed_plugins.json"; then installed=true; fi`,
     "cached=false",
-    `if test -d "$HOME/.zcode/cli/plugins/cache" && find "$HOME/.zcode/cli/plugins/cache" -path ${quoteShell(`*${PLUGIN_LIFECYCLE_NAME}*`)} -print -quit | grep -q .; then cached=true; fi`,
+    `if test -d "$HOME/.RexynDesktop/cli/plugins/cache" && find "$HOME/.RexynDesktop/cli/plugins/cache" -path ${quoteShell(`*${PLUGIN_LIFECYCLE_NAME}*`)} -print -quit | grep -q .; then cached=true; fi`,
     "marketplace=false",
-    `if test -f "$HOME/.zcode/cli/plugins/known_marketplaces.json" && grep -Fq -- ${quoteShell(PLUGIN_LIFECYCLE_MARKETPLACE_ID)} "$HOME/.zcode/cli/plugins/known_marketplaces.json"; then marketplace=true; fi`,
+    `if test -f "$HOME/.RexynDesktop/cli/plugins/known_marketplaces.json" && grep -Fq -- ${quoteShell(PLUGIN_LIFECYCLE_MARKETPLACE_ID)} "$HOME/.RexynDesktop/cli/plugins/known_marketplaces.json"; then marketplace=true; fi`,
     "printf '%s\\n' \"$installed $cached $marketplace\"",
   ].join("; ");
   const result = await runSSHCommand(target, command);

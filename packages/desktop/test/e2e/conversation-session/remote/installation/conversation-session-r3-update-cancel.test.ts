@@ -92,7 +92,7 @@ async function readRemotePackageJson(config: SSHConnectionConfig): Promise<strin
   const result = await runSSHCommand(
     config,
     [
-      'R="$HOME/.zcode/server"',
+      'R="$HOME/.RexynDesktop/server"',
       'id=$(sed -n \'s/^[[:space:]]*"releaseId"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\' "$R/current.json" | head -n 1)',
       'echo "$(wc -c < "$R/releases/$id/runtime/package.json" | tr -d " ") $(sha256sum "$R/releases/$id/runtime/package.json" | cut -d " " -f 1)"',
     ].join("; "),
@@ -105,7 +105,7 @@ async function damageCurrentRelease(config: SSHConnectionConfig): Promise<void> 
   await runSSHCommand(
     config,
     [
-      'R="$HOME/.zcode/server"',
+      'R="$HOME/.RexynDesktop/server"',
       '"$R/bin/zcode" stop --wait --server-root "$R" --json >/dev/null 2>&1 || true',
       'id=$(sed -n \'s/^[[:space:]]*"releaseId"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\' "$R/current.json" | head -n 1)',
       ': > "$R/releases/$id/runtime/package.json"',
@@ -119,7 +119,7 @@ async function stopRemoteService(config: SSHConnectionConfig): Promise<void> {
   await runSSHCommand(
     config,
     [
-      'R="$HOME/.zcode/server"',
+      'R="$HOME/.RexynDesktop/server"',
       '"$R/bin/zcode" stop --wait --server-root "$R" --json >/dev/null 2>&1 || true',
     ].join("; "),
     { timeoutMs: 60_000 },

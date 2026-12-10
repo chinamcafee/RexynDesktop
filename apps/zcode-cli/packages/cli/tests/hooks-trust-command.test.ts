@@ -41,7 +41,7 @@ function status(overrides: Partial<WorkspaceHookTrustCliStatus> = {}): Workspace
         event: "SessionStart",
         matcher: "startup",
         displayCommand: "./start.sh",
-        sourcePath: ".zcode/config.json",
+        sourcePath: ".RexynDesktop/config.json",
         configuredEnabled: true,
         hookDeclarationDigest: "a".repeat(64),
         trustState: "pending_trust",
@@ -146,12 +146,12 @@ test("hooks trust status 在受管 worktree 中提示命令回填当前路径，
     "trust",
     "status",
     "--workspace",
-    "/data/.zcode/worktrees/3f2a/repo",
+    "/data/.RexynDesktop/worktrees/3f2a/repo",
   ]);
   const code = await run(ctx, {
     inspectWorkspaceHookTrust: async () =>
       status({
-        workspacePath: "/data/.zcode/worktrees/3f2a/repo",
+        workspacePath: "/data/.RexynDesktop/worktrees/3f2a/repo",
         workspaceIdentity: "/projects/repo",
       }),
   });

@@ -26,7 +26,7 @@ export async function prepareCompactLogArchive(options?: {
     sources: [
       {
         directory: join(homedir(), ".RexynDesktop", "cli", CLI_MEMORY_DIAGNOSTIC_DIRECTORY),
-        archivePrefix: ".zcode/cli/memory-diagnostics",
+        archivePrefix: ".RexynDesktop/cli/memory-diagnostics",
         contentPolicy: "cli-memory",
         onlyCurrentDay: false,
       },

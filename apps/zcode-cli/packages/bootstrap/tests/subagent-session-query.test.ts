@@ -360,7 +360,7 @@ describe("subagent session query", () => {
           facts: {
             agentId: "agent-no-flag",
             background: true,
-            outputFile: "/workspace/.zcode/agents/agent-no-flag/output.txt",
+            outputFile: "/workspace/.RexynDesktop/agents/agent-no-flag/output.txt",
           },
           id: "m1",
           output: { status: "async_launched", agentId: "agent-no-flag" },

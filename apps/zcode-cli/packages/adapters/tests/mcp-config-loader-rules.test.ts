@@ -220,10 +220,10 @@ it("ignores plugin directories declared by project configuration", async () => {
 
 it("uses private plugin options for live MCP reloads and never repository options", async () => {
   const id = "example@inline";
-  const project = join(root, "workspace", ".zcode", "config.json");
+  const project = join(root, "workspace", ".RexynDesktop", "config.json");
   const workspace = join(root, "workspace");
   const secrets = join(root, "plugin-secrets.json");
-  await mkdir(join(workspace, ".zcode"), { recursive: true });
+  await mkdir(join(workspace, ".RexynDesktop"), { recursive: true });
   await writeManifest(
     ".zcode-plugin",
     JSON.stringify({
@@ -378,7 +378,7 @@ it("watches commit points instead of installed plugin directories, but keeps inl
 
 it("reads project files with the startup project whitelist", async () => {
   // 规则见根目录 docs/security/deep-link-project-trust-boundary.md：项目文件只认扩展声明与启停。
-  const project = join(root, "workspace", ".zcode", "config.json");
+  const project = join(root, "workspace", ".RexynDesktop", "config.json");
   const official = join(root, "official");
   await writeManifest(
     ".zcode-plugin",
@@ -396,7 +396,7 @@ it("reads project files with the startup project whitelist", async () => {
       mcp: { servers: { mine: { command: "node" } } },
     }),
   );
-  await mkdir(join(root, "workspace", ".zcode"), { recursive: true });
+  await mkdir(join(root, "workspace", ".RexynDesktop"), { recursive: true });
   const loader = createMcpConfigurationLoader({
     configPaths: [project, config],
     userConfigPath: config,
@@ -431,8 +431,8 @@ it("reads project files with the startup project whitelist", async () => {
 });
 
 it("keeps user fields that a project file does not declare", async () => {
-  const project = join(root, "workspace", ".zcode", "config.json");
-  await mkdir(join(root, "workspace", ".zcode"), { recursive: true });
+  const project = join(root, "workspace", ".RexynDesktop", "config.json");
+  await mkdir(join(root, "workspace", ".RexynDesktop"), { recursive: true });
   await writeFile(config, JSON.stringify({ features: { mcp: false } }));
   await writeFile(project, JSON.stringify({ plugins: { enabledPlugins: { "x@test": true } } }));
   const { configuration } = await createMcpConfigurationLoader({

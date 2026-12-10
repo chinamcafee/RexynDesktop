@@ -50,7 +50,7 @@ describe("preinstalled document tool contract", () => {
   });
 
   it("validates the fixed per-tool record and keeps releases and tools isolated", () => {
-    const dataRoot = join(tmpdir(), ".zcode");
+    const dataRoot = join(tmpdir(), ".RexynDesktop");
     const paths = (["production", "preview", "development"] as const).map((release) =>
       resolvePreinstalledToolPaths({ dataRoot, release, toolId: "libreoffice" }),
     );

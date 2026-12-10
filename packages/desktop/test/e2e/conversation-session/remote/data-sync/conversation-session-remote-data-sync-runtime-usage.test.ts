@@ -144,7 +144,7 @@ async function writeText(path: string, content: string): Promise<void> {
 
 /** 本机准备六类内容：技能、子智能体、命令、MCP、钩子、inline 插件；config.json 读改写，保留已有字段。 */
 async function writeLocalContent(homeDir: string): Promise<void> {
-  const zcode = join(homeDir, ".zcode");
+  const zcode = join(homeDir, ".RexynDesktop");
   await writeText(
     join(zcode, "skills", SKILL_NAME, "SKILL.md"),
     `---\nname: ${SKILL_NAME}\ndescription: ${SKILL_DESC} data sync runtime skill\n---\n\n${SKILL_BODY}\n`,
@@ -505,12 +505,12 @@ describe(`${CASE_MARKER}: 推送内容在远端会话中的可用时机`, () => 
 
   after(async () => {
     await mkdir(artifactDir, { recursive: true });
-    // 诊断：结束时容器会被删除，先把远端 ~/.zcode 下的日志尾部拷进工件。
+    // 诊断：结束时容器会被删除，先把远端 ~/.RexynDesktop 下的日志尾部拷进工件。
     if (container) {
       const logs = await execInRemoteContainer(container, [
         "sh",
         "-c",
-        'find "$HOME/.zcode" -maxdepth 5 \\( -name "*.jsonl" -o -name "*.log" -o -name "*.ndjson" \\) -size -50M | while read -r f; do echo "=== $f"; tail -n 2000 "$f"; done',
+        'find "$HOME/.RexynDesktop" -maxdepth 5 \\( -name "*.jsonl" -o -name "*.log" -o -name "*.ndjson" \\) -size -50M | while read -r f; do echo "=== $f"; tail -n 2000 "$f"; done',
       ]).catch((error: unknown) => ({ stdout: String(error) }));
       await writeFile(join(artifactDir, "remote-logs.txt"), logs.stdout);
     }
