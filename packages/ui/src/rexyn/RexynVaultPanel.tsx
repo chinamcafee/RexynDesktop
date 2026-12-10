@@ -2243,16 +2243,17 @@ function EntryTable(props: {
                       event.stopPropagation();
                       const target = entryAbsolutePath(props.vaultRoot, entry);
                       if (!target) return;
-                      void bridge<{ ok: boolean; active: boolean; shell: string; rc_path: string }>(
+                      void bridge<{ ok: boolean; active: boolean; shell: string; rc_path: string; warning?: string }>(
                         "/local/kubeconfig/toggle",
                         "POST",
                         { path: target },
                       )
                         .then((result) =>
                           window.alert(
-                            result.active
+                            (result.active
                               ? `已设为默认 kubeconfig（${result.shell}：${result.rc_path}），新开终端生效。`
-                              : `已取消默认 kubeconfig（${result.rc_path}），新开终端生效。`,
+                              : `已取消默认 kubeconfig（${result.rc_path}），新开终端生效。`) +
+                              (result.warning ? `\n\n${result.warning}` : ""),
                           ),
                         )
                         .catch((error) => window.alert(`切换失败：${errorText(error)}`));
