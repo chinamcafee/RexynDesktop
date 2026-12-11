@@ -8,6 +8,7 @@ import {
   Download,
   FolderOpen,
   KeyRound,
+  LoaderCircle,
   RefreshCw,
   ScanLine,
   Search,
@@ -384,6 +385,134 @@ function entryAbsolutePath(vaultRoot: string, entry: VaultEntry): string {
   if (entry.externalPath) return entry.externalPath;
   if (!vaultRoot) return "";
   return `${vaultRoot}/${originRelativeRoot({ kind: entry.originKind, id: entry.originId })}/${entry.relPath}`;
+}
+
+
+function KubeconfigActionButtons({
+  entry,
+  vaultRoot,
+}: {
+  entry: VaultEntry;
+  vaultRoot: string;
+}): ReactElement {
+  const [pending, setPending] = useState<"toggle" | "tunnel" | null>(null);
+  const [defaultActive, setDefaultActive] = useState(false);
+  const [tunnelActive, setTunnelActive] = useState(false);
+
+  const runToggle = useCallback(() => {
+    const target = entryAbsolutePath(vaultRoot, entry);
+    if (!target || pending) return;
+    setPending("toggle");
+    void bridge<{ ok: boolean; active: boolean; shell: string; rc_path: string; warning?: string }>(
+      "/local/kubeconfig/toggle",
+      "POST",
+      { path: target },
+    )
+      .then((result) => {
+        setDefaultActive(result.active);
+        window.alert(
+          (result.active
+            ? `已设为默认 kubeconfig（${result.shell}：${result.rc_path}），新开终端生效。`
+            : `已取消默认 kubeconfig（${result.rc_path}），新开终端生效。`) +
+            (result.warning ? `\n\n${result.warning}` : ""),
+        );
+      })
+      .catch((error) => window.alert(`切换失败：${errorText(error)}`))
+      .finally(() => setPending(null));
+  }, [entry, pending, vaultRoot]);
+
+  const runTunnel = useCallback(() => {
+    const target = entryAbsolutePath(vaultRoot, entry);
+    if (!target || pending) return;
+    setPending("tunnel");
+    void bridge<{ active: boolean; pid?: number; stopped_pid?: number; local_port?: string; ssh?: string; remote?: string; error?: string }>(
+      "/local/kubeconfig/tunnel",
+      "POST",
+      { path: target },
+    )
+      .then((result) => {
+        setTunnelActive(result.active);
+        window.alert(
+          result.active
+            ? `SSH 隧道已托管（pid ${result.pid}）：127.0.0.1:${result.local_port} → ${result.remote}，经 ${result.ssh}。`
+            : `SSH 隧道已停止（pid ${result.stopped_pid ?? "-"}）。`,
+        );
+      })
+      .catch((error) => window.alert(`隧道操作失败：${errorText(error)}`))
+      .finally(() => setPending(null));
+  }, [entry, pending, vaultRoot]);
+
+  return (
+    <span
+      className="ml-1 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950/70 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+      role="group"
+      aria-label="kubeconfig 快捷操作"
+    >
+      <button
+        type="button"
+        title={defaultActive ? "取消本机默认 kubeconfig" : "设为本机默认 kubeconfig"}
+        aria-label={defaultActive ? "取消默认 kubeconfig" : "设为默认 kubeconfig"}
+        aria-pressed={defaultActive}
+        aria-busy={pending === "toggle"}
+        disabled={pending !== null}
+        className={cn(
+          "group relative inline-flex h-7 items-center gap-1 overflow-hidden rounded-lg border px-2 text-[10px] font-semibold tracking-wide transition-all duration-200",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950",
+          defaultActive
+            ? "border-amber-300/60 bg-amber-400/15 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.22)]"
+            : "border-amber-300/25 bg-gradient-to-b from-amber-400/10 to-amber-500/0 text-amber-200/85 hover:border-amber-300/60 hover:bg-amber-400/15 hover:text-amber-100 hover:shadow-[0_0_14px_rgba(251,191,36,0.18)]",
+          pending !== null && "cursor-not-allowed opacity-60",
+        )}
+        onClick={(event) => {
+          event.stopPropagation();
+          runToggle();
+        }}
+      >
+        {pending === "toggle" ? (
+          <LoaderCircle className="size-3.5 animate-spin" />
+        ) : (
+          <KeyRound className="size-3.5" />
+        )}
+        <span>{pending === "toggle" ? "切换中" : defaultActive ? "已默认" : "默认"}</span>
+      </button>
+      <button
+        type="button"
+        title={tunnelActive ? "停止 SSH 隧道" : "建立 SSH 隧道并托管进程"}
+        aria-label={tunnelActive ? "停止 SSH 隧道" : "建立 SSH 隧道"}
+        aria-pressed={tunnelActive}
+        aria-busy={pending === "tunnel"}
+        disabled={pending !== null}
+        className={cn(
+          "group relative inline-flex h-7 items-center gap-1 overflow-hidden rounded-lg border px-2 text-[10px] font-semibold tracking-wide transition-all duration-200",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950",
+          tunnelActive
+            ? "border-emerald-300/60 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_rgba(52,211,153,0.24)]"
+            : "border-emerald-300/25 bg-gradient-to-b from-emerald-400/10 to-cyan-500/0 text-emerald-200/85 hover:border-emerald-300/60 hover:bg-emerald-400/15 hover:text-emerald-100 hover:shadow-[0_0_14px_rgba(52,211,153,0.2)]",
+          pending === "tunnel" &&
+            "border-cyan-300/60 bg-cyan-400/15 text-cyan-100 shadow-[0_0_0_1px_rgba(34,211,238,0.2),0_0_18px_rgba(34,211,238,0.25)]",
+          pending !== null && "cursor-not-allowed",
+        )}
+        onClick={(event) => {
+          event.stopPropagation();
+          runTunnel();
+        }}
+      >
+        {pending === "tunnel" ? (
+          <LoaderCircle className="size-3.5 animate-spin" />
+        ) : (
+          <span className="relative flex size-3.5 items-center justify-center">
+            <Cable className="size-3.5" />
+            {tunnelActive ? (
+              <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
+            ) : null}
+          </span>
+        )}
+        <span className="min-w-[26px] text-left">
+          {pending === "tunnel" ? "连接中" : tunnelActive ? "已连接" : "隧道"}
+        </span>
+      </button>
+    </span>
+  );
 }
 
 function originAbsolutePath(vaultRoot: string, origin: { kind: string; id: string }): string {
@@ -2235,61 +2364,7 @@ function EntryTable(props: {
                   <Trash2 className="size-3.5" />
                 </button>
                 {isKubeconfigEntry(entry) ? (
-                  <span className="mr-1 inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-surface/40 p-0.5">
-                    <button
-                      type="button"
-                      title="设为 / 取消本机默认 kubeconfig"
-                      aria-label="切换默认 kubeconfig"
-                      className="rounded p-1 text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        const target = entryAbsolutePath(props.vaultRoot, entry);
-                        if (!target) return;
-                        void bridge<{ ok: boolean; active: boolean; shell: string; rc_path: string; warning?: string }>(
-                          "/local/kubeconfig/toggle",
-                          "POST",
-                          { path: target },
-                        )
-                          .then((result) =>
-                            window.alert(
-                              (result.active
-                                ? `已设为默认 kubeconfig（${result.shell}：${result.rc_path}），新开终端生效。`
-                                : `已取消默认 kubeconfig（${result.rc_path}），新开终端生效。`) +
-                                (result.warning ? `\n\n${result.warning}` : ""),
-                            ),
-                          )
-                          .catch((error) => window.alert(`切换失败：${errorText(error)}`));
-                      }}
-                    >
-                      <KeyRound className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="拉起 / 停止 SSH 隧道并托管进程"
-                      aria-label="切换 SSH 隧道"
-                      className="rounded p-1 text-foreground-subtle transition-colors hover:bg-muted hover:text-foreground"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        const target = entryAbsolutePath(props.vaultRoot, entry);
-                        if (!target) return;
-                        void bridge<{ active: boolean; pid?: number; stopped_pid?: number; local_port?: string; ssh?: string; remote?: string; error?: string }>(
-                          "/local/kubeconfig/tunnel",
-                          "POST",
-                          { path: target },
-                        )
-                          .then((result) =>
-                            window.alert(
-                              result.active
-                                ? `SSH 隧道已托管（pid ${result.pid}）：127.0.0.1:${result.local_port} → ${result.remote}，经 ${result.ssh}。`
-                                : `SSH 隧道已停止（pid ${result.stopped_pid ?? "-"}）。`,
-                            ),
-                          )
-                          .catch((error) => window.alert(`隧道操作失败：${errorText(error)}`));
-                      }}
-                    >
-                      <Cable className="size-3.5" />
-                    </button>
-                  </span>
+                  <KubeconfigActionButtons entry={entry} vaultRoot={props.vaultRoot} />
                 ) : null}
                 <button
                   type="button"
