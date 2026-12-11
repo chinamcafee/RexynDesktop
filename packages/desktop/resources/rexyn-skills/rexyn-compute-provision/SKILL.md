@@ -266,8 +266,8 @@ NodePort 两条规则的来源不同、用途也不同，不要合并成 `0.0.0.
 
 ## 操作机出口 IP 与入站规则（通用两层能力）
 
-1. **第一层：拿真实国内出口 IP**。先调 `rexyn_egress_ip`（Bridge 执行 `curl cip.cc` 与 `curl ipchk.cn`，由 LLM 提取 IPv4；模型不可用时返回原始输出，由当前对话的 LLM 提取，**禁止正则硬解析**）。
-2. **第二层：薄适配层写入入站规则**。调 `rexyn_cloud_allow_operator_ip`，带 `vendor_id`、`region`、`project_id` 或 `security_group_id`、`ports`、`ip`。腾讯云已实现；其它厂商未实现时明确报 `provider_not_supported`，不要假装成功。
+1. **第一层：拿真实国内出口 IP**。先调 `rexyn_egress_ip`（Bridge 只执行 `curl cip.cc` 与 `curl ipchk.cn` 并返回 raw，**Bridge 不调用任何 LLM**）。由当前会话的模型读取 `candidates[].raw` 提取 IPv4，**禁止正则硬解析**；提取结果再传给第二层。
+2. **第二层：薄适配层写入入站规则**。调 `rexyn_cloud_allow_operator_ip`，带 `vendor_id`、`region`、`project_id` 或 `security_group_id`、`ports`、`ip`（必填，来自第一层提取结果）。腾讯云已实现；其它厂商未实现时明确报 `provider_not_supported`，不要假装成功。
 3. 建网络安全组时把第一层拿到的 IP 作为 `ssh_cidr`（加 `/32`）；不要猜、不要用 `0.0.0.0/0` 代替。
 4. k3s 拿到 kubeconfig 后、拉起隧道前：先 `rexyn_egress_ip` → `rexyn_cloud_allow_operator_ip`（端口 22，项目 id 可自动找到安全组）→ 再点/调隧道；SSH 超时就重跑这两步，不要改公网或跳节点。
 
