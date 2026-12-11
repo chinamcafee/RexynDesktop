@@ -396,8 +396,33 @@ function KubeconfigActionButtons({
   vaultRoot: string;
 }): ReactElement {
   const [pending, setPending] = useState<"toggle" | "tunnel" | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
   const [defaultActive, setDefaultActive] = useState(false);
   const [tunnelActive, setTunnelActive] = useState(false);
+
+  // 先查真实状态，再决定按钮文案是“开启”还是“关闭”，避免用户点下去才知道。
+  useEffect(() => {
+    const target = entryAbsolutePath(vaultRoot, entry);
+    if (!target) {
+      setStatusLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setStatusLoading(true);
+    void bridge<{ default_active: boolean; tunnel_active: boolean }>("/local/kubeconfig/status", "POST", { path: target })
+      .then((result) => {
+        if (cancelled) return;
+        setDefaultActive(Boolean(result.default_active));
+        setTunnelActive(Boolean(result.tunnel_active));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setStatusLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry, vaultRoot]);
 
   const runToggle = useCallback(() => {
     const target = entryAbsolutePath(vaultRoot, entry);
@@ -450,11 +475,11 @@ function KubeconfigActionButtons({
     >
       <button
         type="button"
-        title={defaultActive ? "取消本机默认 kubeconfig" : "设为本机默认 kubeconfig"}
-        aria-label={defaultActive ? "取消默认 kubeconfig" : "设为默认 kubeconfig"}
+        title={defaultActive ? "关闭：取消本机默认 kubeconfig" : "开启：设为本机默认 kubeconfig"}
+        aria-label={defaultActive ? "关闭默认 kubeconfig" : "开启默认 kubeconfig"}
         aria-pressed={defaultActive}
         aria-busy={pending === "toggle"}
-        disabled={pending !== null}
+        disabled={pending !== null || statusLoading}
         className={cn(
           "group relative inline-flex h-7 items-center gap-1 overflow-hidden rounded-lg border px-2 text-[10px] font-semibold tracking-wide transition-all duration-200",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950",
@@ -473,15 +498,17 @@ function KubeconfigActionButtons({
         ) : (
           <KeyRound className="size-3.5" />
         )}
-        <span>{pending === "toggle" ? "切换中" : defaultActive ? "已默认" : "默认"}</span>
+        <span>
+          {statusLoading ? "检查中" : pending === "toggle" ? "切换中" : defaultActive ? "关闭默认" : "设为默认"}
+        </span>
       </button>
       <button
         type="button"
-        title={tunnelActive ? "停止 SSH 隧道" : "建立 SSH 隧道并托管进程"}
-        aria-label={tunnelActive ? "停止 SSH 隧道" : "建立 SSH 隧道"}
+        title={tunnelActive ? "关闭：停止当前 SSH 隧道" : "开启：建立 SSH 隧道并托管进程"}
+        aria-label={tunnelActive ? "关闭 SSH 隧道" : "开启 SSH 隧道"}
         aria-pressed={tunnelActive}
         aria-busy={pending === "tunnel"}
-        disabled={pending !== null}
+        disabled={pending !== null || statusLoading}
         className={cn(
           "group relative inline-flex h-7 items-center gap-1 overflow-hidden rounded-lg border px-2 text-[10px] font-semibold tracking-wide transition-all duration-200",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950",
@@ -507,8 +534,8 @@ function KubeconfigActionButtons({
             ) : null}
           </span>
         )}
-        <span className="min-w-[26px] text-left">
-          {pending === "tunnel" ? "连接中" : tunnelActive ? "已连接" : "隧道"}
+        <span className="min-w-[34px] text-left">
+          {statusLoading ? "检查中" : pending === "tunnel" ? (tunnelActive ? "关闭中" : "连接中") : tunnelActive ? "关闭隧道" : "开启隧道"}
         </span>
       </button>
     </span>

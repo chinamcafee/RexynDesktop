@@ -343,9 +343,10 @@ bash scripts/k3s-bootstrap.sh \
   --k3s-version latest \
   --tls-san k3s.<项目>.internal \
   --artifact-dir <workspace>/.k3s-artifacts \
-  --output <workspace>/cluster-bootstrap.json \
-  --with-headlamp
+  --output <workspace>/cluster-bootstrap.json
 ```
+
+**Headlamp 不是必选组件。** 必选动作（网络、三节点 Ready、kubeconfig、绑定、保险箱收纳）全部完成并汇报后，单独用 `AskUserQuestion` 询问“是否安装 Headlamp UI”。用户明确同意才执行，未回答或拒绝就不装，不能把它塞进 bootstrap 一起跑。
 
 要点：
 
@@ -391,13 +392,20 @@ bash scripts/k3s-bootstrap.sh \
 
 ## Headlamp（可选）
 
+仅在用户在上一步明确选择安装后执行：
+
 ```bash
-bash scripts/headlamp-install.sh --ssh-host <server1> --ssh-key <key> --ssh-user ubuntu
+bash scripts/headlamp-install.sh \
+  --ssh-host <server1> --ssh-key <key> --ssh-user ubuntu \
+  --cluster-name <项目名>
 ```
+
+- `--cluster-name` 必须传 RexynDesktop 里的项目名（如 `link-u-k3s-cluster`），不要用默认 `in-cluster`。
+- 安装后通过**直连 SSH** 访问：`ssh -N -L 8443:127.0.0.1:30466 ubuntu@<server1>`，浏览器打开 `http://127.0.0.1:8443`；**不要**用 `kubectl port-forward` 承载 Headlamp 页面（并发流会超时）。
 
 - 镜像必须是 `linux/amd64`：脚本用 `docker pull --platform linux/amd64` 并校验 `Os/Arch`，或直接用 `--image-archive`。
 - 通过 `m.daocloud.io/ghcr.io/...` 前缀拉取（国内可达）。
-- 清单已固化：`-in-cluster -enable-dynamic-clusters`、**不设** `HEADLAMP_CONFIG_BASE_URL`、kubeconfig 以 ConfigMap 挂到 `/home/headlamp/.config/Headlamp/kubeconfigs/config`、NodePort 30466。
+- 清单固定使用 `-in-cluster -enable-dynamic-clusters`（进程模式），但显示的集群名由 `--cluster-name` 指定；**不设** `HEADLAMP_CONFIG_BASE_URL`；kubeconfig 以 ConfigMap 挂到 `/home/headlamp/.config/Headlamp/kubeconfigs/config`；NodePort 30466。
 - 访问走 SSH 隧道，不要把 30466 开到公网——Headlamp 绑定的是 cluster-admin。
 - **不要用 RexynDesktop 内置浏览器验证 Headlamp**：内置浏览器 UA 含 `Electron/`，Headlamp 会走桌面分支并显示 “No data to be shown”。用用户自己的浏览器（Edge/Chrome）验证，或在隧道里用系统浏览器。
 
