@@ -111,7 +111,8 @@ async function mirror(sessionId: string, store: ConversationProjectionStore): Pr
   }
 
   if (entries.length === 0) return;
-  void window.rexyn.debugLogAppend({ sessionId, markdown, entries, assets });
+  const payload: DebugLogAppendPayload = { sessionId, markdown, entries, assets };
+  void window.rexyn.debugLogAppend(payload);
 }
 
 function isTerminal(row: Record<string, unknown>): boolean {
@@ -151,6 +152,8 @@ async function renderRow(
       return { text: fence(text), assets: [] };
     case "toolCall": {
       const name = asText(row["toolName"]) || "unknown";
+      // 访问工具可能关联临时认证材料。不要让日志镜像先取回附件再尝试清洗。
+      if (/rexyn_access_[a-z]+/iu.test(name)) return { text:"rexyn_access_operation · 受管访问操作", assets:[] };
       const status = asText(row["status"]);
       const input = row["input"] ?? row["inputText"];
       const error = row["error"] as { message?: string } | undefined;

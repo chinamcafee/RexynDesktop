@@ -7,8 +7,8 @@
  * 原存储完全不动，只额外写这一份。
  *
  * 数据来源：agent 运行时自己落盘的 transcript.jsonl（每会话每 agent 一个）。
- * 这里**不发明事实**：只做聚合与重排，原始行另外存一份 events.jsonl，
- * 结构化信息缺失时以原始行为准。
+ * 这里**不发明事实**：只做聚合与重排，事件先脱敏再写入 events.jsonl，
+ * 结构化信息缺失时不补写原始密钥。
  *
  * 开关：设置 → 通用 → 日志调试模式（settings.json 的 sessionDebugLog）。
  * 关闭时不读不写，连轮询都会停。
@@ -174,7 +174,7 @@ export class SessionDebugLog {
 
     let markdown = "";
     for (const line of lines) {
-      const trimmed = line.trim();
+      const trimmed = safeEventLine(line.trim());
       if (!trimmed) continue;
       await appendFile(join(sessionRoot, "events.jsonl"), `${trimmed}\n`, { mode: 0o600 });
       const rendered = await this.renderLine(sessionId, agentName, trimmed, sessionRoot);
@@ -188,7 +188,7 @@ export class SessionDebugLog {
     }
 
     // 重新读完整行后再推进游标：比按行长度累加可靠。
-    const consumed = delta.length - (tail.length > 0 ? tail[0].length : 0);
+    const consumed = delta.length - (tail.length > 0 ? (tail[0]?.length ?? 0) : 0);
     this.state.files[transcriptPath] = { offset: start + Buffer.byteLength(delta.slice(0, consumed), "utf8") };
   }
 
@@ -197,17 +197,12 @@ export class SessionDebugLog {
       `# 会话 ${sessionId}`,
       "",
       "> 本文件由「日志调试模式」生成，供人 / 代码型 AI 复查。",
-      "> 原始事件逐行保存在同目录 `events.jsonl`；此处只做聚合与重排，不改写事实。",
+      "> 脱敏事件逐行保存在同目录 `events.jsonl`；此处只做聚合与重排，不改写事实。",
       "",
     ].join("\n");
   }
 
-  private async renderLine(
-    sessionId: string,
-    agentName: string,
-    line: string,
-    sessionRoot: string,
-  ): Promise<string> {
+  private async renderLine(sessionId: string, agentName: string, line: string, sessionRoot: string): Promise<string> {
     let event: { type?: string; timestamp?: string; payload?: Record<string, unknown> };
     try {
       event = JSON.parse(line) as typeof event;
@@ -331,9 +326,7 @@ function collectImagePaths(value: unknown, depth = 0): string[] {
   }
   if (Array.isArray(value)) return value.flatMap((item) => collectImagePaths(item, depth + 1));
   if (typeof value === "object") {
-    return Object.values(value as Record<string, unknown>).flatMap((item) =>
-      collectImagePaths(item, depth + 1),
-    );
+    return Object.values(value as Record<string, unknown>).flatMap((item) => collectImagePaths(item, depth + 1));
   }
   return [];
 }
@@ -362,7 +355,7 @@ interface RendererDebugEntry {
  */
 export async function appendRendererDebugEntries(
   options: { rexynRoot: string; settingsFile: string },
-  payload: { sessionId?: unknown; markdown?: unknown; entries?: unknown },
+  payload: { sessionId?: unknown; markdown?: unknown; entries?: unknown; assets?: unknown },
 ): Promise<{ ok: boolean; reason?: string }> {
   const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
   if (!/^sess_[A-Za-z0-9_-]+$/.test(sessionId)) {
@@ -377,14 +370,20 @@ export async function appendRendererDebugEntries(
   }
   if (!enabled) return { ok: false, reason: "disabled" };
 
-  const markdown = redactSecrets(typeof payload.markdown === "string" ? payload.markdown : "");
-  const entries = Array.isArray(payload.entries)
-    ? (payload.entries as RendererDebugEntry[]).map((entry) => ({
-        ...entry,
-        text: entry.text ? redactSecrets(entry.text) : entry.text,
-      }))
-    : [];
-  const assets = Array.isArray(payload.assets) ? (payload.assets as RendererDebugAsset[]) : [];
+  // 调试镜像不是授权通道。访问批次仅保留类型，禁止复制未审查的附件或请求体。
+  const rawMarkdown = typeof payload.markdown === "string" ? payload.markdown : "";
+  const rawEntries = Array.isArray(payload.entries) ? (payload.entries as RendererDebugEntry[]) : [];
+  const protectedBatch =
+    accessEvent.test(rawMarkdown) ||
+    rawEntries.some((entry) => typeof entry?.text === "string" && accessEvent.test(entry.text));
+  const markdown = protectedBatch ? "受管访问操作（详情见项目记录）\n" : redactSecrets(rawMarkdown);
+  const entries = rawEntries.filter(Boolean).map((entry) => ({
+    at: typeof entry.at === "string" ? redactSecrets(entry.at) : undefined,
+    kind: typeof entry.kind === "string" ? redactSecrets(entry.kind) : undefined,
+    rowId: typeof entry.rowId === "string" ? redactSecrets(entry.rowId) : undefined,
+    text: protectedBatch ? "受管访问操作" : typeof entry.text === "string" ? redactSecrets(entry.text) : undefined,
+  }));
+  const assets = !protectedBatch && Array.isArray(payload.assets) ? (payload.assets as RendererDebugAsset[]) : [];
   if (!markdown && entries.length === 0 && assets.length === 0) return { ok: true };
 
   const sessionRoot = join(options.rexynRoot, "debugLog", sessionId);
@@ -398,7 +397,7 @@ export async function appendRendererDebugEntries(
         "",
         "> 本文件由「日志调试模式」生成，供人 / 代码型 AI 复查。",
         "> 内容来自渲染层已解码的会话投影（用户输入 / 回复 / 思考 / 工具调用及其输出）；",
-        "> 原始条目逐行保存在同目录 events.jsonl。",
+        "> 脱敏条目逐行保存在同目录 events.jsonl。",
         `> 记录起点：${new Date().toLocaleString("zh-CN", { hour12: false })}。`,
         "> 若会话在此之前已经开始，早期内容不在本文件内。",
         "",
@@ -450,6 +449,30 @@ function safeAssetName(name: unknown): string {
  * （备份、同步、分享都会带走它）。这里做的是"已知形态一律打掉"，
  * 不做启发式：漏一个比多误伤一个严重得多，所以宁可把可疑长串一起redact。
  */
+const accessEvent = /rexyn_access_[a-z]+|\/api\/v2\/(?:projects\/[^/\s]+\/environments\/[^/\s]+\/)?access\//iu;
+const secretField =
+  /^(?:authorization|cookie|[a-z_-]*token|password|secret|secret[_-]?key|client-key-data|private[_-]?key|x-rexyn-(?:access(?:-session)?|local-token))$/iu;
+function safeEventLine(raw: string): string {
+  if (!raw) return "";
+  try {
+    const event = JSON.parse(raw) as { type?: unknown; timestamp?: unknown };
+    if (accessEvent.test(raw))
+      return JSON.stringify({
+        type: typeof event.type === "string" && MARKDOWN_TYPES.has(event.type) ? event.type : "access_event",
+        timestamp:
+          typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
+            ? new Date(event.timestamp).toISOString()
+            : undefined,
+        payload: { toolName: "受管访问操作" },
+      });
+    return JSON.stringify(event, (key, value: unknown) =>
+      secretField.test(key) ? "[REDACTED]" : typeof value === "string" ? redactSecrets(value) : value,
+    );
+  } catch {
+    return JSON.stringify({ type: "invalid_event" });
+  }
+}
+
 const SECRET_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   // 阿里云 AccessKey ID / 腾讯云 SecretId / AWS 风格 AK
   { pattern: /LTAI[A-Za-z0-9]{8,}/gu, label: "ALIYUN_AK" },
@@ -457,7 +480,8 @@ const SECRET_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /AKIA[A-Z0-9]{12,}/gu, label: "AWS_AK" },
   // 显式字段：secret_key / secretkey / secret_access_key / access_key_secret ...
   {
-    pattern: /("?(?:secret[_-]?key|secret[_-]?access[_-]?key|access[_-]?key[_-]?secret|secretid)"?\s*[:=]\s*)("?)([A-Za-z0-9/+=]{16,})\2/giu,
+    pattern:
+      /("?(?:secret[_-]?key|secret[_-]?access[_-]?key|access[_-]?key[_-]?secret|secretid)"?\s*[:=]\s*)("?)([A-Za-z0-9/+=]{16,})\2/giu,
     label: "SECRET_VALUE",
   },
   // STS 临时票
@@ -465,9 +489,15 @@ const SECRET_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
 ];
 
 function redactSecrets(text: string): string {
-  let output = text;
+  let output = text
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gu, "[REDACTED:KEY]")
+    .replace(/\bBearer[ \t]+[^\s"'\x60,;]+/giu, "Bearer [REDACTED]")
+    .replace(
+      /((?:x-rexyn-(?:access(?:-session)?|local-token)|client-key-data|cookie|(?:access|refresh|session)?[_-]?token|password|secret[_-]?key|secretid|private[_-]?key)["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s&;,}\]]+)/giu,
+      "$1[REDACTED]",
+    );
   for (const { pattern, label } of SECRET_PATTERNS) {
-    output = output.replace(pattern, (match, ...rest) => {
+    output = output.replace(pattern, (_match, ...rest) => {
       // 带前缀分组的规则保留键名，只替换值；其余整串替换。
       const groups = rest.slice(0, -2) as string[];
       if (label === "SECRET_VALUE" && groups.length >= 3) {
