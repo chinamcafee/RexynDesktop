@@ -439,7 +439,7 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
         tabId: string;
       }
     | undefined;
-  logger: { warn: (...args: unknown[]) => void };
+  logger: { warn: (...args: unknown[]) => void; info?: (message: string) => void };
 }) {
   // 下载响应会让 loadURL 以 ERR_FAILED 拒绝；用真实下载事件区分网络失败。
   const downloadSession = options.guestWebContents.session;
@@ -472,14 +472,14 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
     // 只做记录，不改变任何路由决策：用来定位"点链接没反应"到底是没请求、
     // 还是请求被 URL 白名单挡了。改行为要单独做，不能和诊断混在一起。
     try {
-      options.logger.info(
-        `[browser-pane] window-open request url=${url || "(empty)"} disposition=${disposition}`,
+      options.logger.info?.(
+        `[browser-pane] window-open request disposition=${disposition}`,
       );
     } catch {
       // 日志失败绝不能影响导航。
     }
     if (!isAllowedEmbeddedBrowserNewWindowUrl(url)) {
-      options.logger.warn(`[browser-pane] blocked unsupported webview popup url: ${url}`);
+      options.logger.warn(`[browser-pane] blocked unsupported webview popup`);
       return { action: "deny" };
     }
 
@@ -535,8 +535,8 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
     }
 
     const owner = options.resolveBrowserViewOwner?.(options.guestWebContents.id);
-    options.logger.info(
-      `[browser-pane] popup route owner=${owner ? owner.tabId : "(none)"} url=${url}`,
+    options.logger.info?.(
+      `[browser-pane] popup route owner=${owner ? "known" : "missing"}`,
     );
     if (!owner) {
       // 没有 owner 时渲染层拿不到归属信息，会把消息丢弃——表现就是"点了没反应"。
@@ -596,7 +596,7 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
       return;
     }
     if (!isAllowedEmbeddedBrowserNewWindowUrl(url)) {
-      options.logger.warn(`[browser-pane] blocked unsupported coding-plan navigation url: ${url}`);
+      options.logger.warn(`[browser-pane] blocked unsupported coding-plan navigation`);
       event.preventDefault();
       return;
     }
@@ -679,7 +679,7 @@ export function createBrowserWindow(options: {
   preloadPath: string;
   title?: string;
   bootstrap?: WindowBootstrapOptions;
-  logger: { warn: (...args: unknown[]) => void };
+  logger: { warn: (...args: unknown[]) => void; info?: (message: string) => void };
   /** 桌面端设备标识符（基于 userData 路径的 SHA-256），用于 renderer 同步读取 */
   deviceMid?: string;
   /** 桌面端持久化页面缩放档位；窗口创建时先应用，避免首屏回到默认大小。 */
@@ -856,7 +856,7 @@ export function createBrowserWindow(options: {
     params.allowpopups = "true";
 
     if (!isAllowedEmbeddedBrowserUrl(targetUrl)) {
-      options.logger.warn(`[browser-pane] blocked unsupported webview url: ${targetUrl}`);
+      options.logger.warn(`[browser-pane] blocked unsupported webview URL`);
       event.preventDefault();
       return;
     }
@@ -880,7 +880,7 @@ export function createBrowserWindow(options: {
       });
       return;
     }
-    options.logger.info(
+    options.logger.info?.(
       `[browser-pane] attach webview kind=${guestKind.kind} id=${guestWebContents.id}`,
     );
     attachEmbeddedBrowserWindowOpenHandler({

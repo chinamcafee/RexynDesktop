@@ -66,7 +66,7 @@ interface GuestWebContents {
   getTitle(): string;
   reload(): void;
   stop(): void;
-  capturePage(): Promise<{ toPNG(): Buffer }>;
+  capturePage(rect?: Electron.Rectangle): Promise<{ toPNG(): Buffer }>;
   executeJavaScript(script: string, userGesture?: boolean): Promise<unknown>;
   sendInputEvent(event: ControlledViewKeyInputEvent): void;
   navigationHistory: {
@@ -965,7 +965,7 @@ export class BrowserGuestManager {
       const guest = tab.guest;
       if (!guest || safeBool(() => guest.isDestroyed(), true)) continue;
 
-      const url = safeString(() => guest.getURL()) ?? tab.cachedUrl ?? "";
+      const url = safeStr(() => guest.getURL(), tab.cachedUrl ?? "");
       if (!url.toLowerCase().startsWith(normalized)) continue;
 
       const guestGeneration = tab.guestGeneration;
@@ -3931,6 +3931,12 @@ export class BrowserGuestManager {
         executeJavaScript: (script) => {
           assertCurrent();
           return guest.executeJavaScript(script, true);
+        },
+        capturePage: async (region) => {
+          assertCurrent();
+          const image = await guest.capturePage(region);
+          assertCurrent();
+          return image.toPNG();
         },
         sendInputEvent: (event) => {
           assertCurrent();

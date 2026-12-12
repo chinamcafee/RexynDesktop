@@ -4,6 +4,7 @@
  */
 export interface ControlledViewWebContents {
   loadURL(url: string): Promise<void>;
+  capturePage?(region?: { x: number; y: number; width: number; height: number }): Promise<Buffer>;
   getURL(): string;
   getTitle(): string;
   canGoBack(): boolean;

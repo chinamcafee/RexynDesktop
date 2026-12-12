@@ -56,7 +56,7 @@ async function persistSessionCookies(target: Session, logger: CookiePersistenceL
   for (const cookie of cookies) {
     // 只处理会话 Cookie：已有到期时间的保持原样，绝不延长别人设定的生命周期。
     if (!cookie.session) continue;
-    if (!isConsoleCookieHost(cookie.domain)) continue;
+    if (!cookie.domain || !isConsoleCookieHost(cookie.domain)) continue;
 
     try {
       await target.cookies.set({

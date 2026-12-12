@@ -1,6 +1,6 @@
 import type { ControlledView } from "./browserCommandTypes.js";
 
-interface ScreenshotCaptureResult {
+export interface ScreenshotCaptureResult {
   data?: string;
 }
 

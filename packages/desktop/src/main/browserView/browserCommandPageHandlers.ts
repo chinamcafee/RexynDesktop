@@ -11,7 +11,7 @@ import {
 import type { ControlledView } from "./browserCommandTypes.js";
 import type { BrowserCommandDone } from "./browserCommandResult.js";
 import { executionError } from "./browserCommandResult.js";
-import { captureScreenshotWithCssPixelCorrection } from "./browserScreenshotCapture.js";
+import { captureScreenshotWithCssPixelCorrection, type ScreenshotCaptureResult } from "./browserScreenshotCapture.js";
 
 const ABORTED_NAVIGATION_CONFIRM_TIMEOUT_MS = 500;
 const ABORTED_NAVIGATION_POLL_INTERVAL_MS = 25;
@@ -233,41 +233,39 @@ export async function handleGetState(
 }
 
 
-/** CDP 截图的时限：超过这个时间认定渲染进程被挡住，转兜底路径。 */
-const CDP_SCREENSHOT_TIMEOUT_MS = 4_000;
+// Each host operation has its own deadline. A missing viewport or a failed
+// compositor must not strand the rest of the fallback sequence.
+async function captureWithin<T>(work: () => Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(work),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-/**
- * 截图三级兜底：
- *   1. CDP captureScreenshot（最准，支持 clip/fullPage）
- *   2. webContents.capturePage（Electron 原生抓帧，不依赖 CDP 消息通路）
- *   3. 放弃并返回明确原因（让 Agent 去处理弹窗，而不是干等）
- *
- * 为什么需要第 2 级：CDP 与渲染进程共用同一条消息管道，对话框一挂就一起哑；
- * capturePage 走的是合成器快照，实测在弹窗存在时仍能拿到画面。
- */
 async function captureWithTimeoutOrFallback(
   view: ControlledView,
   params: Record<string, unknown>,
+  clip: Extract<BrowserCommand, { method: "screenshot" }>["clip"],
 ): Promise<ScreenshotCaptureResult | null> {
-  try {
-    const result = await Promise.race([
-      captureScreenshotWithCssPixelCorrection(view, params),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), CDP_SCREENSHOT_TIMEOUT_MS)),
-    ]);
-    if (result?.data) return result;
-  } catch {
-    // 继续走兜底
-  }
-  try {
-    const image = await view.webContents.capturePage();
-    const png = image.isEmpty() ? null : image.toPNG();
-    if (png && png.length > 0) {
-      return { data: png.toString("base64") };
-    }
-  } catch {
-    // 两级都失败
-  }
-  return null;
+  const capture = await captureWithin(() => captureScreenshotWithCssPixelCorrection(view, params), 4_000);
+  if (capture?.data) return capture;
+  const region = clip ? {
+    x: Math.ceil(clip.x), y: Math.ceil(clip.y),
+    width: Math.floor(clip.x + clip.width) - Math.ceil(clip.x),
+    height: Math.floor(clip.y + clip.height) - Math.ceil(clip.y),
+  } : undefined;
+  if (region && (region.width <= 0 || region.height <= 0)) return null;
+  const capturePage = view.webContents.capturePage;
+  if (!capturePage) return null;
+  const png = await captureWithin(() => capturePage.call(view.webContents, region), 2_000);
+  return png?.length ? { data: png.toString("base64") } : null;
 }
 
 export async function handleScreenshot(
@@ -279,10 +277,7 @@ export async function handleScreenshot(
     // 这条路径要等渲染层把「截图 surface」准备好再抓帧；surface 起不来时
     // （页面缩放、忙碌、被模态遮住）会抛 3s 超时，之前直接把错误返回给 Agent，
     // 一次截图失败就退化成眼睛瞎。现在超时/失败都继续走下面的 CDP 与 capturePage。
-    const data = await Promise.resolve()
-      .then(() => view.captureViewportScreenshot?.())
-      .catch(() => null)
-      .then((value) => value ?? null);
+    const data = await captureWithin(async () => view.captureViewportScreenshot?.(), 2_000);
     if (data) {
       return done({
         ok: true,
@@ -290,13 +285,12 @@ export async function handleScreenshot(
         state: readState(view.webContents),
       });
     }
-    view.webContents.id; // 保序：继续走 CDP 兜底
   }
 
   // 走 CDP Page.captureScreenshot（规避 renderer webContents.capturePage 的 V8 FATAL，且拿全页）。
   const metrics =
     command.fullPage === true || view.normalizeScreenshotToCssPixels
-      ? await readScreenshotLayoutMetrics(view)
+      ? await captureWithin(() => readScreenshotLayoutMetrics(view), 1_000)
       : null;
   const cssViewport =
     view.normalizeScreenshotToCssPixels && metrics ? resolveScreenshotCssViewport(metrics) : null;
@@ -333,7 +327,8 @@ export async function handleScreenshot(
   // CDP 的 Page.captureScreenshot 在渲染进程被原生弹窗（权限气泡、系统对话框）
   // 挡住时会一直不返回，调用方只能等到自己的超时——期间 AI 完全瞎掉。
   // 这里给它一个上限，超时后走渲染层兜底，保证"截图这条腿不轻易断"。
-  const res = await captureWithTimeoutOrFallback(view, params);
+  const res = await captureWithTimeoutOrFallback(view, params, command.clip);
+  if (!res?.data) return done(executionError("当前视图无法截图，请检查窗口状态和阻塞弹窗"));
   return done({
     ok: true,
     image: { base64: res.data, mimeType: "image/png" },
