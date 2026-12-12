@@ -204,7 +204,10 @@ import { OFFICIAL_PLUGIN_DEFINITIONS } from "../src/app/official-plugin-definiti
 import { resolveZCodePlugins } from "../src/plugins.js";
 
 const OFFICIAL_CACHE_ROOT = join("cache", "zcode-plugins-official");
-const BROWSER_CACHE_SUFFIX = join(OFFICIAL_CACHE_ROOT, "browser-use", "0.5.2");
+const BROWSER_DEFINITION = OFFICIAL_PLUGIN_DEFINITIONS.find(({ name }) => name === "browser-use");
+if (!BROWSER_DEFINITION) throw new Error("browser-use official plugin definition is missing");
+const BROWSER_VERSION = BROWSER_DEFINITION.version;
+const BROWSER_CACHE_SUFFIX = join(OFFICIAL_CACHE_ROOT, BROWSER_DEFINITION.name, BROWSER_VERSION);
 const ANDROID_CACHE_SUFFIX = join(OFFICIAL_CACHE_ROOT, "android-emulator", "0.1.3");
 const SKILL_CREATOR_CACHE_SUFFIX = join(OFFICIAL_CACHE_ROOT, "skill-creator", "0.1.0");
 const ANDROID_MANIFEST_SUFFIX = join(ANDROID_CACHE_SUFFIX, ".zcode-plugin", "plugin.json");
@@ -339,7 +342,11 @@ describe("bundled official plugin cache resilience", () => {
     vi.useFakeTimers();
     const preparation = createOfficialPluginPreparation({ startupTimeoutMs: 3_000 });
     const seed = Promise.withResolvers<[]>();
-    const prepare = vi.spyOn(preparation, "prepare").mockImplementation(() => seed.promise);
+    const started = Promise.withResolvers<void>();
+    const prepare = vi.spyOn(preparation, "prepare").mockImplementation(() => {
+      started.resolve();
+      return seed.promise;
+    });
     const discoverPlugins = vi.fn();
     const options = {
       pluginStorageRoot: storageRoot,
@@ -349,6 +356,9 @@ describe("bundled official plugin cache resilience", () => {
       pluginDiscovery: { discoverPlugins },
     };
     const first = resolveZCodePlugins(options);
+    // 准备阶段之前还有真实文件读取。并发测试时直接推进假时钟可能在进入
+    // prepare 前就触发超时，未消费的 seed.promise 也会形成未处理的拒绝。
+    await started.promise;
     await vi.advanceTimersByTimeAsync(3_000);
     expect((await first).diagnostics).toEqual([
       expect.objectContaining({ code: "plugin_startup_timeout" }),
@@ -816,7 +826,7 @@ describe("bundled official plugin cache resilience", () => {
     await mkdir(join(incompletePluginRoot, ".zcode-plugin"), { recursive: true });
     await writeFile(
       join(incompletePluginRoot, ".zcode-plugin", "plugin.json"),
-      JSON.stringify({ name: "browser-use", version: "0.5.2" }),
+      JSON.stringify({ name: "browser-use", version: BROWSER_VERSION }),
     );
     process.argv[1] = join(entrypointRoot, "zcode.cjs");
     const logger = createLogger();
@@ -861,7 +871,7 @@ describe("bundled official plugin cache resilience", () => {
     await mkdir(join(incompletePluginRoot, ".zcode-plugin"), { recursive: true });
     await writeFile(
       join(incompletePluginRoot, ".zcode-plugin", "plugin.json"),
-      JSON.stringify({ name: "browser-use", version: "0.5.2" }),
+      JSON.stringify({ name: "browser-use", version: BROWSER_VERSION }),
     );
     process.argv[1] = join(entrypointRoot, "zcode.cjs");
     const logger = createLogger();

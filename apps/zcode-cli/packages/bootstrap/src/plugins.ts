@@ -1492,7 +1492,7 @@ export function isWorkspacePluginConfigPath(
   if (platform === "win32") {
     return (
       win32.basename(path).toLowerCase() === "config.json" &&
-      win32.basename(win32.dirname(path)).toLowerCase() === ".RexynDesktop"
+      win32.basename(win32.dirname(path)).toLowerCase() === ".rexyndesktop"
     );
   }
   return basename(path) === "config.json" && basename(dirname(path)) === ".RexynDesktop";

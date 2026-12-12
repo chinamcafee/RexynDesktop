@@ -1,7 +1,7 @@
 import { createPluginStartupBudget } from "../plugin-startup-budget/index.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readdir, realpath, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, realpath, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { writeBundledOfficialMarketplacePartition } from "@zcode/adapters";
 import {
@@ -15,10 +15,13 @@ import {
   collectOfficialPluginSourceFiles,
   getOfficialPluginCacheRetryAttempts,
   isTransientOfficialPluginCacheFsError,
+  isNotFoundFsError,
+  isCrossDeviceFsError,
   type OfficialPluginCacheRetryBudget,
   removeOfficialPluginCacheDirectory,
   renameOfficialPluginCachePath,
   pathExists,
+  pruneMigratedBundledSkills,
   readOfficialPluginBuildIdentity,
   readOfficialPluginFileFacts,
 } from "./official-plugin-cache-fs.js";
@@ -432,29 +435,6 @@ async function prepareBundledOfficialPlugins(
   return failedSeeds;
 }
 
-/**
- * 一次性迁移：Rexyn 的两个产品技能曾经随 browser-use 插件发布，现在归内置技能包
- * （apps/zcode-cli/packages/bundled-skills）。插件缓存按版本复用，源目录少了文件
- * 不会触发重播；残留副本会以 `browser-use:rexyn-*` 出现在技能列表，别名还会和
- * 内置同名技能打架。seed 成功后把这些历史文件删掉，删不掉也只是多一条重复项，
- * 不能因此让整个 seed 失败。
- */
-const MIGRATED_TO_BUNDLED_SKILLS: Record<string, readonly string[]> = {
-  "browser-use": ["rexyn-project-create", "rexyn-compute-provision"],
-};
-
-async function pruneMigratedBundledSkills(pluginName: string, targetRoot: string): Promise<void> {
-  const skills = MIGRATED_TO_BUNDLED_SKILLS[pluginName];
-  if (!skills) return;
-  for (const skill of skills) {
-    try {
-      await rm(join(targetRoot, "skills", skill), { recursive: true, force: true });
-    } catch {
-      // 缓存清理是 best-effort；下次启动还会再试。
-    }
-  }
-}
-
 async function tryWriteOfficialPluginRuntimeManifest(input: {
   sourceManifestContents: string;
   pluginName: string;
@@ -850,22 +830,6 @@ function createSeedBackupRoot(targetRoot: string): string {
   // 固定 backup 会被并发启动进程共同当作 rollback 点；每次替换使用唯一目录，
   // catch 分支只恢复自己移动出的 target，避免一个进程窃取另一个进程的事务状态。
   return `${targetRoot}.backup-${process.pid}-${Date.now()}`;
-}
-
-function isNotFoundFsError(error: unknown): error is NodeJS.ErrnoException {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    String((error as NodeJS.ErrnoException).code) === "ENOENT"
-  );
-}
-
-function isCrossDeviceFsError(error: unknown): error is NodeJS.ErrnoException {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    String((error as NodeJS.ErrnoException).code) === "EXDEV"
-  );
 }
 
 function warnCacheDegraded(

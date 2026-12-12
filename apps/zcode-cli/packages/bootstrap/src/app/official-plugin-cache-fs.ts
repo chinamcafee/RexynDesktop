@@ -245,3 +245,42 @@ export async function readOfficialPluginBuildIdentity(
     throw error;
   }
 }
+
+/**
+ * 一次性迁移：Rexyn 的两个产品技能曾经随 browser-use 插件发布，现在归内置技能包
+ * （apps/zcode-cli/packages/bundled-skills）。插件缓存按版本复用，源目录少了文件
+ * 不会触发重播；残留副本会以 `browser-use:rexyn-*` 出现在技能列表，别名还会和
+ * 内置同名技能打架。seed 成功后把这些历史文件删掉，删不掉也只是多一条重复项，
+ * 不能因此让整个 seed 失败。
+ */
+const MIGRATED_TO_BUNDLED_SKILLS: Record<string, readonly string[]> = {
+  "browser-use": ["rexyn-project-create", "rexyn-compute-provision"],
+};
+
+export async function pruneMigratedBundledSkills(pluginName: string, targetRoot: string): Promise<void> {
+  const skills = MIGRATED_TO_BUNDLED_SKILLS[pluginName];
+  if (!skills) return;
+  for (const skill of skills) {
+    try {
+      await rm(join(targetRoot, "skills", skill), { recursive: true, force: true });
+    } catch {
+      // 缓存清理是 best-effort；下次启动还会再试。
+    }
+  }
+}
+
+export function isNotFoundFsError(error: unknown): error is NodeJS.ErrnoException {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    String((error as NodeJS.ErrnoException).code) === "ENOENT"
+  );
+}
+
+export function isCrossDeviceFsError(error: unknown): error is NodeJS.ErrnoException {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    String((error as NodeJS.ErrnoException).code) === "EXDEV"
+  );
+}

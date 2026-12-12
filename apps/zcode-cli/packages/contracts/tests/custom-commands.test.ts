@@ -107,7 +107,7 @@ describe("custom command expansion", () => {
         dataPath: "\\\\server\\share\\data\\p",
         id: "p@market",
         name: "p",
-        rootPath: "C:\\Users\\dev\\.zcode\\plugins\\p",
+        rootPath: "C:\\Users\\dev\\.RexynDesktop\\plugins\\p",
       },
       scope: "user",
       source: "plugin",
