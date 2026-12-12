@@ -201,7 +201,7 @@ Desktop BG14（运行态预览及终态提示）和类型/lint 检查；continuo
 - 原因：终态 V4 行复用模型摘要正文，BashOutput 的 stdoutTruncated/stderrTruncated 和
   canonical 文件路径没有专门的展示投影；模型 envelope 或协议 head/tail 的截断不能替代 Bash 事实。
 - 通过现有 `ToolResult.display -> ToolOutput.display` 增加严格校验的 `bash_output` 分支：
-  `output` 为有界头部正文（默认 30,000 bytes；合并展示最多 150,000 bytes）、`truncated` 为真实
+  `output` 为有界头部正文（默认 30,000 bytes；本分支自 `0f6aa94c` 起独立合并展示最多 10,000,000 UTF-8 bytes）、`truncated` 为真实
   截断标志、`outputPath` 为可选的完整输出文件路径。仅部分输出或保留文件的普通终态 Bash 产生该分支；
   后台启动和图片结果沿用既有展示；不解析 provider envelope，不根据文本长度猜测截断。
 - 前台展开只显示输出正文，不附加“Full output”文件入口、截断提示或计数。旧行缺少 display 时保留原有正文。

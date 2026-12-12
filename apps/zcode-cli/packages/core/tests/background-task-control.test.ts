@@ -2184,7 +2184,7 @@ describe("background task per-tool provider lookup", () => {
     });
 
     expect(text).toContain(
-      'The run\'s script is at .zcode/workflow-drafts/audit.dwf.ts. Edit that file in place, then call AmendWorkflow (run_id="dwfrun-1", path=".RexynDesktop/workflow-drafts/audit.dwf.ts")',
+      'The run\'s script is at .RexynDesktop/workflow-drafts/audit.dwf.ts. Edit that file in place, then call AmendWorkflow (run_id="dwfrun-1", path=".RexynDesktop/workflow-drafts/audit.dwf.ts")',
     );
     expect(text).not.toContain("Fix the script and submit it with AmendWorkflow");
     // 路径只进指引，不进 XML 块：用户面一概不显示它（spec 的「What the user sees」）。
@@ -2213,7 +2213,7 @@ describe("background task per-tool provider lookup", () => {
     });
 
     expect(text).toContain(
-      "Its script is at .zcode/workflow-drafts/audit.dwf.ts: edit that file and pass `path`.",
+      "Its script is at .RexynDesktop/workflow-drafts/audit.dwf.ts: edit that file and pass `path`.",
     );
   });
 

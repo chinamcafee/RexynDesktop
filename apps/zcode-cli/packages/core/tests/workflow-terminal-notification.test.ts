@@ -144,7 +144,7 @@ describe("formatTaskNotification（local_workflow）：三终态词", () => {
       scriptPath: ".RexynDesktop/workflow-drafts/audit.dwf.ts",
     });
     expect(text).toContain(
-      'The run\'s script is at .zcode/workflow-drafts/audit.dwf.ts. Edit that file in place, then call AmendWorkflow (run_id="dwfrun-1", path=".RexynDesktop/workflow-drafts/audit.dwf.ts") so finished work is reused — do not paste the script inline. ResumeWorkflowRun will refuse this run: replaying the same script would fail the same way.',
+      'The run\'s script is at .RexynDesktop/workflow-drafts/audit.dwf.ts. Edit that file in place, then call AmendWorkflow (run_id="dwfrun-1", path=".RexynDesktop/workflow-drafts/audit.dwf.ts") so finished work is reused — do not paste the script inline. ResumeWorkflowRun will refuse this run: replaying the same script would fail the same way.',
     );
     // 有文件时旧话整句消失：两句并存会让模型以为内联重提交仍是一条平等的路。
     expect(text).not.toContain("Fix the script and submit it with AmendWorkflow");
@@ -172,7 +172,7 @@ describe("formatTaskNotification（local_workflow）：三终态词", () => {
     });
     expect(text).toContain("You stopped this workflow with TaskStop.");
     expect(text).toContain(
-      "Its script is at .zcode/workflow-drafts/audit.dwf.ts: edit that file and pass `path`.",
+      "Its script is at .RexynDesktop/workflow-drafts/audit.dwf.ts: edit that file and pass `path`.",
     );
   });
 

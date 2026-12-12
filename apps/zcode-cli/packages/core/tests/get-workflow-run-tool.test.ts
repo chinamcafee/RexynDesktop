@@ -754,7 +754,7 @@ describe("GetWorkflowRun model content", () => {
   // 说的就是「怎么修订」，少了文件就等于让模型去内联重贴一份两万 token 的脚本。
   it("names the script file inside <amendable>, in both the short and the full form", () => {
     const sentence =
-      ' Its script is at .zcode/workflow-drafts/audit.dwf.ts: edit that file in place and pass `path: ".RexynDesktop/workflow-drafts/audit.dwf.ts"` to AmendWorkflow instead of a script.';
+      ' Its script is at .RexynDesktop/workflow-drafts/audit.dwf.ts: edit that file in place and pass `path: ".RexynDesktop/workflow-drafts/audit.dwf.ts"` to AmendWorkflow instead of a script.';
 
     // 健康在跑：整块只有一句话，脚本文件那一句仍然跟在后面。
     const running = String(

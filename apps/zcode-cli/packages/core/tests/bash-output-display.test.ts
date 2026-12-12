@@ -39,15 +39,21 @@ describe("Bash result display", () => {
       createToolResultDisplay("Bash", { ...base, stdoutTruncated: true, stderr: "killed" }),
     ).toEqual({ kind: "bash_output", output: "head\nkilled", truncated: true });
   });
+  it("preserves a desktop preview inside the fork's independent UTF-8 display limit", () => {
+    const stdout = "中".repeat(60_000);
+    const display = createToolResultDisplay("Bash", { ...base, stdout, persistedOutputPath: "/file" });
+    expect(display).toMatchObject({kind:"bash_output",output:stdout,truncated:false});
+  });
   it("bounds display independently of an oversized or multibyte handler result", () => {
     const display = createToolResultDisplay("Bash", {
       ...base,
-      stdout: "中".repeat(60000),
+      stdout: "中".repeat(3_333_334),
       persistedOutputPath: "/file",
     });
     if (display?.kind !== "bash_output") throw new Error("missing display");
     expect(display.truncated).toBe(true);
-    expect(Buffer.byteLength(display.output)).toBeLessThanOrEqual(150000);
+    // 10,000,000 bytes cut into the last three-byte character.
+    expect(Buffer.byteLength(display.output)).toBe(9_999_999);
     expect(display.output).not.toContain("�");
   });
 });

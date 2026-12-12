@@ -135,17 +135,27 @@ describe("isWorkflowDraftPath", () => {
     it("accepts a drive-qualified absolute path inside the drafts directory", () => {
       expect(
         isWorkflowDraftPath({
-          filePath: "C:\\ws\\project\\.zcode\\workflow-drafts\\report.dwf.ts",
+          filePath: "C:\\ws\\project\\.RexynDesktop\\workflow-drafts\\report.dwf.ts",
           pathModule: path.win32,
           workingDirectory: windowsWorkingDirectory,
         }),
       ).toBe(true);
     });
 
+    it("keeps a legacy product directory outside the approved desktop scope", () => {
+      expect(
+        isWorkflowDraftPath({
+          filePath: "C:\\ws\\project\\.zcode\\workflow-drafts\\report.dwf.ts",
+          pathModule: path.win32,
+          workingDirectory: windowsWorkingDirectory,
+        }),
+      ).toBe(false);
+    });
+
     it("rejects a path on another drive", () => {
       expect(
         isWorkflowDraftPath({
-          filePath: "D:\\ws\\project\\.zcode\\workflow-drafts\\report.dwf.ts",
+          filePath: "D:\\ws\\project\\.RexynDesktop\\workflow-drafts\\report.dwf.ts",
           pathModule: path.win32,
           workingDirectory: windowsWorkingDirectory,
         }),
