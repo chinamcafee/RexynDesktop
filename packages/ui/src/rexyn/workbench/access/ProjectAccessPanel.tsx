@@ -150,6 +150,7 @@ function AccessWorkspace({
   );
   const entry = candidates.find((v) => v.id === (picked || initial)) ?? (!picked && !focus ? candidates[0] : undefined);
   const plan =
+    plans.find(p=>p.id===entry?.id && p.previewId===focus?.previewId) ??
     plans.find((p) => p.id === entry?.id && (!focus?.approvalId || p.approvalId === focus.approvalId)) ??
     plans.find((p) => p.id === entry?.id);
   const current = plan ?? (preview?.id === entry?.id ? preview : undefined);

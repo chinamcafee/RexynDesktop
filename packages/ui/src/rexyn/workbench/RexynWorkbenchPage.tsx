@@ -567,7 +567,7 @@ function ProjectWorkbench(props: {
         ))}
       </nav>
 
-      {tab==="access"?<ProjectAccessPanel key={[props.project.id,focus?.environmentId,focus?.entryId,focus?.approvalId].join("/") } projectId={props.project.id} environments={props.environments} focus={focus?.projectId===props.project.id?focus:undefined} onAsk={props.onAccessVibe}/>:null}
+      {tab==="access"?<ProjectAccessPanel key={[props.project.id,focus?.environmentId,focus?.entryId,focus?.previewId,focus?.approvalId].join("/") } projectId={props.project.id} environments={props.environments} focus={focus?.projectId===props.project.id?focus:undefined} onAsk={props.onAccessVibe}/>:null}
       {tab === "dashboard" ? (
         <ProjectDashboardPanel
           projectId={props.project.id}

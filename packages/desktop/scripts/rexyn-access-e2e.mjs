@@ -60,6 +60,7 @@ import "@/styles.css";
 import React from "react";
 import {ZCodeIntlProvider} from "@/i18n/IntlProvider";
 import {createRoot} from "react-dom/client";
+import {AccessInbox} from "@/rexyn/workbench/access/AccessInbox";
 import {ProjectAccessPanel} from "@/rexyn/workbench/access/ProjectAccessPanel";
 import {KubeconfigActionButtons} from "@/rexyn/RexynVaultPanel";
 import {RexynWorkbenchPage} from "@/rexyn/workbench/RexynWorkbenchPage";
@@ -67,7 +68,7 @@ import {useAccessNavigation} from "@/rexyn/access/rexynAccessStore";
 const workbench=location.search==="?workbench";
 useAccessNavigation.setState({navigate:focus=>useAccessNavigation.getState().setFocus(focus)});
 const fixtureEntry={originKind:"project",originId:"demo",relPath:"kube.yaml"};
-createRoot(document.getElementById("root")).render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="bg-background text-foreground min-h-screen p-5">{workbench?<><KubeconfigActionButtons entry={fixtureEntry} vaultRoot="/synthetic"/><RexynWorkbenchPage onOpenCapabilities={()=>{}} onOpenVault={()=>{}} onAccessVibe={()=>{}}/></>:<ProjectAccessPanel projectId="demo" environments={[{id:"preview",name:"预发布"},{id:"empty",name:"空环境"}]}/>}</div></ZCodeIntlProvider>);
+createRoot(document.getElementById("root")).render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="bg-background text-foreground min-h-screen p-5"><AccessInbox/>{workbench?<><KubeconfigActionButtons entry={fixtureEntry} vaultRoot="/synthetic"/><RexynWorkbenchPage onOpenCapabilities={()=>{}} onOpenVault={()=>{}} onAccessVibe={()=>{}}/></>:<ProjectAccessPanel projectId="demo" environments={[{id:"preview",name:"预发布"},{id:"empty",name:"空环境"}]}/>}</div></ZCodeIntlProvider>);
  `,
   );
   await writeFile(
@@ -199,6 +200,9 @@ app.whenReady().then(()=>{const w=new BrowserWindow({width:1180,height:820,show:
   await click("发现服务");
   await page.getByText("申请会话").waitFor();
   await shot("UI05-request");
+  await page.getByText("AI 申请只读访问", { exact: false }).waitFor();
+  await shot("UI05-inbox");
+  await click("前往访问页");
   await click("提交审批");
   await click("批准并开启");
   await page.getByText("可用", { exact: true }).first().waitFor();
@@ -225,6 +229,9 @@ app.whenReady().then(()=>{const w=new BrowserWindow({width:1180,height:820,show:
   await click("确认结束");
   await page.getByRole("button", { name: "重试清理" }).waitFor();
   await shot("UI07-cleanup");
+  await page.getByText("访问回收待核对", { exact: false }).waitFor();
+  await shot("UI07-inbox");
+  await click("前往访问页");
   await click("重试清理");
   await click("核对并回收");
   await page.getByRole("button", { name: "重试清理" }).waitFor({ state: "hidden" });

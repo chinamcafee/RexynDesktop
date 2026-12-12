@@ -5,6 +5,7 @@ export type AccessFocus = {
   environmentId: string;
   entryId?: string;
   approvalId?: string;
+  previewId?: string;
   resourceId?: string;
 };
 export interface Candidate {
