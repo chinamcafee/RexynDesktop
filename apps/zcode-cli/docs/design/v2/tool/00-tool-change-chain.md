@@ -1217,7 +1217,7 @@ interrupted 冷恢复，不保证原始输出。Desktop continuous 与手机 rep
 - 修改 MCP、plugin、subagent、background task 等动态或间接 tool 接入。
 
 Skill tool 的 telemetry 增量遵循独立规范
-[Skill `agent_step` telemetry](../../../../../docs/monitoring/skill-agent-step-telemetry.md)：
+[Skill `agent_step` telemetry](../../../../../../docs/monitoring/skill-agent-step-telemetry.md)：
 resolved skill metadata 只能作为 telemetry-only 字段沿 session event、V4 fact 和既有
 `agent_step` 收口链路传播；不得新增 skill description step，也不得把 SKILL.md 正文写入
 高频埋点。非 `Skill` tool step 不得继承 `skill_*` 字段。
@@ -1411,7 +1411,7 @@ MCP 动态 tool 还需要额外确认：
   authority gate 后将其投影到 versioned tool-result display；live、persisted、desktop
   continuous 与 web-remote replayable 必须消费同一字段，禁止 UI 反向解析普通结果文本。
   具体契约见
-  [CUA 目标应用展示元数据 Spec](../../../../../docs/cua/2026-08-19-cua-target-app-display-metadata-spec.md)。
+  [CUA 目标应用展示元数据 Spec](../../../../../../docs/cua/2026-08-19-cua-target-app-display-metadata-spec.md)。
 
 插件兼容动态 tool 还需要额外确认：
 
