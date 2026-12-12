@@ -1,25 +1,11 @@
+import { AccessDirectory, AccessFilters } from "./AccessDirectory.js";
+import { AccessPreview } from "./AccessPreview.js";
+import { AccessHistory } from "./AccessHistory.js";
+import { AccessControlPanel } from "./AccessControlPanel.js";
 import { AccessBindingsPanel } from "./AccessBindingsPanel.js";
-import { Fact, type Confirm, label, time, status, actions } from "./accessPresentation.js";
-import { useState } from "react";
-import {
-  Activity,
-  Boxes,
-  CheckCircle2,
-  ChevronRight,
-  Database,
-  Globe2,
-  History,
-  KeyRound,
-  Link2,
-  Loader2,
-  Monitor,
-  Network,
-  Plug,
-  RefreshCw,
-  Server,
-  ShieldCheck,
-  TriangleAlert,
-} from "lucide-react";
+import { Fact, type Confirm, label, time, moveAccessFocus } from "./accessPresentation.js";
+import { useRef, useState } from "react";
+import { CheckCircle2, History, Link2, Loader2, Network, Plug, RefreshCw, Server, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import {
   Dialog,
@@ -31,26 +17,22 @@ import {
 } from "@/components/ui/dialog.js";
 import { cn } from "@/components/lib/utils.js";
 import { useRexynAccess, problem } from "@/rexyn/access/useRexynAccess.js";
-import type { AccessFocus, AccessSnapshot, Candidate, Lease, Preview } from "@/rexyn/access/rexynAccessStore.js";
+import type { AccessFocus, Candidate, Lease, Preview } from "@/rexyn/access/rexynAccessStore.js";
 import { StatusPill } from "../cards.js";
 
-function icon(protocol: string) {
-  if (protocol === "kubernetes") return Boxes;
-  if (protocol === "registry") return Server;
-  if (protocol === "grafana") return Activity;
-  if (["mysql", "postgres", "redis"].includes(protocol)) return Database;
-  return Globe2;
-}
 type Env = { id: string; name: string; projectId?: string };
 type Props = {
   projectId: string;
   environments: Env[];
   focus?: AccessFocus;
-  onAsk?: (text: string) => void;
+  onStartAccessVibe?: import("@/rexyn/access/rexynAccessStore.js").StartAccessVibe;
 };
-export function ProjectAccessPanel({ projectId, environments, focus, onAsk }: Props) {
+export function ProjectAccessPanel({ projectId, environments, focus, onStartAccessVibe }: Props) {
   const [chosen, setChosen] = useState("");
-  const options = environments.filter((x) => !x.projectId || x.projectId === projectId);
+  const scoped = environments.filter((x) => !x.projectId || x.projectId === projectId);
+  const options = scoped.map((env) =>
+    scoped.some((v) => v.id !== env.id && v.name === env.name) ? { ...env, name: env.name + " · " + env.id } : env,
+  );
   const id = chosen || focus?.environmentId || (options.length === 1 ? options[0]?.id : undefined);
   const env = options.find((x) => x.id === id);
   return (
@@ -63,6 +45,7 @@ export function ProjectAccessPanel({ projectId, environments, focus, onAsk }: Pr
         {options.map((v) => (
           <Button
             key={v.id}
+            className="h-auto max-w-full whitespace-normal break-all"
             size="sm"
             variant={env?.id === v.id ? "default" : "outline"}
             aria-pressed={env?.id === v.id}
@@ -78,7 +61,7 @@ export function ProjectAccessPanel({ projectId, environments, focus, onAsk }: Pr
           project={projectId}
           env={env}
           focus={env.id === focus?.environmentId ? focus : undefined}
-          onAsk={onAsk}
+          onStartAccessVibe={onStartAccessVibe}
         />
       ) : (
         <Empty text={options.length ? "请选择要访问的环境" : "当前项目暂无可用环境"} />
@@ -99,23 +82,33 @@ function AccessWorkspace({
   project,
   env,
   focus,
-  onAsk,
+  onStartAccessVibe,
 }: {
   project: string;
   env: Env;
   focus?: AccessFocus;
-  onAsk?: Props["onAsk"];
+  onStartAccessVibe?: Props["onStartAccessVibe"];
 }) {
   const { snapshot, error, loading, busy, change, run, refresh } = useRexynAccess(project, env.id);
-  const [view, select] = useState("服务");
+  const [view, select] = useState(focus?.showHistory ? "记录" : "服务");
   const [picked, pick] = useState("");
   const [preview, setPreview] = useState<Preview>();
   const [confirm, setConfirm] = useState<Confirm>();
-  const [notice, tell] = useState("");
+  const [listOnly, setListOnly] = useState(false);
+  const [fixed, setFixed] = useState(false);
+  const focusAfterClose = useRef<HTMLElement | null>(null);
+  const cancelAction = useRef<HTMLButtonElement | null>(null);
+  const listButton = useRef<HTMLButtonElement | null>(null);
+  const [historySeed, resetHistory] = useState(0);
+  const [feedback, setFeedback] = useState<{ text: string; bindingId?: string }>({ text: "" });
+  const tell = (text: string, bindingId?: string) => setFeedback({ text, bindingId });
   const [purpose, setPurpose] = useState("inspect");
   const [ttl, setTTL] = useState(900);
-  const [allowClose, setClose] = useState(false);
+  const [closeLease, setClose] = useState("");
   const [filter, setFilter] = useState("全部");
+  const [stage, setStage] = useState("");
+  const [usage, setUsage] = useState("");
+  const [limit, setLimit] = useState(20);
   const [renew, setRenew] = useState<Lease>();
   if (!snapshot)
     return (
@@ -136,42 +129,91 @@ function AccessWorkspace({
       </div>
     );
   const data = snapshot;
+  const readOnly = data.suspended || data.draining;
+  const notice = !feedback.bindingId || data.leases.some((l) => l.bindings?.[feedback.bindingId!]) ? feedback.text : "";
+  const superseded =
+    !!confirm?.impact &&
+    !data.leases.some(
+      (l) =>
+        l.leaseId === confirm.impact?.id &&
+        l.version === confirm.impact.version &&
+        l.generation === confirm.impact.generation,
+    );
   const items = [...data.entries, ...data.candidates.filter((c) => !data.entries.some((e) => e.id === c.id))];
   const active = data.leases.filter((l) => l.state !== "cleanup_pending");
-  const pending = data.leases.filter((l) => l.state === "cleanup_pending");
+  const pending = data.leases.filter((l) => l.state === "cleanup_pending" || l.cleanup?.clients === "unknown");
   const plans = data.plans.filter((p) => Date.parse(p.expiresAt) > Date.now());
   const initial =
     focus?.entryId ?? (focus?.resourceId ? items.find((x) => x.resourceId === focus.resourceId)?.id : undefined);
+  const byEntry = new Map<string, Lease[]>();
+  for (const lease of data.leases) {
+    const linked = byEntry.get(lease.entryId) ?? [];
+    linked.push(lease);
+    byEntry.set(lease.entryId, linked);
+  }
   const candidates = items.filter(
     (v) =>
       v.status !== "retired" &&
-      (view !== "使用中" || data.leases.some((l) => l.entryId === v.id)) &&
+      (view !== "使用中" || byEntry.has(v.id)) &&
+      (!usage || byEntry.get(v.id)?.some((l) => l.purpose === usage)) &&
+      (!stage ||
+        (stage === "candidate"
+          ? !v.status
+          : stage === "active"
+            ? active.some((l) => l.entryId === v.id)
+            : stage === "cleanup"
+              ? pending.some((l) => l.entryId === v.id)
+              : v.status === stage)) &&
       (filter === "全部" || (filter === "待核对" ? v.missing || v.status === "stale" : filter === v.protocol)),
   );
+  const selectedPosition = candidates.findIndex((v) => v.id === (picked || initial));
+  const visible = candidates.slice(0, Math.max(limit, selectedPosition + 1));
+  const clearFilters = () => {
+    setUsage("");
+    setStage("");
+    setFilter("全部");
+    setLimit(20);
+  };
   const entry = candidates.find((v) => v.id === (picked || initial)) ?? (!picked && !focus ? candidates[0] : undefined);
-  const plan =
-    plans.find(p=>p.id===entry?.id && p.previewId===focus?.previewId) ??
-    plans.find((p) => p.id === entry?.id && (!focus?.approvalId || p.approvalId === focus.approvalId)) ??
-    plans.find((p) => p.id === entry?.id);
-  const current = plan ?? (preview?.id === entry?.id ? preview : undefined);
+  const plan = plans.find(
+    (p) =>
+      p.id === entry?.id &&
+      (picked ||
+        ((!focus?.approvalId || focus.approvalId === p.approvalId) &&
+          (!focus?.previewId || focus.previewId === p.previewId))),
+  );
+  const current =
+    plan ??
+    (preview?.id === entry?.id &&
+    preview?.sourceRevision === entry?.sourceRevision &&
+    Date.parse(preview?.expiresAt ?? "") > Date.now()
+      ? preview
+      : undefined);
+  const targetFacts = data.candidates.find((v) => v.id === entry?.id)?.facts ?? entry?.facts;
+  const narrowDetail = !!entry && !listOnly;
   const execute = (fn: () => Promise<void>) => {
     tell("");
     void run(fn);
   };
   const choose = (id: string) => {
     pick(id);
+    setListOnly(!id);
+    setFixed(false);
     setPreview(undefined);
     setRenew(undefined);
-    setClose(false);
+    setClose("");
     tell("");
     setPurpose("inspect");
     setTTL(900);
   };
-  const review = (c: Confirm) => setConfirm(c);
+  const review = (c: Confirm) => {
+    focusAfterClose.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setConfirm(c);
+  };
   const tabs = [
     ["服务", items.filter((i) => i.status !== "retired").length, Server],
     ["使用中", active.length, Link2],
-    ["记录", data.events.length, History],
+    ["记录", data.eventWatermark, History],
   ] as const;
   async function prepare(e: Candidate, renewal?: Lease) {
     const pre = await change<Preview>("previews", {
@@ -179,6 +221,7 @@ function AccessWorkspace({
       expectedRevision: e.revision,
       purpose: renewal?.purpose ?? purpose,
       ttlSeconds: ttl,
+      ...(e.preferredPort > 0 && fixed && !renewal ? { portPolicy: { mode: "fixed", preferred: e.preferredPort } } : {}),
     });
     setRenew(renewal);
     setPreview(pre);
@@ -208,6 +251,8 @@ function AccessWorkspace({
         ...(renewal ? { generation: renew.generation, expectedVersion: renew.version } : {}),
       });
     }
+    if (!ok) tell("已拒绝本次访问申请");
+    if (p.networkChange && ok) tell("临时规则已核验 · 请重新预检访问");
     setPreview(undefined);
     setRenew(undefined);
   }
@@ -229,7 +274,7 @@ function AccessWorkspace({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border">
-        <nav className="flex flex-wrap gap-2" aria-label="访问视图">
+        <nav className="flex flex-wrap gap-2" aria-label="访问视图" onKeyDown={moveAccessFocus}>
           {tabs.map(([title, count, Icon]) => (
             <button
               key={title}
@@ -244,7 +289,8 @@ function AccessWorkspace({
               aria-pressed={view === title}
               onClick={() => {
                 select(title);
-                setFilter("全部");
+                clearFilters();
+                if (title === "记录") resetHistory((n) => n + 1);
               }}
             >
               <Icon size={15} />
@@ -261,7 +307,7 @@ function AccessWorkspace({
               onClick={() => {
                 choose(pending[0]!.entryId);
                 select("使用中");
-                setFilter("全部");
+                clearFilters();
               }}
             >
               待清理 {pending.length}
@@ -273,6 +319,11 @@ function AccessWorkspace({
           </Button>
         </div>
       </div>
+      {data.draining || data.suspended ? (
+        <div role="status" className="rounded-lg border border-border px-3 py-2 text-ui-sm">
+          {data.suspended ? "设备暂停 · 重新核对中" : "只读维护 · 可查看与清理"}
+        </div>
+      ) : null}
       {alertText ? (
         <div
           role="status"
@@ -286,89 +337,77 @@ function AccessWorkspace({
         </div>
       ) : null}
       {view === "记录" ? (
-        <AccessHistory data={data} />
+        <AccessHistory
+          key={historySeed}
+          project={project}
+          env={env.id}
+          operation={historySeed === 0 ? focus?.operationId : undefined}
+          watermark={data.eventWatermark}
+        />
       ) : (
         <>
           {items.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
-              <div className="flex items-center gap-1.5 text-foreground-subtle">
-                <ShieldCheck size={15} />
-                {env.name} · {active.length} 条活动连接
-              </div>
-              <select
-                aria-label="筛选服务"
-                value={filter}
-                className="max-w-full rounded-md border border-border bg-background px-2 py-1.5"
-                onChange={(e) => {
-                  setFilter(e.target.value);
-                  choose("");
-                }}
-              >
-                {["全部", "待核对", ...new Set(items.map((v) => v.protocol))].map((k) => (
-                  <option value={k} key={k}>
-                    {k}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <AccessFilters
+              environment={env.name}
+              connections={active.length}
+              items={items}
+              stage={stage}
+              usage={usage}
+              filter={filter}
+              onUpdate={(field, value) => {
+                if (field === "stage") setStage(value);
+                else if (field === "usage") setUsage(value);
+                else setFilter(value);
+                setLimit(20);
+                choose("");
+              }}
+            />
           ) : null}
           {!candidates.length ? (
-            <Empty text={view === "使用中" ? "暂无使用中的连接" : "未发现服务"} />
+            <Empty
+              text={
+                stage || usage || filter !== "全部"
+                  ? "没有符合条件的服务"
+                  : view === "使用中"
+                    ? "暂无使用中的连接"
+                    : "未发现服务"
+              }
+            />
           ) : (
             <div className="@container">
               <div className="grid items-start gap-3 @[760px]:grid-cols-[minmax(0,1.25fr)_minmax(300px,1fr)]">
-                <div className="min-w-0 divide-y divide-border overflow-hidden rounded-xl border border-border">
-                  {candidates.map((item) => {
-                    const Icon = icon(item.protocol);
-                    const linked = data.leases.filter((l) => l.entryId === item.id);
-                    const state = linked[0]
-                      ? status(linked[0])
-                      : item.missing
-                        ? "待核对"
-                        : item.status
-                          ? label(item.status)
-                          : "待登记";
-                    return (
-                      <button
-                        type="button"
-                        key={item.id}
-                        className={cn(
-                          "flex w-full items-center gap-3 border-l-2 p-3 text-left transition-colors hover:bg-surface focus-visible:outline-offset-[-3px]",
-                          entry?.id === item.id ? "border-l-primary bg-selected" : "border-l-transparent",
-                        )}
-                        aria-pressed={entry?.id === item.id}
-                        onClick={() => choose(item.id)}
-                      >
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground-subtle">
-                          <Icon size={17} />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium" title={item.name}>
-                            {item.name}
-                          </span>
-                          <span className="block truncate text-ui-caption text-foreground-subtle">
-                            {item.protocol.toUpperCase()} · {item.route === "ssh" ? "SSH" : "直连"}
-                          </span>
-                        </span>
-                        <StatusPill
-                          tone={state === "可用" ? "success" : item.missing || state === "待清理" ? "warning" : "neutral"}
-                          className={cn(
-                            "text-ui-xs",
-                            state === "可用" ? "!text-foreground" : item.missing ? "!text-foreground" : "",
-                          )}
-                        >
-                          {state}
-                          {linked.length > 1 ? " × " + linked.length : ""}
-                        </StatusPill>
-                        <ChevronRight size={14} className="shrink-0 text-foreground-subtle" />
-                      </button>
-                    );
-                  })}
-                </div>
+                <AccessDirectory
+                  total={candidates.length}
+                  selectedId={entry?.id}
+                  byEntry={byEntry}
+                  visible={visible}
+                  narrowDetail={narrowDetail}
+                  more={() => setLimit(visible.length + 20)}
+                  onPick={(id, button) => {
+                    listButton.current = button;
+                    choose(id);
+                  }}
+                />
                 {!entry ? (
                   <Empty text="请选择服务" />
                 ) : (
-                  <aside className="min-w-0 space-y-3 rounded-xl border border-border bg-surface p-4">
+                  <aside
+                    className={cn(
+                      "min-w-0 space-y-3 rounded-xl border border-border bg-surface p-4",
+                      listOnly && "hidden @[760px]:block",
+                    )}
+                  >
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="@[760px]:hidden"
+                      onClick={() => {
+                        setListOnly(true);
+                        requestAnimationFrame(() => listButton.current?.focus());
+                      }}
+                    >
+                      返回服务列表
+                    </Button>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="break-all text-ui-lg font-semibold">{entry.name}</h3>
                       <StatusPill className="text-ui-xs">{env.name}</StatusPill>
@@ -387,6 +426,23 @@ function AccessWorkspace({
                         {entry.route === "ssh" ? "SSH" : "直连"} · {entry.protocol}
                       </Fact>
                     </dl>
+                    {targetFacts?.length ? (
+                      <details
+                        className="rounded-lg border border-border px-3 py-2 text-ui-sm"
+                        open={targetFacts.some((f) => f.conflict) || undefined}
+                      >
+                        <summary className="cursor-pointer font-medium">核对来源 · {targetFacts.length}</summary>
+                        <dl className="mt-2">
+                          {targetFacts.map((fact, i) => (
+                            <Fact key={fact.field + i} name={fact.field}>
+                              {(fact.sources ?? []).join(" · ")}
+                              {fact.conflict ? " · 有冲突" : ""}
+                              {fact.observedAt ? " · " + time(fact.observedAt) : ""}
+                            </Fact>
+                          ))}
+                        </dl>
+                      </details>
+                    ) : null}
                     {entry.missing ? (
                       <p role="status" className="text-ui-sm text-foreground-subtle">
                         {problem(entry.missing)}
@@ -395,6 +451,7 @@ function AccessWorkspace({
                     <fieldset disabled={busy} className="space-y-3 disabled:opacity-70">
                       {!entry.status && !entry.missing ? (
                         <Button
+                          disabled={readOnly}
                           onClick={() =>
                             execute(async () => {
                               await change("entries", {
@@ -411,6 +468,7 @@ function AccessWorkspace({
                       ) : null}
                       {entry.status === "stale" ? (
                         <Button
+                          disabled={readOnly}
                           variant="outline"
                           onClick={() =>
                             review({
@@ -442,7 +500,7 @@ function AccessWorkspace({
                             >
                               <option value="inspect">只读检查</option>
                               <option value="observe">观察</option>
-                              {entry.protocol === "http" ? <option value="debug">联调</option> : null}
+                              {entry.debugEnabled ? <option value="debug">联调</option> : null}
                             </select>
                             <select
                               aria-label="连接时长"
@@ -456,93 +514,41 @@ function AccessWorkspace({
                                 </option>
                               ))}
                             </select>
-                            <Button onClick={() => execute(() => prepare(entry))}>预检</Button>
+                            {entry.preferredPort >= 1024 ? (
+                              <select
+                                className="rounded-md border border-border bg-background p-2 text-ui-sm"
+                                aria-label="端口策略"
+                                value={fixed ? "fixed" : "prefer"}
+                                onChange={(e) => setFixed(e.target.value === "fixed")}
+                              >
+                                <option value="prefer">自动分配</option>
+                                <option value="fixed">固定 {entry.preferredPort}</option>
+                              </select>
+                            ) : null}
+                            <Button
+                              disabled={data.draining || data.suspended}
+                              onClick={() => execute(() => prepare(entry))}
+                            >
+                              预检
+                            </Button>
                           </div>
                         </>
                       ) : null}
-                      {current ? (
-                        <div className="space-y-2 rounded-lg border border-border bg-background p-3">
-                          <h4 className="flex items-center gap-2 font-medium">
-                            <KeyRound size={15} />
-                            {current.approvalId ? (current.grantRef ? "已批准" : "待审批") : "核对访问范围"}
-                          </h4>
-                          <dl>
-                            <Fact name="目标">
-                              {current.name} · {env.name}
-                            </Fact>
-                            <Fact name="用途">
-                              {
-                                {
-                                  inspect: "只读检查",
-                                  observe: "观察",
-                                  debug: "联调",
-                                }[current.scope.purpose]
-                              }
-                            </Fact>
-                            <Fact name="时长">{current.scope.ttlSeconds / 60} 分钟</Fact>
-                            {current.scope.sessionId ? (
-                              <Fact name="申请会话">{current.scope.sessionId} · 只读检查 · 不可关闭</Fact>
-                            ) : null}
-                            <Fact name="云端变更">{current.networkChange ? "独立网络方案" : "无"}</Fact>
-                            {current.networkChange && current.rule ? (
-                              <>
-                                <Fact name="云身份">
-                                  {current.rule.provider} · {current.rule.identity}
-                                </Fact>
-                                <Fact name="区域与规则组">
-                                  {current.rule.region} · {current.rule.group}
-                                </Fact>
-                                <Fact name="来源及目标端口">
-                                  {current.rule.source}/32 → TCP {current.rule.port}
-                                </Fact>
-                                <Fact name="回收">独立到期 · 最长 5 分钟</Fact>
-                              </>
-                            ) : null}
-                            <Fact name="审批截止">{time(current.expiresAt)}</Fact>
-                          </dl>
-                          <div className="flex flex-wrap gap-2">
-                            {current.approvalId ? (
-                              <>
-                                <Button onClick={() => execute(() => decide(current, true))}>
-                                  {current.networkChange
-                                    ? "批准网络方案"
-                                    : renew
-                                      ? "批准续期"
-                                      : current.grantRef
-                                        ? "开启连接"
-                                        : "批准并开启"}
-                                </Button>
-                                {!current.grantRef ? (
-                                  <Button variant="outline" onClick={() => execute(() => decide(current, false))}>
-                                    拒绝
-                                  </Button>
-                                ) : null}
-                              </>
-                            ) : (
-                              <>
-                                <Button onClick={() => execute(() => submit(current))}>
-                                  {current.networkChange ? "查看网络方案" : "提交审批"}
-                                </Button>
-                                {current.scope.sessionId ? (
-                                  <Button
-                                    variant="ghost"
-                                    onClick={() =>
-                                      execute(async () => {
-                                        await change("requests/" + current.previewId + "/dismiss", { confirm: true });
-                                      })
-                                    }
-                                  >
-                                    拒绝申请
-                                  </Button>
-                                ) : (
-                                  <Button variant="ghost" onClick={() => setPreview(undefined)}>
-                                    取消
-                                  </Button>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        </div>
+                      {current && !readOnly ? (
+                        <AccessPreview
+                          current={current}
+                          entry={entry}
+                          env={env}
+                          renew={!!renew}
+                          execute={execute}
+                          change={change}
+                          decide={decide}
+                          submit={submit}
+                          cancel={() => {
+                            setPreview(undefined);
+                            setRenew(undefined);
+                          }}
+                        />
                       ) : null}
                       <AccessBindingsPanel
                         {...{
@@ -550,8 +556,8 @@ function AccessWorkspace({
                           env,
                           entry,
                           data,
-                          onAsk,
-                          allowClose,
+                          onStartAccessVibe,
+                          closeLease,
                           setClose,
                           execute,
                           prepare,
@@ -560,69 +566,13 @@ function AccessWorkspace({
                           tell,
                         }}
                       />
-                      {entry.status === "enabled" ? (
-                        <div className="flex flex-wrap gap-1">
-                          {Object.values(data.controls ?? {})
-                            .filter((c) => c.entryId === entry.id && c.state !== "managed")
-                            .map((c) => (
-                              <div className="w-full space-y-2" key={c.controlId}>
-                                <StatusPill tone="warning">{label(c.state)}</StatusPill>
-                                <dl>
-                                  <Fact name="原版本">{c.initialRevision.slice(0, 12)}</Fact>
-                                  <Fact name="当前版本">{c.currentRevision?.slice(0, 12) ?? "待核对"}</Fact>
-                                </dl>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() =>
-                                    review({
-                                      title: "核对交还范围",
-                                      detail: env.name + " · " + entry.name + "，仅在核对当前声明版本后恢复托管。",
-                                      label: "确认",
-                                      apply: async () => {
-                                        await change("controls/" + c.controlId + "/return", {
-                                          epoch: c.epoch,
-                                          confirm: true,
-                                          action: "adopt",
-                                          sourceRevision: c.currentRevision,
-                                        });
-                                      },
-                                    })
-                                  }
-                                >
-                                  {c.state === "human" ? "交还控制" : c.currentRevision ? "采纳当前版本" : "核对差异"}
-                                </Button>
-                              </div>
-                            ))}
-                          {!Object.values(data.controls ?? {}).some((c) => c.state !== "managed") ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                review({
-                                  title: "接管当前环境？",
-                                  detail: "暂停此环境受管 v2 运行的启动与重试，不影响只读观察。外部控制器不在范围内。",
-                                  label: "确认接管",
-                                  apply: async () => {
-                                    await change("controls/acquire", {
-                                      entryId: entry.id,
-                                      expectedRevision: entry.revision,
-                                      confirm: true,
-                                    });
-                                  },
-                                })
-                              }
-                            >
-                              <Monitor />
-                              人工接管
-                            </Button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      {entry.status ? (
+                      <AccessControlPanel entry={entry} env={env.name} data={data} change={change} review={review} />
+                      {entry.status &&
+                      !Object.values(data.controls).some((c) => c.entryId === entry.id && c.state !== "managed") ? (
                         <div className="flex flex-wrap items-center gap-1">
                           {entry.status !== "retired" ? (
                             <Button
+                              disabled={readOnly}
                               size="sm"
                               variant="ghost"
                               onClick={() =>
@@ -652,6 +602,7 @@ function AccessWorkspace({
                             variant="ghost"
                             size="sm"
                             className="text-destructive"
+                            disabled={readOnly}
                             onClick={() =>
                               review({
                                 title: "移除访问条目？",
@@ -685,20 +636,34 @@ function AccessWorkspace({
           if (!open) setConfirm(undefined);
         }}
       >
-        <DialogContent className="max-h-[85vh] overflow-auto sm:max-w-md">
+        <DialogContent
+          className="max-h-[85vh] overflow-auto sm:max-w-md"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            cancelAction.current?.focus();
+          }}
+          onCloseAutoFocus={(e) => {
+            if (focusAfterClose.current?.isConnected) {
+              e.preventDefault();
+              focusAfterClose.current.focus();
+            }
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{confirm?.title}</DialogTitle>
-            <DialogDescription>{confirm?.detail}</DialogDescription>
+            <DialogDescription>
+              {superseded ? "使用者或连接版本已变化，请取消后重新核对影响。" : confirm?.detail}
+            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirm(undefined)}>
+            <Button ref={cancelAction} variant="outline" onClick={() => setConfirm(undefined)}>
               取消
             </Button>
             <Button
               variant="destructive"
-              disabled={!confirm || busy}
+              disabled={!confirm || busy || superseded}
               onClick={() => {
-                if (confirm) {
+                if (confirm && !superseded) {
                   const job = confirm.apply;
                   setConfirm(undefined);
                   execute(job);
@@ -710,27 +675,6 @@ function AccessWorkspace({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-function AccessHistory({ data }: { data: AccessSnapshot }) {
-  if (!data.events.length) return <Empty text="暂无操作记录" />;
-  return (
-    <div className="divide-y divide-border rounded-xl border border-border">
-      {[...data.events].reverse().map((row) => (
-        <div key={row.seq} className="flex flex-wrap items-center gap-3 px-4 py-3 text-ui-sm">
-          <time className="tabular-nums text-foreground-subtle">{time(row.occurredAt)}</time>
-          <div className="min-w-0 flex-1">
-            <div className="break-all font-medium">{actions[row.action] ?? label(row.action)}</div>
-            <div className="break-all text-ui-caption text-foreground-subtle">
-              {row.actor} · {row.operationId.slice(-10)}
-            </div>
-          </div>
-          <StatusPill tone={row.state === "failed" ? "danger" : "neutral"} className="text-ui-xs">
-            {label(row.state)}
-          </StatusPill>
-        </div>
-      ))}
     </div>
   );
 }

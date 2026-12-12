@@ -1910,6 +1910,7 @@ const ToolCallRowView = memo(function ToolCallRowView({
     <RowShell rowId={row.rowId} className="py-0">
       <div data-conversation-selectable="true">
         <ToolCallBlock
+          accessChatId={context.sessionId ?? undefined}
           toolCallNode={toolCallNode}
           workspacePath={context.workspacePath}
           theme={context.theme}

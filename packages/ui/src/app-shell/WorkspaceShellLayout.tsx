@@ -329,7 +329,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleOpenRexynOps,
   handleOpenRexynVault,
   handleOpenRexynWorkbench,
-  onAccessVibe,
+  onStartAccessVibe,
   rexynActive,
   activeRexynProjectId,
   pendingRexynTemplate,
@@ -3012,7 +3012,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                         ) : workspaceMainView === "workbench" && !isWebRemoteControlShell ? (
                           <main className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-gutter:stable]">
                             <RexynWorkbenchPage
-                              onAccessVibe={onAccessVibe}
+                              onStartAccessVibe={onStartAccessVibe}
                               onOpenCapabilities={handleOpenRexynOps}
                               onOpenVault={handleOpenRexynVault}
                               onStartVibe={onStartRexynVibe}

@@ -57,6 +57,7 @@ const SEVERITY_TONE: Record<string, Tone> = {
 };
 
 export function ProjectOpsPanel(props: {
+  initialEnvironmentId?: string;
   projectId: string;
   projectName?: string;
   environments: { id: string; name: string }[];
@@ -68,7 +69,12 @@ export function ProjectOpsPanel(props: {
   const [driftSummary, setDriftSummary] = useState<Record<string, number>>({});
   const [evidence, setEvidence] = useState<EvidenceFile[]>([]);
   const [replicas, setReplicas] = useState("3");
-  const [envId, setEnvId] = useState(props.environments[0]?.id ?? "");
+  const [chosenEnv, setEnvId] = useState(props.initialEnvironmentId ?? "");
+  const envLabel = (env: { id: string; name: string }) =>
+    props.environments.some((v) => v.name === env.name && v.id !== env.id) ? env.name + " · " + env.id : env.name;
+  const envId = props.environments.some((env) => env.id === chosenEnv)
+    ? chosenEnv
+    : props.environments.length === 1 ? props.environments[0]?.id ?? "" : "";
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -124,14 +130,20 @@ export function ProjectOpsPanel(props: {
       <Section
         title="变更"
         description="先生成计划，再看影响面，最后才执行；升级会同时准备回滚。"
-        actions={<Button size="sm" variant="outline" disabled={!envId} onClick={()=>useAccessNavigation.getState().navigate?.({projectId:props.projectId,environmentId:envId})}>访问服务</Button>}
+        actions={
+          <Button size="sm" variant="outline" disabled={!envId} onClick={() =>
+            useAccessNavigation.getState().navigate?.({ projectId: props.projectId, environmentId: envId, source: "ops" })
+          }>
+            访问服务
+          </Button>
+        }
       >
         {props.environments.length > 1 ? (
           <ChoiceChips
             label="选择环境"
             value={envId}
             onSelect={setEnvId}
-            options={props.environments.map((env) => ({ id: env.id, label: env.name }))}
+            options={props.environments.map((env) => ({ id: env.id, label: envLabel(env) }))}
           />
         ) : null}
 

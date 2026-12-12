@@ -90,6 +90,7 @@ interface CapabilityView {
 }
 
 interface DependencyView {
+  project?: {id:string};
   requirements: Requirement[];
   upstream: DependencyEdge[];
   downstream: DependencyEdge[];
@@ -126,7 +127,15 @@ export function ProjectDependenciesPanel(props: {
       const payload = await bridge<DependencyView>(
         `/api/v2/projects/${encodeURIComponent(projectId)}/dependencies`,
       );
-      setView(payload);
+      if (payload.project?.id && payload.project.id !== projectId) throw Error("项目依赖归属不符");
+      setView({
+        ...payload,
+        requirements: payload.requirements ?? [],
+        upstream: payload.upstream ?? [],
+        downstream: payload.downstream ?? [],
+        services: payload.services ?? [],
+        canProvide: payload.canProvide ?? [],
+      });
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -237,7 +246,7 @@ export function ProjectDependenciesPanel(props: {
             <ul className="divide-y divide-border/70">
               {view.requirements.map((requirement) => {
                 const expanded = choosing === requirement.capability;
-                const candidates = requirement.candidates;
+                const candidates = requirement.candidates ?? [];
                 return (
                   <li key={requirement.capability} className="px-4 py-3">
                     <div className="flex flex-wrap items-center gap-2">

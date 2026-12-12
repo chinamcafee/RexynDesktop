@@ -1,3 +1,4 @@
+import { create } from "zustand";
 import { useEffect, useState } from "react";
 import { KeyRound, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
@@ -9,36 +10,141 @@ type Attention = AccessFocus & {
   ref: string;
   name: string;
   kind: "cleanup" | "review" | "network";
+  checking?: boolean;
   sessionId?: string;
 };
 
+function identity(item: Attention) {
+  return JSON.stringify([item.projectId, item.environmentId, item.kind, item.ref]);
+}
+const useAttention = create<{
+  rows: Attention[];
+  state: "loading" | "ready" | "unavailable";
+  selected?: Attention;
+}>(() => ({ rows: [], state: "loading" }));
+
+function setSelected(selected?: Attention) {
+  useAttention.setState({ selected });
+}
+
+function locate(item: Attention) {
+  if (item.checking) return;
+  if (item.kind === "network") {
+    setSelected(item);
+  } else {
+    useAccessNavigation.getState().navigate?.({
+      source: item.kind === "cleanup" ? "recovery" : undefined,
+      projectId: item.projectId,
+      environmentId: item.environmentId,
+      entryId: item.entryId,
+      approvalId: item.approvalId,
+      previewId: item.kind === "review" ? item.ref : undefined,
+      leaseId: item.kind === "cleanup" ? item.ref : undefined,
+    });
+  }
+}
+
+export function AccessRecoveryPanel() {
+  const { rows, state } = useAttention();
+  const pending = rows.filter((item) => item.kind !== "review");
+  return (
+    <section aria-label="访问回收" className="space-y-3 rounded-xl border border-border bg-background p-4">
+      <h3 className="flex items-center gap-2 text-ui-base font-medium">
+        <ShieldAlert size={16} />
+        访问回收
+        {state === "ready" ? (
+          <span className="ml-auto text-ui-caption text-foreground-subtle">待清理 {pending.length}</span>
+        ) : null}
+      </h3>
+      {state !== "ready" || !pending.length ? (
+        <p role="status" className="text-ui-sm text-foreground-subtle">
+          {state === "loading"
+            ? "正在核对…"
+            : state === "unavailable"
+              ? "暂时无法核对，请检查本机 Bridge 连接"
+              : "没有待清理的访问"}
+        </p>
+      ) : null}
+      {pending.map((item) => (
+        <div
+          key={identity(item)}
+          className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3"
+        >
+          <div className="min-w-0 flex-1 break-all">
+            <div className="text-ui-sm font-medium">{item.name}</div>
+            <div className="mt-1 text-ui-caption text-foreground-subtle">
+              {item.projectId} · {item.environmentId}
+            </div>
+            <div className="mt-1 text-ui-caption">
+              {item.kind === "cleanup" ? "连接残留" : item.checking ? "规则核销中" : "规则归属待核对"} · {item.ref}
+            </div>
+          </div>
+          <Button size="sm" variant="outline" disabled={item.checking} onClick={() => locate(item)}>
+            {item.checking ? "核销中" : item.kind === "network" ? "核对规则" : "查看残留"}
+          </Button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function AccessInbox() {
-  const [rows, setRows] = useState<Attention[]>([]);
+  const { rows, selected } = useAttention();
   const [snoozed, setSnoozed] = useState<Record<string, number>>({});
-  const [selected, setSelected] = useState<Attention>();
+  useEffect(() => {
+    setError("");
+  }, [selected]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let latest = 0;
     async function poll() {
+      const seq = ++latest;
+      clearTimeout(timer);
       try {
         const { items } = await accessRequest<{ items: Attention[] }>("access/inbox");
-        if (active) setRows(Array.isArray(items) ? items : []);
+        if (
+          !Array.isArray(items) ||
+          items.some(
+            (row) =>
+              !row ||
+              !row.ref ||
+              !row.projectId ||
+              !row.environmentId ||
+              !["network", "review", "cleanup"].includes(row.kind),
+          )
+        )
+          throw Error("invalid inbox");
+        if (active && latest === seq)
+          useAttention.setState((prev) => ({
+            rows: items,
+            state: "ready",
+            selected:
+              prev.selected && items.some((row) => identity(row) === identity(prev.selected!))
+                ? prev.selected
+                : undefined,
+          }));
       } catch {
-        if (active) setRows([]);
+        if (active && latest === seq) useAttention.setState({ rows: [], selected: undefined, state: "unavailable" });
       }
-      if (active) timer = setTimeout(() => void poll(), document.hidden ? 12000 : 3500);
+      if (active && latest === seq) timer = setTimeout(() => void poll(), document.hidden ? 12000 : 3500);
     }
+    const stop = useAccessNavigation.subscribe((next, prev) => {
+      if (next.revision !== prev.revision) void poll();
+    });
     void poll();
     return () => {
+      stop();
       active = false;
       clearTimeout(timer);
+      useAttention.setState({ rows: [], selected: undefined, state: "loading" });
     };
   }, []);
-  const current = rows.find((v) => !(snoozed[v.ref] && (snoozed[v.ref] ?? 0) > Date.now()));
-  const valid = rows.find((item) => item.ref === selected?.ref);
-  const hide = (item: Attention) => setSnoozed((prev) => ({ ...prev, [item.ref]: Date.now() + 60000 }));
+  const current = rows.find((v) => !(snoozed[identity(v)] && (snoozed[identity(v)] ?? 0) > Date.now()));
+  const valid = rows.find((item) => selected && identity(item) === identity(selected));
+  const hide = (item: Attention) => setSnoozed((prev) => ({ ...prev, [identity(item)]: Date.now() + 60000 }));
   async function reconcile(item: Attention) {
     if (busy || item.kind !== "network") return;
     setBusy(true);
@@ -55,7 +161,7 @@ export function AccessInbox() {
         requestId: crypto.randomUUID(),
       });
       setSelected(undefined);
-      setRows((prev) => prev.filter((row) => row.ref !== item.ref));
+      useAccessNavigation.getState().invalidate();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -85,25 +191,13 @@ export function AccessInbox() {
             </Button>
             <Button
               size="sm"
+              disabled={current.checking || busy}
               onClick={() => {
-                if (current.kind === "network") {
-                  setSelected(current);
-                  setError("");
-                  return;
-                }
-                useAccessNavigation
-                  .getState()
-                  .navigate?.({
-                    projectId: current.projectId,
-                    environmentId: current.environmentId,
-                    entryId: current.entryId,
-                    approvalId: current.approvalId,
-                    previewId: current.kind === "review" ? current.ref : undefined,
-                  });
-                hide(current);
+                locate(current);
+                if (current.kind !== "network") hide(current);
               }}
             >
-              {current.kind === "network" ? "核对规则" : "前往访问页"}
+              {current.checking ? "核销中" : current.kind === "network" ? "核对规则" : "前往访问页"}
             </Button>
           </div>
         </aside>
@@ -129,7 +223,11 @@ export function AccessInbox() {
             <Button variant="outline" onClick={() => setSelected(undefined)}>
               取消
             </Button>
-            <Button disabled={!valid || busy} variant="destructive" onClick={() => valid && void reconcile(valid)}>
+            <Button
+              disabled={!valid || valid.checking || busy}
+              variant="destructive"
+              onClick={() => valid && void reconcile(valid)}
+            >
               确认核销
             </Button>
           </DialogFooter>

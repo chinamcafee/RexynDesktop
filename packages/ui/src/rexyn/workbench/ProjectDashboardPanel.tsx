@@ -229,7 +229,23 @@ export function ProjectDashboardPanel(props: {
       const payload = await bridge<Dashboard>(
         `/api/v2/projects/${encodeURIComponent(projectId)}/dashboard?days=${days}`,
       );
-      setData(payload);
+      if (payload.project.id !== projectId) throw Error("仪表盘项目归属不符");
+      setData({
+        ...payload,
+        resources: payload.resources ?? [],
+        environments: payload.environments ?? [],
+        machines: payload.machines ?? [],
+        shared: payload.shared ?? [],
+        todos: payload.todos ?? [],
+        runs: payload.runs ?? [],
+        health: { ...payload.health, signals: payload.health.signals ?? [] },
+        cost: {
+          ...payload.cost,
+          byKind: payload.cost.byKind ?? [],
+          byEnvironment: payload.cost.byEnvironment ?? [],
+          trend: payload.cost.trend ?? [],
+        },
+      });
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -590,7 +606,11 @@ export function ProjectDashboardPanel(props: {
                     <div key={environment.id}>
                       <div className="flex items-baseline gap-2 text-[11px]">
                         <span className="text-xs font-medium text-foreground">{environment.name}</span>
-<Button size="sm" variant="ghost" onClick={()=>useAccessNavigation.getState().navigate?.({projectId,environmentId:environment.id})}>访问服务</Button>
+                        <Button size="sm" variant="ghost" onClick={() =>
+                          useAccessNavigation.getState().navigate?.({ projectId, environmentId: environment.id, source: "dashboard" })
+                        }>
+                          访问服务
+                        </Button>
                         <span className="text-foreground-subtle">{PROFILE_NAME[environment.profile] ?? environment.profile}</span>
                         <span className="ml-auto shrink-0 tabular-nums text-foreground-subtle">
                           {owned.length} 项 · {yuan(slice?.cents ?? 0)}/月

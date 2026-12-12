@@ -997,12 +997,25 @@ export function App({
     setWorkspaceMainView("workbench");
   }, [preserveNextSettingsExit]);
   useEffect(() => {
-    useAccessNavigation.setState({ navigate: (focus) => {
-      useAccessNavigation.getState().setFocus(focus);
-      handleOpenRexynWorkbench();
-    }});
-    return () => { useAccessNavigation.setState({navigate:undefined}); };
+    useAccessNavigation.setState({
+      navigate: (focus) => {
+        useAccessNavigation.getState().setFocus(focus);
+        handleOpenRexynWorkbench();
+      },
+    });
+    return () => { useAccessNavigation.setState({ navigate: undefined }); };
   }, [handleOpenRexynWorkbench]);
+  useEffect(() => {
+    if (workspaceMainView !== "workbench") useAccessNavigation.getState().setFocus(undefined);
+    useAccessNavigation.setState({
+      returnToChat: activeSessionId ? (chatId) => {
+        if (activeSessionId !== chatId) return;
+        preserveNextSettingsExit();
+        setWorkspaceMainView("chat");
+      } : undefined,
+    });
+    return () => { useAccessNavigation.setState({ returnToChat: undefined }); };
+  }, [activeSessionId, preserveNextSettingsExit, workspaceMainView]);
   // Application menu → "RexynOps 运维". The menu lives in the main process, the
   // view lives here, so the only shared thing is this one-shot event.
   useEffect(() => {
@@ -1107,6 +1120,50 @@ export function App({
     },
     [activeRexynProjectId, activeRexynProjectWorkspace, onCreateTask, preserveNextSettingsExit],
   );
+  // 独立本机草稿只携带范围引用。真正的会话通过 Bridge 认领申请后仍需人工确认。
+  const handleStartAccessVibe = useCallback<import("@/rexyn/access/rexynAccessStore.js").StartAccessVibe>(
+    async (ref) => {
+      if (workspaceReadOnlyReason || !window.rexyn || Date.parse(ref.expiresAt) <= Date.now()) {
+        throw Error("无法创建本机访问草稿");
+      }
+      const goal = JSON.stringify({
+        project_id: ref.projectId,
+        environment_id: ref.environmentId,
+        lease_id: ref.leaseId,
+        generation: ref.generation,
+        handoff_id: ref.handoffId,
+      });
+      return new Promise<void>((resolve, reject) => {
+        let pending = true;
+        const stop = () => {
+          pending = false;
+          clearTimeout(expiry);
+          reject(Error("访问草稿未建立"));
+        };
+        const expiry = setTimeout(stop, 15_000);
+        onCreateTask({
+          hostId: "local",
+          projectId: null,
+          isCurrent: () => pending && Date.parse(ref.expiresAt) > Date.now(),
+          initialPrompt:
+            "请用 rexyn_access_open 为此会话申请只读访问，参数为 " + goal +
+            "。等我在访问页批准，再用 rexyn_access_status 核对同代连接，随后用 rexyn_access_inspect 只读检查健康。禁止替换目标或改用命令行。",
+          initialPromptToolMentions: ["rexyn_access_open", "rexyn_access_status", "rexyn_access_inspect"],
+          onError: stop,
+          onComplete: () => {
+            if (!pending) return;
+            pending = false;
+            clearTimeout(expiry);
+            preserveNextSettingsExit();
+            setWorkspaceMainView("chat");
+            resolve();
+          },
+        });
+      });
+    },
+    [onCreateTask, preserveNextSettingsExit, workspaceReadOnlyReason],
+  );
+
   const handleOpenRexynCreateProject = useCallback(() => {
     // 新建的是另一个项目：不能把会话绑到当前选中的项目 workspace 上，
     // 否则新项目的会话会出现在旧项目的历史里。
@@ -1746,7 +1803,7 @@ export function App({
             onChooseRexynBackupDir={handleChooseRexynBackupDir}
             handleOpenRexynVault={handleOpenRexynVault}
             handleOpenRexynWorkbench={handleOpenRexynWorkbench}
-            onAccessVibe={(prompt) => handleStartRexynVibe(prompt, undefined, undefined, undefined, {bindProject:false})}
+            onStartAccessVibe={handleStartAccessVibe}
             onCreateRexynProject={handleCreateRexynProject}
             onStartRexynScratch={handleStartRexynScratch}
             onOpenRexynProjectVibe={handleOpenRexynProjectVibe}

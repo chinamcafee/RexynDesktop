@@ -1,4 +1,5 @@
-import { accessRequest, locateAccess } from "@/rexyn/access/useRexynAccess.js";
+import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
+import { VaultAccessLink, useVaultAccessImpact } from "@/rexyn/workbench/access/VaultAccessLink.js";
 /* eslint-disable max-lines -- 凭据保险箱是独立一级板块：概览、本机、部署项目、独立会话、未归属五个分区共享同一份索引与弹窗状态；拆文件会把这套状态机拆散。 */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
@@ -398,30 +399,8 @@ export function KubeconfigActionButtons({
   const [pending, setPending] = useState<"toggle" | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [defaultActive, setDefaultActive] = useState(false);
-  const [lookup, setLookup] = useState("");
+  const [revision,setRevision] = useState("");
   const [tunnelActive, setTunnelActive] = useState(false);
-
-  const [accessState,setAccessState] = useState("");
-  const ref = entryRefKey(entry);
-  useEffect(() => {
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    setAccessState("");
-    setLookup("");
-    async function update() {
-      try {
-        const result = await accessRequest<{items: {active:number;pending:number}[]}>("access/resolve",{entryId:ref,requestId:crypto.randomUUID()});
-        if (!active) return;
-        const [first]=result.items;
-        setAccessState(result.items.length>1?"多个环境":!first?"":first.pending?"待清理":first.active?"连接中 · "+first.active:"未连接");
-      } catch {
-        if (active) setAccessState("旧版或离线");
-      }
-      if(active) timer=setTimeout(()=>void update(),8000);
-    }
-    void update();
-    return ()=>{active=false;clearTimeout(timer)};
-  }, [ref]);
 
   useEffect(() => {
     const target = entryAbsolutePath(vaultRoot, entry);
@@ -431,10 +410,12 @@ export function KubeconfigActionButtons({
     }
     let cancelled = false;
     setStatusLoading(true);
-    void bridge<{ default_active: boolean; tunnel_active: boolean }>("/local/kubeconfig/status", "POST", { path: target })
+    setRevision("");
+    void bridge<{ default_active: boolean; tunnel_active: boolean; revision?: string }>("/local/kubeconfig/status", "POST", { path: target })
       .then((result) => {
         if (cancelled) return;
         setDefaultActive(Boolean(result.default_active));
+        setRevision(result.revision??"");
         setTunnelActive(Boolean(result.tunnel_active));
       })
       .catch(() => undefined)
@@ -448,15 +429,17 @@ export function KubeconfigActionButtons({
 
   const runToggle = useCallback(() => {
     const target = entryAbsolutePath(vaultRoot, entry);
-    if (!target || pending) return;
+    if (!target || pending || !revision) return;
+    if (!window.confirm(defaultActive?"取消本机默认 kubeconfig？新终端不再使用该配置，已开启连接不变。":"设为本机默认 kubeconfig？将修改 shell 启动文件并影响后续所有新终端。不会开启连接。"))return;
     setPending("toggle");
-    void bridge<{ ok: boolean; active: boolean; shell: string; rc_path: string; warning?: string }>(
+    void bridge<{ ok: boolean; active: boolean; revision:string; shell: string; rc_path: string; warning?: string }>(
       "/local/kubeconfig/toggle",
       "POST",
-      { path: target },
+      { path: target,active:!defaultActive,revision },
     )
       .then((result) => {
         setDefaultActive(result.active);
+        setRevision(result.revision);
         window.alert(
           (result.active
             ? `已设为默认 kubeconfig（${result.shell}：${result.rc_path}），新开终端生效。`
@@ -466,7 +449,7 @@ export function KubeconfigActionButtons({
       })
       .catch((error) => window.alert(`切换失败：${errorText(error)}`))
       .finally(() => setPending(null));
-  }, [entry, pending, vaultRoot]);
+  }, [entry, pending, vaultRoot,defaultActive,revision]);
 
   return (
     <span
@@ -480,7 +463,7 @@ export function KubeconfigActionButtons({
         aria-label={defaultActive ? "关闭默认 kubeconfig" : "开启默认 kubeconfig"}
         aria-pressed={defaultActive}
         aria-busy={pending === "toggle"}
-        disabled={pending !== null || statusLoading}
+        disabled={pending !== null || statusLoading || !revision}
         className={cn(
           "group relative inline-flex h-7 items-center gap-1 overflow-hidden rounded-lg border px-2 text-[10px] font-semibold tracking-wide transition-all duration-200",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950",
@@ -503,14 +486,7 @@ export function KubeconfigActionButtons({
           {statusLoading ? "检查中" : pending === "toggle" ? "切换中" : defaultActive ? "关闭默认" : "设为默认"}
         </span>
       </button>
-      <button type="button" className="rounded-md border border-white/20 px-2 py-1 text-xs text-zinc-100 hover:bg-white/10"
-        onClick={(event) => {
-          event.stopPropagation();
-          void locateAccess({entryId:entryRefKey(entry)})
-            .then(items => setLookup(items.length===0?"暂无关联":items.length>1?"请在项目中选择环境":""))
-            .catch(()=>setLookup("需要新版 Bridge"));
-        }}>关联访问</button>
-      <span role="status" className="text-xs text-zinc-200">{lookup || accessState}</span>
+      <VaultAccessLink key={entryRefKey(entry)} entryRef={entryRefKey(entry)} />
       {tunnelActive?<span className="text-xs text-amber-200">旧版隧道待核对</span>:null}
     </span>
   );
@@ -552,14 +528,18 @@ function sumEntries(items: VaultOrigin[]): number {
 
 export function RexynVaultPage(): ReactElement {
   const platform = useOptionalPlatform();
-  const [section, setSection] = useState<VaultSection>("overview");
+  const [accessOrigin] = useState(() => useAccessNavigation.getState().returnVaultId);
+  useEffect(() => {
+    if (accessOrigin) useAccessNavigation.setState({ returnVaultId: undefined });
+  }, [accessOrigin]);
+  const [section, setSection] = useState<VaultSection>(accessOrigin ? "projects" : "overview");
   const [origins, setOrigins] = useState<VaultOrigin[]>([]);
   const [entries, setEntries] = useState<VaultEntry[]>([]);
   const [summary, setSummary] = useState<VaultSummary | null>(null);
   const [projects, setProjects] = useState<PromoteProject[]>([]);
   const [anomalies, setAnomalies] = useState<Anomalies | null>(null);
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(accessOrigin ? "project:" + accessOrigin : "");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -652,8 +632,9 @@ export function RexynVaultPage(): ReactElement {
 
   const activeKey = useMemo(() => {
     if (sectionOrigins.some((item) => originKey(item) === selected)) return selected;
+    if (section === "projects" && accessOrigin && selected === "project:" + accessOrigin) return "";
     return sectionOrigins[0] ? originKey(sectionOrigins[0]) : "";
-  }, [sectionOrigins, selected]);
+  }, [sectionOrigins, selected, section, accessOrigin]);
 
   const selectedOrigin = useMemo(
     () => sectionOrigins.find((item) => originKey(item) === activeKey),
@@ -875,8 +856,9 @@ export function RexynVaultPage(): ReactElement {
     setExportTarget(target);
   }, []);
 
+  const impact = useVaultAccessImpact(deleteTarget);
   const confirmDelete = useCallback(async () => {
-    if (!deleteTarget || deleteTarget.paths.length === 0) return;
+    if (impact.blocked || !deleteTarget || deleteTarget.paths.length === 0) return;
     setDeleting(true);
     setError("");
     try {
@@ -904,7 +886,7 @@ export function RexynVaultPage(): ReactElement {
     } finally {
       setDeleting(false);
     }
-  }, [deleteTarget, reload]);
+  }, [deleteTarget, impact.blocked, reload]);
 
   const selectedRefs = useMemo(() => {
     const refs: ExportRef[] = [];
@@ -916,6 +898,15 @@ export function RexynVaultPage(): ReactElement {
       (a, b) => a.origin.localeCompare(b.origin) || a.relPath.localeCompare(b.relPath),
     );
   }, [selection]);
+
+  const chooseDeletion = useCallback(() => {
+    const origin = selectedRefs[0]?.origin;
+    if (!origin || selectedRefs.some((item) => item.origin !== origin)) {
+      setError("请选择同一归属下的条目，再核对删除影响。");
+      return;
+    }
+    setDeleteTarget({ paths: selectedRefs.map((item) => item.relPath), origin });
+  }, [selectedRefs]);
 
   const toggleEntry = useCallback((entry: VaultEntry) => {
     setSelection((current) => {
@@ -1168,12 +1159,7 @@ export function RexynVaultPage(): ReactElement {
               label: entry.relPath,
             })
           }
-          onDeleteSelected={() =>
-            setDeleteTarget({
-              paths: selectedRefs.map((item) => item.relPath),
-              origin: selectedRefs[0]?.origin ?? "device",
-            })
-          }
+          onDeleteSelected={chooseDeletion}
           onDeleteOne={(entry) => setDeleteTarget({ paths: [entry.relPath], origin: entryOriginKey(entry) })}
           hint={(item) => `${item.entries} 条 · ${relativeTime(item.lastAt)}`}
           emptyItems={SECTION_COPY.sessions.empty}
@@ -1229,12 +1215,7 @@ export function RexynVaultPage(): ReactElement {
               label: entry.relPath,
             })
           }
-          onDeleteSelected={() =>
-            setDeleteTarget({
-              paths: selectedRefs.map((item) => item.relPath),
-              origin: selectedRefs[0]?.origin ?? "device",
-            })
-          }
+          onDeleteSelected={chooseDeletion}
           onDeleteOne={(entry) => setDeleteTarget({ paths: [entry.relPath], origin: entryOriginKey(entry) })}
           hint={(item) => `${item.entries} 条 · ${item.secrets} 凭据`}
           emptyItems={SECTION_COPY.projects.empty}
@@ -1270,12 +1251,7 @@ export function RexynVaultPage(): ReactElement {
               label: entry.relPath,
             })
           }
-          onDeleteSelected={() =>
-            setDeleteTarget({
-              paths: selectedRefs.map((item) => item.relPath),
-              origin: selectedRefs[0]?.origin ?? "device",
-            })
-          }
+          onDeleteSelected={chooseDeletion}
           onDeleteOne={(entry) => setDeleteTarget({ paths: [entry.relPath], origin: entryOriginKey(entry) })}
           hint={(item) => {
             const left = retentionLeft(item);
@@ -1379,9 +1355,9 @@ export function RexynVaultPage(): ReactElement {
             </AlertDialogTitle>
             <AlertDialogDescription className="space-y-2">
               <span className="block">
-                云密钥条目会连同 Bridge 中的密钥记录一起删除；其它条目只删除登记，
-                磁盘上的原文件保留。此操作不可撤销。
+                删除云密钥条目会同时移除本机密钥记录，云端不会自动回收。其它条目只删除登记，磁盘上的原文件保留。此操作不可撤销。
               </span>
+              {impact.text ? <span role="status" className="block text-foreground">{impact.text}</span> : null}
               <span className="block max-h-24 overflow-auto rounded-md border border-border bg-background px-2 py-1 font-mono text-[11px] text-foreground-subtle">
                 {(deleteTarget?.paths ?? []).join("\n")}
               </span>
@@ -1390,7 +1366,7 @@ export function RexynVaultPage(): ReactElement {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
             <AlertDialogAction
-              disabled={deleting}
+              disabled={deleting || impact.blocked}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={(event) => {
                 event.preventDefault();

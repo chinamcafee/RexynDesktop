@@ -1,3 +1,4 @@
+import { AccessTaskCard, isAccessTool } from "@/rexyn/workbench/access/AccessTaskCard.js";
 import { useContext } from "react";
 import { SummaryIconOnlyContext } from "@/v4/conversationRowContext.js";
 import { useToolPresentationHostCapabilities } from "@/hooks/useToolPresentationHostCapabilities.js";
@@ -33,6 +34,7 @@ export function isAgentToolCall(toolCall: TaskChatToolCallTreeNode["toolCall"]):
 
 function ToolCallBlockComponent({
   toolCallNode,
+  accessChatId,
   depth = 0,
   workspacePath,
   theme,
@@ -61,6 +63,7 @@ function ToolCallBlockComponent({
   authoritativeAgentType,
 }: {
   toolCallNode: TaskChatToolCallTreeNode;
+  accessChatId?: string;
   depth?: number;
   workspacePath: string;
   /** 应用主题（store 耦合剥离）：由宿主（v4 SessionPane 等）传入，缺省按 "system" 兜底。 */
@@ -305,7 +308,11 @@ function ToolCallBlockComponent({
         data-tool-name={toolCall.toolName ?? toolCall.kind ?? ""}
         data-status={toolCall.status}
       >
-        <ToolCallRenderer {...renderContext} />
+        {isAccessTool(toolCall.toolName) ? (
+          <AccessTaskCard key={JSON.stringify([accessChatId,toolCall.toolId])} name={toolCall.toolName ?? ""}
+            chat={depth === 0 && !toolCall.parentToolUseId ? accessChatId : undefined}
+            call={toolCall.toolId} output={toolCall.output} status={toolCall.status} />
+        ) : <ToolCallRenderer {...renderContext} />}
       </div>
     </ToolPresentationCapabilitiesProvider>
   );
