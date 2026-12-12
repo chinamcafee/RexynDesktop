@@ -1,0 +1,393 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSessionId, REXYN_DESKTOP_INPUT, type TurnInputIntentMetadata } from "@zcode/contracts";
+import { createTestAgentRuntime } from "./test-agent-runtime.js";
+import { createTestModelFactory } from "./test-runtime-model.js";
+import { createTestSessionEventStore } from "./test-event-store.js";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { registerBuiltInTools } from "../src/tool/handlers/index.js";
+import { createToolRegistry } from "../src/tool/registry.js";
+import {
+  canUseRexynAccess,
+  endAccessSession,
+  localAccessEntries,
+} from "../src/tool/rexyn-access/index.js";
+import type { ToolExecutionContext } from "../src/tool/types.js";
+
+const names = ["list", "preview", "open", "status", "inspect", "release"].map(
+  (x) => "rexyn_access_" + x,
+);
+const input = { project_id: "demo", environment_id: "staging" };
+function context(id = "local"): ToolExecutionContext {
+  return {
+    toolCallId: "t1",
+    sessionId: id as ToolExecutionContext["sessionId"],
+    traceId: "trace-1" as ToolExecutionContext["traceId"],
+    clientMode: "desktop-continuous",
+    runtimeScope: "main",
+    workspaceRoot: "/fixture",
+    workingDirectory: "/fixture",
+    abortSignal: AbortSignal.timeout(4000),
+  };
+}
+function registered(enabled = true) {
+  const registry = createToolRegistry();
+  registerBuiltInTools(registry);
+  if (enabled) for (const entry of localAccessEntries(canUseRexynAccess)) registry.register(entry);
+  return registry;
+}
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+describe("local delegated access", () => {
+  it("is restricted to a local, interactive primary session on both discovery paths", () => {
+    vi.stubEnv("REXYN_BRIDGE_URL", "");
+    expect(
+      registered()
+        .list()
+        .filter((x) => names.includes(x)),
+    ).toEqual([]);
+    for (const url of [
+      "https://example.invalid",
+      "http://127.0.0.1:3000/evil",
+      "http://127.0.0.1:80",
+      "http://127.0.0.1:99999",
+    ]) {
+      vi.stubEnv("REXYN_BRIDGE_URL", url);
+      expect(
+        registered()
+          .list()
+          .filter((x) => names.includes(x)),
+      ).toEqual([]);
+    }
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:8080");
+    const local = { clientMode: "desktop-continuous" };
+    expect(canUseRexynAccess(local)).toBe(true);
+    for (const taskType of ["subagent_child", "workflow_child", "automation"]) {
+      expect(canUseRexynAccess({ ...local, taskType })).toBe(false);
+    }
+    expect(canUseRexynAccess({ clientMode: "web-remote-replayable" })).toBe(false);
+    expect(
+      registered(false)
+        .list()
+        .filter((x) => names.includes(x)),
+    ).toEqual([]);
+    const all = registered();
+    expect(all.list().filter((x) => names.includes(x))).toEqual(names);
+    for (const name of names) {
+      const entry = all.get(name)!;
+      expect(entry.metadata.shouldDefer).toBe(true);
+      expect(entry.metadata.readOnly).toBe(!name.endsWith("_open") && !name.endsWith("_release"));
+      expect(entry.metadata.maxOutputBytes).toBe(65536);
+      expect(entry.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
+      expect(entry.permission?.patternSources).toEqual(["toolName"]);
+    }
+  });
+  it("allows an empty pre-approval reply without disclosing the state of a requested generation", async () => {
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:12342");
+    vi.stubEnv("REXYN_BRIDGE_TOKEN", "synthetic-test-only-secret");
+    const sessionId = "agent-0000111122223333";
+    const inspect = registered().get("rexyn_access_inspect")!;
+    const pending = {
+      tool: "inspect",
+      kind: "rexyn.access.v1",
+      state: "delegation_required",
+      sessionId,
+      projectId: "demo",
+      environmentId: "staging",
+      operationId: "op-42",
+      observedAt: new Date().toISOString(),
+    };
+    const args = { ...input, lease_id: "opaque", generation: 4 };
+    for (const extra of [
+      {},
+      { generation: 4, leaseId: "opaque" },
+      { result: { verifiedLevel: "service" } },
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          Response.json(url.endsWith("/session") ? { sessionId } : { ...pending, ...extra }),
+        ),
+      );
+      const answer = inspect.handler(args, context("pre-approval"));
+      if (!Object.keys(extra).length) expect(await answer).toMatchObject(pending);
+      else await expect(answer).rejects.toThrow("access_invalid_projection");
+    }
+  });
+  it("never forwards arbitrary actions, origins, secondary callers or user-supplied authority", async () => {
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:8080");
+    vi.stubEnv("REXYN_BRIDGE_TOKEN", "synthetic-private-marker");
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const registry = registered();
+    const inspect = registry.get("rexyn_access_inspect")!;
+    for (const args of [
+      { ...input, lease_id: "a", action: "sql" },
+      { ...input, lease_id: "a", confirm: true },
+      { ...input, lease_id: "../other" },
+      { ...input, lease_id: "a", scope: "lease" },
+    ]) {
+      await expect(inspect.handler(args, context())).rejects.toThrow();
+    }
+    for (const overrides of [
+      { runtimeScope: "subagent" as const },
+      { automationTurn: true },
+      { offPeakTurn: true },
+      { clientMode: "web-remote-replayable" as const },
+      { deliveryKind: "web-remote-replayable" as const },
+    ]) {
+      await expect(
+        inspect.handler({ ...input, lease_id: "a" }, { ...context(), ...overrides }),
+      ).rejects.toThrow();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("uses a loopback-only channel with per-workspace and per-session proofs, bounded results and cancellation", async () => {
+    const headers: string[] = [];
+    let mode = "ok";
+    const secret = "synthetic-private-marker";
+    const server = createServer(async (req, res) => {
+      expect(req.headers.authorization).toBe("Bearer " + secret);
+      expect(req.headers["x-rexyn-access"]).toBeUndefined();
+      const id = String(req.headers["x-rexyn-access-session"]);
+      expect(id).toMatch(/^[a-f0-9]{64}$/);
+      headers.push(id);
+      const sessionId = "agent-0000111122223333";
+      if (req.url === "/api/v2/access/session/revoke") {
+        res.end('{"revoked":true}');
+        return;
+      }
+      if (req.url === "/api/v2/access/session") {
+        res.end(JSON.stringify({ sessionId }));
+        return;
+      }
+      if (mode === "abort") return;
+      if (mode === "redirect") {
+        res.writeHead(307, { Location: "/not-allowed" });
+        res.end();
+        return;
+      }
+      if (mode === "bad") {
+        res.writeHead(403);
+        res.end(secret);
+        return;
+      }
+      if (mode === "huge") {
+        res.end(secret.repeat(12000));
+        return;
+      }
+      expect(req.url).toBe("/api/v2/projects/demo/environments/staging/access/tools/list");
+      expect(req.method).toBe("POST");
+      res.end(
+        JSON.stringify({
+          kind: "rexyn.access.v1",
+          tool: "list",
+          projectId: mode === "swap" ? "other" : "demo",
+          environmentId: "staging",
+          sessionId,
+          state: "delegation_required",
+          items: [],
+          observedAt: new Date().toISOString(),
+          operationId: "op_01",
+          token: secret,
+          localPort: 1180,
+        }),
+      );
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (typeof address !== "object" || !address) throw Error("no listener");
+      vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:" + address.port);
+      vi.stubEnv("REXYN_BRIDGE_TOKEN", secret);
+      const list = registered().get("rexyn_access_list")!;
+      for (const ctx of [
+        context(),
+        context(),
+        context("other"),
+        { ...context(), workspaceKey: "elsewhere" },
+      ]) {
+        const out = await list.handler(input, ctx);
+        expect(out).toMatchObject({
+          kind: "rexyn.access.v1",
+          state: "delegation_required",
+          items: [],
+        });
+        expect(JSON.stringify(out)).not.toMatch(/synthetic-private|localPort/);
+      }
+      expect(headers[0]).toBe(headers[1]);
+      expect(headers[0]).toBe(headers[2]);
+      expect(new Set(headers).size).toBe(3);
+      await endAccessSession("/fixture", "local");
+      expect(headers.at(-1)).toBe(headers[0]);
+      await list.handler(input, context());
+      expect(headers.at(-1)).not.toBe(headers[0]);
+      for (mode of ["bad", "huge", "swap", "redirect", "abort"]) {
+        await expect(
+          list.handler(input, {
+            ...context(),
+            abortSignal: AbortSignal.timeout(mode === "abort" ? 70 : 1500),
+          }),
+        ).rejects.toThrow(/access_|cancel/i);
+      }
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});
+
+function localIntent(): TurnInputIntentMetadata {
+  return {
+    [REXYN_DESKTOP_INPUT]: true,
+    inputOrigin: "desktop",
+    queueItemId: "queue-1",
+    sourceCommandId: "cmd-1",
+    clientId: "app",
+    kind: "sendText",
+    admissionSeq: 1,
+    admittedAt: Date.now(),
+    requestedDelivery: "auto",
+    admittedDelivery: "startNow",
+  };
+}
+
+describe("AgentRuntime tool delivery", () => {
+  it("discovers, executes, isolates, and retires access per trusted V4 turn even without a startup clientMode", async () => {
+    const calls: string[] = [];
+    const secret = "synthetic-runtime-private-marker";
+    const sessionId = "agent-0123456789abcdef";
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:12340");
+    vi.stubEnv("REXYN_BRIDGE_TOKEN", secret);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const path = new URL(url).pathname;
+        calls.push(path);
+        if (path.endsWith("/session")) return Response.json({ sessionId });
+        if (path.endsWith("/revoke")) return Response.json({ revoked: true });
+        return Response.json({
+          kind: "rexyn.access.v1",
+          tool: "list",
+          state: "delegation_required",
+          projectId: "demo",
+          environmentId: "staging",
+          operationId: "op-agent",
+          items: [],
+          sessionId,
+          observedAt: new Date().toISOString(),
+          token: secret,
+        });
+      }),
+    );
+    const offerings: string[][] = [];
+    const messages: string[] = [];
+    const runtime = createTestAgentRuntime(
+      createSessionId("local-turn"),
+      {
+        workingDirectory: "/tmp/isolated-access-test",
+        taskType: "interactive",
+        mode: "yolo",
+        toolSearch: { mode: "off" },
+      },
+      {
+        eventStore: createTestSessionEventStore(),
+        modelFactory: createTestModelFactory({
+          async generateText(req) {
+            offerings.push((req.tools ?? []).map((t) => t.name).filter((n) => names.includes(n)));
+            messages.push(JSON.stringify(req.messages));
+            const issue = offerings.length === 1;
+            return {
+              finishReason: issue ? "tool-calls" : "stop",
+              text: issue ? "" : "finished",
+              toolCalls: issue ? [{ id: "call-1", name: names[0]!, input }] : [],
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            };
+          },
+        }),
+      },
+    );
+    const exposed = () =>
+      runtime
+        .getToolRegistry()
+        .list()
+        .filter((n) => names.includes(n));
+    try {
+      expect(exposed()).toEqual([]);
+      const result = await runtime.executeTurn("test", undefined, { intent: localIntent() });
+      expect(offerings[0]?.sort()).toEqual([...names].sort());
+      expect(messages[1]).toContain("op-agent");
+      expect(JSON.stringify(result.events)).toContain("rexyn.access.v1");
+      expect(JSON.stringify(result.events)).not.toContain(secret);
+      expect(exposed()).toEqual([]);
+      const replay: TurnInputIntentMetadata = JSON.parse(JSON.stringify(localIntent()));
+      for (const intent of [
+        { ...localIntent(), inputOrigin: "mobile" as const },
+        { ...localIntent(), clientId: "bot:app:room:001" },
+        { ...localIntent(), source: { kind: "session" as const, sessionId: "elsewhere" } },
+        replay,
+        undefined,
+      ]) {
+        await runtime.executeTurn("keep isolated", undefined, { intent });
+        expect(offerings.at(-1)).toEqual([]);
+      }
+      await runtime.executeTurn("restricted", undefined, {
+        intent: localIntent(),
+        toolDisallowlist: ["rexyn_access_list(*)"],
+      });
+      expect(offerings.at(-1)?.sort()).toEqual(names.slice(1).sort());
+      expect(exposed()).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+    expect(calls).toEqual([
+      "/api/v2/access/session",
+      "/api/v2/projects/demo/environments/staging/access/tools/list",
+      "/api/v2/access/session/revoke",
+    ]);
+  });
+  it("drops the remaining capability when an inline guide is consumed", async () => {
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:12341");
+    const exposure: boolean[] = [];
+    const runtime = createTestAgentRuntime(
+      createSessionId("guided-turn"),
+      {
+        mode: "yolo",
+        workingDirectory: "/tmp/isolated-access-test",
+        toolAllowlist: ["rexyn_access_list", "TodoWrite"],
+      },
+      {
+        eventStore: createTestSessionEventStore(),
+        modelFactory: createTestModelFactory({
+          async generateText() {
+            const registry = runtime.getToolRegistry();
+            exposure.push(registry.has("rexyn_access_list"));
+            const first = exposure.length === 1;
+            if (first) {
+              await runtime.steerTurn({
+                expectedTurnId: runtime.getActiveTurnInfo()?.turnId,
+                input: "guide",
+                delivery: "guide",
+              });
+            }
+            return {
+              finishReason: first ? "tool-calls" : "stop",
+              text: first ? "" : "finished",
+              toolCalls: first ? [{ id: "todo", name: "TodoWrite", input: { todos: [] } }] : [],
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            };
+          },
+        }),
+      },
+    );
+    try {
+      await runtime.executeTurn("test", undefined, { intent: localIntent() });
+      expect(exposure).toEqual([true, false]);
+    } finally {
+      await runtime.close();
+    }
+  });
+});

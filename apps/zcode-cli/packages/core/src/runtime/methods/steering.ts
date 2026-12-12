@@ -1408,6 +1408,8 @@ async function drainPendingInputUnlocked(
     pendingInputs.push(pendingInput);
   }
   if (pendingInputs.length === 0) return undefined;
+  // 当前轮可能吸收手机或后台引导。下一次模型调用不得沿用最初的桌面工具面。
+  options.activeTurn.releaseLocalAccess?.();
   for (const pendingInput of pendingInputs) {
     options.activeTurn.pendingInputs.splice(
       options.activeTurn.pendingInputs.indexOf(pendingInput),

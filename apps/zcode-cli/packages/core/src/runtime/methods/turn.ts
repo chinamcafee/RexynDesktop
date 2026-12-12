@@ -9,6 +9,7 @@ import {
   commitPendingSessionStartContext,
   stageSessionStartContext,
 } from "./hooks.js";
+import { attachLocalAccess } from "../helpers/runtime-tools.js";
 import { refreshWorkspaceTrustAdmission } from "./mcp.js";
 import { withConversationQuotes } from "../helpers/conversation-quotes.js";
 import {
@@ -472,6 +473,7 @@ export async function executeTurnCommand(
           ...(options?.inputId === undefined ? {} : { inputId: options.inputId }),
         },
       );
+      attachLocalAccess(this, activeTurn, options);
       this.logger?.info("Turn started", {
         ...traceContextToLogContext(turnTraceContext),
         event: "turn.started",
@@ -1164,6 +1166,7 @@ export async function executeTurnCommand(
     );
 
   return turnTelemetry.run(execute).finally(async () => {
+    activeTurn?.releaseLocalAccess?.();
     disposeProjectMemoryRecallPrefetch(this);
     if (targetRunHeartbeat) {
       clearInterval(targetRunHeartbeat);

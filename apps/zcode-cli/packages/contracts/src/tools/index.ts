@@ -67,3 +67,4 @@ export * from "./tool-search.js";
 export * from "./wait-for-mcp-servers.js";
 export * from "./deferred-tool-call.js";
 export * from "./rexyn-provider.js";
+export * from "./rexyn-access.js";

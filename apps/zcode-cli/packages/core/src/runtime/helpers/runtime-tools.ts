@@ -1,3 +1,7 @@
+import { REXYN_DESKTOP_INPUT } from "@zcode/contracts";
+import { isBotInputClientId } from "@zcode/shared";
+import { canUseRexynAccess, localAccessEntries } from "../../tool/rexyn-access/index.js";
+import { createToolRuleNameSet } from "../../tool/tool-visibility.js";
 import {
   builtInTools,
   createConfiguredHookRunner,
@@ -10,7 +14,7 @@ import {
 } from "../deps.js";
 import type { HookRunner, SessionId, ToolExecutor, TraceContext } from "../deps.js";
 import type { AgentRuntimeInternal } from "../internal.js";
-import type { AgentRuntimeDeps } from "../types.js";
+import type { ActiveTurnSteeringState, AgentRuntimeDeps, ExecuteTurnOptions } from "../types.js";
 import { resolveRuntimeEmbeddedSearchEnabled } from "../methods/embedded-search-branch.js";
 import { getSessionShellSelectionFromConfig } from "../methods/session-shell-environment.js";
 import { createRuntimeSessionModePort } from "../session-mode-port.js";
@@ -51,6 +55,61 @@ export function initializeRuntimeTooling(
     executor: deps.toolExecutor ?? createRuntimeToolExecutor(runtime, deps, hookRunner),
     hookRunner,
   };
+}
+
+// V4 客户端归属随提交变化，首次创建会话时可能还不知道。能力只活在本轮，
+// 不能从旧 intent、消息文本或 trace 恢复，也不能随搜索分支刷新重新注册。
+export function attachLocalAccess(
+  runtime: AgentRuntimeInternal,
+  turn: ActiveTurnSteeringState,
+  options?: ExecuteTurnOptions,
+): void {
+  const { config, registry, sessionId } = runtime;
+  const intent = options?.intent;
+  if (
+    !intent?.[REXYN_DESKTOP_INPUT] ||
+    intent.inputOrigin !== "desktop" ||
+    !intent.clientId ||
+    isBotInputClientId(intent.clientId) ||
+    intent.botGroupSource ||
+    intent.source ||
+    options?.inputSource ||
+    options?.inputVisibility === "model-only" ||
+    options?.automationId ||
+    options?.offPeakExecutionId ||
+    config.remoteSessionId ||
+    config.workspaceIdentity ||
+    !canUseRexynAccess({
+      taskType: config.taskType,
+      deliveryKind: config.deliveryKind,
+      clientMode: config.clientMode ?? "desktop-continuous",
+    })
+  ) return;
+
+  const allowed = resolveBuiltInToolAllowlist(config);
+  const denied = createToolRuleNameSet([
+    ...(resolveRuntimeDisallowedTools(config) ?? []),
+    ...(options?.toolDisallowlist ?? []),
+  ]);
+  let active = true;
+  const entries = localAccessEntries(
+    (ctx) => active && ctx.sessionId === sessionId && ctx.turnId === turn.turnId,
+  ).filter(({ metadata: { name } }) =>
+    (!allowed || allowed.includes(name)) && !denied?.has(name) && !registry.has(name),
+  );
+  if (!entries.length) return;
+
+  turn.releaseLocalAccess = () => {
+    if (!active) return;
+    active = false;
+    for (const entry of entries) {
+      const name = entry.metadata.name;
+      if (registry.get(name) === entry) registry.unregister(name);
+    }
+    runtime.invalidateToolCache();
+  };
+  for (const entry of entries) registry.register(entry);
+  runtime.invalidateToolCache();
 }
 
 function registerRuntimeBuiltInTools(runtime: AgentRuntimeInternal, deps: AgentRuntimeDeps): void {

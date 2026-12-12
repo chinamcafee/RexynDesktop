@@ -355,7 +355,10 @@ export type TurnInputSourceMetadata =
 
 // 仅当前 CLI 实例内传递本次输入的能力。Symbol 键不进入 JSON 历史，冷恢复不能继承旧端的授权。
 export const PLUGIN_DISCOVERY_INPUT = Symbol("pluginDiscoveryInput");
+// 仅来自当前桌面命令信封。不得由正文、历史 intent 或 JSON 中的同名字段重建。
+export const REXYN_DESKTOP_INPUT = Symbol("rexynDesktopInput");
 export interface TurnInputIntentMetadata {
+  [REXYN_DESKTOP_INPUT]?: true;
   [PLUGIN_DISCOVERY_INPUT]?: true;
   planEnabled?: boolean;
   conversationQuotes?: Array<{

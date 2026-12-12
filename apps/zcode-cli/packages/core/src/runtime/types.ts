@@ -934,6 +934,8 @@ export interface PreparedImageData {
 }
 
 export interface ActiveTurnSteeringState {
+  /** 当前轮内存能力，消费插入消息和结束时均需释放。 */
+  releaseLocalAccess?: () => void;
   kind: ActiveTurnKind;
   // active turn 被 Stop 时，goal reminder 不能插进尚未闭合的 tool results。
   // deferral 只在 regular model/tool loop 内打开，退出 loop 时先关闭再物化 pending。

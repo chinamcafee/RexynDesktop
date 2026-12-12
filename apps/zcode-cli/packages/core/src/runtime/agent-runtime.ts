@@ -1,3 +1,4 @@
+import { endAccessSession } from "../tool/rexyn-access/index.js";
 import {
   createBorrowedSubagentMcpAccess,
   isBorrowedMcpPort,
@@ -483,7 +484,13 @@ export class AgentRuntime {
   }
 
   private releaseRuntimeResources(): Promise<void> {
-    this.resourceClose ??= this.closeBrowserSession().catch((error) => {
+    this.resourceClose ??= Promise.all([
+      this.closeBrowserSession(),
+      endAccessSession(
+        this.config.workspaceKey ?? this.config.workspaceIdentity?.toString() ?? this.workspaceRoot,
+        this.sessionId,
+      ),
+    ]).then(() => undefined).catch((error) => {
       this.resourceClose = undefined;
       throw error;
     });

@@ -17,12 +17,12 @@ export interface RexynToolEntry {
 }
 
 export const REXYN_TOOL_CATALOG: readonly RexynToolEntry[] = [
-  {name:"rexyn_access_list",group:"mcp",description:"核对受托会话与可见服务"},
-  {name:"rexyn_access_preview",group:"mcp",description:"预检委托范围"},
-  {name:"rexyn_access_open",group:"mcp",description:"接入已授权连接"},
-  {name:"rexyn_access_inspect",group:"mcp",description:"受限查询"},
-  {name:"rexyn_access_status",group:"mcp",description:"查看访问状态"},
-  {name:"rexyn_access_release",group:"mcp",description:"释放受托访问"},
+  {name:"rexyn_access_list",group:"builtin",description:"核对受托会话与可见服务"},
+  {name:"rexyn_access_preview",group:"builtin",description:"预检委托范围"},
+  {name:"rexyn_access_open",group:"builtin",description:"接入已授权连接"},
+  {name:"rexyn_access_inspect",group:"builtin",description:"受限查询"},
+  {name:"rexyn_access_status",group:"builtin",description:"查看访问状态"},
+  {name:"rexyn_access_release",group:"builtin",description:"释放受托访问"},
   // ---- MCP：制品源与机器 ----
   { name: "rexyn_cloud_vendors", group: "mcp", description: "查看云厂商状态、能力矩阵与下一步" },
   { name: "rexyn_cloud_save_key", group: "mcp", description: "保存 SecretId/SecretKey 并立即探活" },

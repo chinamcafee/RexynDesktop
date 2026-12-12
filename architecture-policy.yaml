@@ -44,6 +44,18 @@ modules:
       - packages/services/src/app-control/discovery-directory.ts
     layers: {adapters: .}
     owner: conversation
+  - id: cli-rexyn-access
+    roots:
+      - apps/zcode-cli/packages/core/src/tool/rexyn-access
+      - apps/zcode-cli/packages/contracts/src/tools/rexyn-access.ts
+    managed: true
+    requires: [zcode-cli]
+    publicEntrypoints:
+      - apps/zcode-cli/packages/core/src/tool/rexyn-access/index.ts
+      - apps/zcode-cli/packages/core/src/tool/rexyn-access/contract.ts
+      - apps/zcode-cli/packages/contracts/src/tools/rexyn-access.ts
+    layers: {app: .}
+    owner: agent
   - id: cli-session-control-tools
     roots: [apps/zcode-cli/packages/core/src/tool/session-control]
     managed: true
