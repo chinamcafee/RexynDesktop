@@ -91,7 +91,6 @@ import type {
   UpdateStatePayload,
   ZCodeStdioTapDevState,
   LoadCliMcpFromUserDirectoryRequest,
-  MigrateLegacyCommonMcpRequest,
   SaveCliMcpToUserDirectoryRequest,
   SaveFileRequest,
   SaveFileResult,

@@ -1,8 +1,6 @@
 import type {
   IPlatformService,
   LoadCliMcpFromUserDirectoryRequest,
-  MigrateLegacyCommonMcpRequest,
-  MigrateLegacyCommonMcpResult,
   NativeMcpServerRecord,
   SaveCliMcpToUserDirectoryRequest,
 } from "@zcode/shared";
@@ -11,20 +9,13 @@ import { logger } from "@/logger.js";
 
 export type McpPlatformService = Pick<
   IPlatformService,
-  "loadMcpFromUserDirectory" | "saveMcpToUserDirectory" | "migrateLegacyCommonMcp"
+  "loadMcpFromUserDirectory" | "saveMcpToUserDirectory"
 >;
 
 export type McpDirectoryService = Pick<
   IMcpSyncService,
   "loadMcpFromUserDirectory" | "saveMcpToUserDirectory"
 >;
-
-export interface MigrateLegacyResult {
-  totalCount: number;
-  importedCount: number;
-  skippedCount: number;
-  sourcePath?: string;
-}
 
 export async function persistCliMcpToUserDirectory(
   platform: McpPlatformService | null,

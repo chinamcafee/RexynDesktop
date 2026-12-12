@@ -16,7 +16,8 @@ The platform abstraction owns these operations:
 
 - `loadMcpFromUserDirectory`
 - `saveMcpToUserDirectory`
-- `migrateLegacyCommonMcp`
+
+Legacy Common MCP migration was removed from this desktop fork in `73d49904`. Remote callers cannot request an import from another application’s user directory.
 
 This keeps Electron-specific `window.zcode` access inside desktop renderer bootstrap code and preserves UI reuse across desktop, web, and mobile remote control.
 

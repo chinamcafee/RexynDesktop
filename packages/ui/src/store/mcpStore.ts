@@ -23,7 +23,6 @@ import {
   persistCliMcpToUserDirectory,
   type McpDirectoryService,
   type McpPlatformService,
-  type MigrateLegacyResult,
 } from "@/store/mcpStoreDesktop.js";
 import {
   buildServerList,
