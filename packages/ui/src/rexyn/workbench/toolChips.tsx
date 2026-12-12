@@ -24,6 +24,12 @@ interface RexynToolMeta {
 }
 
 const TOOL_META: Record<string, RexynToolMeta> = {
+  rexyn_access_list: {tone:"tool",hint:"核对受托会话与可见服务"},
+  rexyn_access_preview: {tone:"tool",hint:"预检委托范围"},
+  rexyn_access_open: {tone:"tool",hint:"接入已授权连接"},
+  rexyn_access_inspect: {tone:"tool",hint:"受限查询"},
+  rexyn_access_status: {tone:"tool",hint:"查看访问状态"},
+  rexyn_access_release: {tone:"tool",hint:"释放受托访问"},
   AskUserQuestion: { tone: "ask", hint: "会弹出提问卡，需要你回答后才继续" },
   rexyn_cloud_approve: { tone: "approve", hint: "会弹出审批卡，需要你批准后才执行" },
   rexyn_cloud_verify: { tone: "tool", hint: "校验云账号密钥是否可用" },

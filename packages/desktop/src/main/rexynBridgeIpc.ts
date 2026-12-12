@@ -1,13 +1,13 @@
-import { BrowserWindow, ipcMain, net, shell } from "electron";
+import { app, session, BrowserWindow, ipcMain, net, shell } from "electron";
 import fs from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { randomUUID } from "node:crypto";
+import { accessDesktopKey, resolveBridgeDataDir } from "./rexynBridgeSupervisor.js";
 import path from "node:path";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { drainPendingConsoleOpens } from "./rexynConsoleExecutor.js";
-import {
-  readPrepackagedSkillsStatus,
-  restorePrepackagedSkills,
-  type PrepackagedSkillsResult,
-} from "./prepackagedSkills.js";
+import { readPrepackagedSkillsStatus, restorePrepackagedSkills, type PrepackagedSkillsResult } from "./prepackagedSkills.js";
 
 const CONSOLE_CHANNEL = "rexyn:console:request";
 const OPEN_OPS_CHANNEL = "rexyn:open-ops";
@@ -36,13 +36,24 @@ export function registerRexynBridgeIpc(): void {
   ipcRegistered = true;
   // 渲染层挂载后主动取一次：窗口刚起时广播可能早于 React 的监听。
   ipcMain.handle("rexyn:console:drain", () => drainPendingConsoleOpens());
-  ipcMain.handle(CONSOLE_CHANNEL, async (_event, raw: unknown) => {
+  ipcMain.handle(CONSOLE_CHANNEL, async (event, raw: unknown) => {
     const request = parseConsoleRequest(raw);
     if ("error" in request) {
       return { status: 0, body: "", error: request.error };
     }
     const origin = (process.env["REXYN_BRIDGE_URL"] || DEFAULT_BRIDGE_ORIGIN).replace(/\/+$/, "");
     const url = `${origin}${request.path}`;
+    const access = request.path.startsWith("/api/v2/") && request.path.includes("/access/");
+    if (
+      access &&
+      (!BrowserWindow.fromWebContents(event.sender) ||
+        event.sender.session !== session.defaultSession ||
+        event.senderFrame !== event.sender.mainFrame ||
+        !isMainWindowURL(event.sender.getURL()) ||
+        process.env["REXYN_BRIDGE_URL"]?.trim())
+    ) {
+      return { status: 403, body: JSON.stringify({ error: { code: "desktop_required" } }) };
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
     try {
@@ -53,7 +64,9 @@ export function registerRexynBridgeIpc(): void {
       // page can only talk to the Bridge if the launcher exported a token.
       const token = resolveBridgeToken();
       if (token) headers["Authorization"] = `Bearer ${token}`;
+      if (access) headers["X-Rexyn-Access"] = accessDesktopKey;
       const response = await net.fetch(url, {
+        redirect: "error",
         method: request.method,
         headers,
         body: request.method !== "GET" ? JSON.stringify(request.body ?? {}) : undefined,
@@ -62,6 +75,17 @@ export function registerRexynBridgeIpc(): void {
       const body = await response.text();
       if (Buffer.byteLength(body, "utf8") > MAX_RESPONSE_BYTES) {
         return { status: 0, body: "", error: "Bridge response exceeds 2 MiB" };
+      }
+      if (access && request.path.endsWith("/launch") && response.ok) {
+        try {
+          await launchAccessClient(JSON.parse(body));
+          return { status: 200, body: '{"launched":true}' };
+        } catch {
+          return {
+            status: 409,
+            body: JSON.stringify({ error: { code: "launch_failed", nextStep: "检查受控客户端是否可用，或使用只读检查" } }),
+          };
+        }
       }
       return { status: response.status, body };
     } catch (error) {
@@ -77,10 +101,7 @@ function parseConsoleRequest(raw: unknown): ConsoleRequest | { error: string } {
   const input = raw as Record<string, unknown>;
   const path = typeof input["path"] === "string" ? input["path"] : "";
   const method =
-    input["method"] === "POST" ||
-    input["method"] === "PUT" ||
-    input["method"] === "PATCH" ||
-    input["method"] === "DELETE"
+    input["method"] === "POST" || input["method"] === "PUT" || input["method"] === "PATCH" || input["method"] === "DELETE"
       ? input["method"]
       : "GET";
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("..") || path.includes("\\")) {
@@ -89,14 +110,7 @@ function parseConsoleRequest(raw: unknown): ConsoleRequest | { error: string } {
   // `/local/` covers the device-local surface: project vault, server session,
   // knowledge proxy and cross-device handoff. All of it is token-guarded on the
   // Bridge side; this list is about blast radius, not authentication.
-  if (
-    !(
-      path === "/healthz" ||
-      path.startsWith("/api/") ||
-      path.startsWith("/v1/") ||
-      path.startsWith("/local/")
-    )
-  ) {
+  if (!(path === "/healthz" || path.startsWith("/api/") || path.startsWith("/v1/") || path.startsWith("/local/"))) {
     return { error: "Bridge path is not allowed" };
   }
   return { path, method, body: input["body"] };
@@ -127,12 +141,12 @@ export function openRexynOpsView(): void {
  */
 function isMainWindowURL(raw: string): boolean {
   if (!raw) return false;
-  if (raw.includes("/renderer/index.html")) return true;
+
   try {
     const url = new URL(raw);
-    if (url.protocol === "file:") return url.pathname.endsWith("/index.html");
+    if (url.protocol === "file:") return url.pathname.endsWith("/renderer/index.html");
     const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-    return loopback && (url.pathname === "/" || url.pathname === "/index.html");
+    return !app.isPackaged && loopback && (url.pathname === "/" || url.pathname === "/index.html");
   } catch {
     return false;
   }
@@ -144,10 +158,7 @@ function isMainWindowURL(raw: string): boolean {
  * 安装器本身在启动时跑过一次；这里只提供两个动作：查状态（有哪些被移除）、
  * 恢复（清空移除记录后重装）。渲染层拿不到文件系统，也不该知道路径。
  */
-export function registerPrepackagedSkillsIpc(paths: {
-  packRoot: string | null;
-  statePath: string;
-}): void {
+export function registerPrepackagedSkillsIpc(paths: { packRoot: string | null; statePath: string }): void {
   ipcMain.handle("rexyn:prepackaged-skills:status", () => readPrepackagedSkillsStatus(paths.statePath));
   ipcMain.handle(
     "rexyn:prepackaged-skills:restore",
@@ -229,10 +240,7 @@ let debugLogIpcRegistered = false;
  * 渲染层拿不到文件系统，只把"已经排好版的一段 Markdown + 结构化条目"交过来；
  * 开关判断、目录创建、去重与落盘都在主进程做。
  */
-export function registerRexynDebugLogIpc(options: {
-  rexynRoot: string;
-  settingsFile: string;
-}): void {
+export function registerRexynDebugLogIpc(options: { rexynRoot: string; settingsFile: string }): void {
   if (debugLogIpcRegistered) return;
   debugLogIpcRegistered = true;
   ipcMain.handle("rexyn:debug-log:append", async (_event, payload: unknown) => {
@@ -243,4 +251,87 @@ export function registerRexynDebugLogIpc(options: {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
   });
+}
+
+// 只接受受管 Bridge 的绑定回执。渲染器不能提供命令、路径、端口或目标网址。
+async function launchAccessClient(input: {
+  leaseId: string;
+  port: number;
+  kind: string;
+  protocol: string;
+  expiresAt: string;
+}) {
+  if (
+    !/^lease_[a-z0-9]+$/.test(input.leaseId) ||
+    !Number.isInteger(input.port) ||
+    input.port < 1024 ||
+    input.port > 65535 ||
+    !(Date.parse(input.expiresAt) > Date.now())
+  )
+    throw Error("invalid lease");
+  const endpoint = "http://127.0.0.1:" + input.port;
+  if (input.kind === "browser") {
+    const win = new BrowserWindow({
+      width: 1060,
+      height: 760,
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: "access-" + randomUUID() },
+    });
+    const allowed = (url: string) => {
+      try {
+        return new URL(url).origin === endpoint;
+      } catch {
+        return false;
+      }
+    };
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.session.setPermissionRequestHandler((_, __, callback) => callback(false));
+    win.webContents.session.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !allowed(details.url) }));
+    const timer = setTimeout(
+      () => {
+        if (!win.isDestroyed()) win.destroy();
+      },
+      Date.parse(input.expiresAt) - Date.now(),
+    );
+    win.on("closed", () => clearTimeout(timer));
+    try {
+      await win.loadURL(endpoint);
+    } catch (e) {
+      win.destroy();
+      throw e;
+    }
+    return;
+  }
+  if (process.platform !== "darwin") throw Error("unsupported");
+  const open = promisify(execFile);
+  if (input.kind === "database") {
+    if (input.protocol !== "mysql" && input.protocol !== "postgres") throw Error("unsupported");
+    const driver = input.protocol === "mysql" ? "mysql" : "postgresql";
+    await open("/usr/bin/open", [
+      "-a",
+      "DBeaver",
+      "--args",
+      "-con",
+      "driver=" + driver + "|host=127.0.0.1|port=" + input.port + "|savePassword=false",
+    ]);
+    return;
+  }
+  if (input.protocol !== "kubernetes") throw Error("unsupported");
+  const config = path.resolve(resolveBridgeDataDir(), "access", "clients", input.leaseId + ".yaml");
+  if (!(await fs.promises.lstat(config)).isFile()) throw Error("missing");
+  if (input.kind === "ide") {
+    await open("/usr/bin/open", ["-na", "Visual Studio Code", "--env", "KUBECONFIG=" + config, "--args", "--new-window"]);
+    return;
+  }
+  if (input.kind !== "terminal") throw Error("unsupported");
+  const cmd = config + "." + randomUUID() + ".command";
+  const safe = "'" + config.replaceAll("'", "'\\''") + "'";
+  await fs.promises.writeFile(cmd, "#!/bin/sh\nexport KUBECONFIG=" + safe + "\nexec /bin/zsh -f\n", {
+    mode: 0o700,
+    flag: "wx",
+  });
+  try {
+    await open("/usr/bin/open", ["-a", "Terminal", cmd]);
+  } finally {
+    setTimeout(() => void fs.promises.unlink(cmd).catch(() => undefined), 15000).unref();
+  }
 }

@@ -88,7 +88,7 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 ## RexynOps 工作台（2026-12 起）
 
 - 入口：`packages/ui/src/rexyn/workbench/`。四个分区（项目/部署/运维/能力台）是任务阶段，不是功能目录。
-- 项目详情内五页：仪表盘、资源、运维、团队、中继；分别对应 `ProjectDashboardPanel`、`ProjectCapabilitiesPanel`、`ProjectOpsPanel`、`ProjectTeamPanel`、`ProjectRelayPanel`。
+- 项目详情内六页：仪表盘、资源、访问、运维、团队、中继；分别对应 `ProjectDashboardPanel`、`ProjectCapabilitiesPanel`、`ProjectAccessPanel`、`ProjectOpsPanel`、`ProjectTeamPanel`、`ProjectRelayPanel`。
 - 全局「账号与设备」：`CapabilityConsole` 负责独立调用与未归属资源收编；`RexynOpsPage` 只保留设备级页签。
 - **Composer 归属只有一个控件**（`RexynProjectComposerMenu`）：未绑定显示「独立会话」，已绑定显示项目名；新建分「部署项目（再选模板）」与「独立会话」。禁止再引入 K3s/kkRepo/Demo 三 chip 或第二个项目下拉。
 - 所有写操作走 `/api/v2`，错误 envelope 为 `{code,message,nextStep}`；不要在前端吞掉 `nextStep`。

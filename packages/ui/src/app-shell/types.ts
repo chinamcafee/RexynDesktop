@@ -249,6 +249,7 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   handleOpenRexynVault: () => void;
   /** 打开一级「工作台」：项目 / 部署 / 运维 / 能力台。 */
   handleOpenRexynWorkbench: () => void;
+  onAccessVibe?: (prompt: string) => void;
   rexynActive: boolean;
   activeRexynProjectId: string;
   /**

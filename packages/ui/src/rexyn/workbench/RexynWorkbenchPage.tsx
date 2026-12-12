@@ -22,6 +22,9 @@ import { AskDock } from "./cards.js";
 import { CapabilityConsole } from "./CapabilityConsole.js";
 import { ProjectCapabilitiesPanel } from "./ProjectCapabilitiesPanel.js";
 import { ProjectDashboardPanel } from "./ProjectDashboardPanel.js";
+import { ProjectAccessPanel } from "./access/ProjectAccessPanel.js";
+import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
+import { locateAccess } from "@/rexyn/access/useRexynAccess.js";
 import { ProjectOpsPanel } from "./ProjectOpsPanel.js";
 import { ProjectRelayPanel } from "./ProjectRelayPanel.js";
 import { ProjectTeamPanel } from "./ProjectTeamPanel.js";
@@ -110,12 +113,14 @@ const RUN_STATE: Record<string, { label: string; className: string }> = {
 
 export function RexynWorkbenchPage(props: {
   onOpenCapabilities: () => void;
+  onAccessVibe?: (prompt: string) => void;
   onOpenVault: () => void;
   /** 打开 Vibe 会话：所有"需要值"的地方都从这里进入对话，而不是弹表单。 */
   onStartVibe?: (prompt: string) => void;
   /** 当前工作区路径，作为向导里的默认项目目录。 */
   workspacePath?: string;
 }): ReactElement {
+  const accessFocus = useAccessNavigation(state => state.focus);
   const [section, setSection] = useState<WorkbenchSection>("projects");
   const [projects, setProjects] = useState<DomainProject[]>([]);
   const [runs, setRuns] = useState<DomainRun[]>([]);
@@ -129,6 +134,12 @@ export function RexynWorkbenchPage(props: {
   const [createEnvOpen, setCreateEnvOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
 
+  useEffect(() => {
+    if (accessFocus) {
+      setSelectedId(accessFocus.projectId);
+      setSection("projects");
+    }
+  },[accessFocus]);
   const reload = useCallback(async () => {
     setError("");
     try {
@@ -254,7 +265,7 @@ export function RexynWorkbenchPage(props: {
               type="button"
               onClick={() => {
                 setSection(item.id);
-                if (item.id !== "projects") setSelectedId("");
+                if (item.id !== "projects") {useAccessNavigation.getState().setFocus(undefined);setSelectedId("");}
               }}
               className={cn(
                 "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition-colors",
@@ -295,11 +306,13 @@ export function RexynWorkbenchPage(props: {
       {!loading && section === "projects" ? (
         selected ? (
           <ProjectWorkbench
+            key={selected.id}
+            onAccessVibe={props.onAccessVibe}
             project={selected}
-            environments={environments}
+            environments={environments.filter(env=>env.projectId===selected.id)}
             runs={projectRuns}
             busy={Boolean(busy)}
-            onBack={() => setSelectedId("")}
+            onBack={() => {useAccessNavigation.getState().setFocus(undefined);setSelectedId("")}}
             onOpenVault={props.onOpenVault}
             onCreateEnvironment={() => setCreateEnvOpen(true)}
             onOpenWizard={() => setWizardOpen(true)}
@@ -451,6 +464,7 @@ function ProjectsSection(props: {
 }
 
 function ProjectWorkbench(props: {
+  onAccessVibe?: (prompt: string) => void;
   project: DomainProject;
   environments: DomainEnvironment[];
   runs: DomainRun[];
@@ -461,7 +475,9 @@ function ProjectWorkbench(props: {
   onOpenWizard: () => void;
   onAsk?: (prompt: string) => void;
 }): ReactElement {
-  const [tab, setTab] = useState<"dashboard" | "capability" | "ops" | "team" | "relay">("dashboard");
+  const focus=useAccessNavigation(s=>s.focus);
+  const [tab,setTab]=useState<"dashboard"|"capability"|"access"|"ops"|"team"|"relay">(focus?.projectId===props.project.id?"access":"dashboard");
+  useEffect(()=>{if(focus?.projectId===props.project.id)setTab("access")},[focus,props.project.id]);
 
   return (
     <div className="space-y-3">
@@ -528,6 +544,7 @@ function ProjectWorkbench(props: {
           [
             ["dashboard", "仪表盘"],
             ["capability", "资源"],
+            ["access", "访问"],
             ["ops", "运维"],
             ["team", "团队"],
             ["relay", "中继"],
@@ -536,7 +553,7 @@ function ProjectWorkbench(props: {
           <button
             key={id}
             type="button"
-            onClick={() => setTab(id)}
+            onClick={() => {useAccessNavigation.getState().setFocus(undefined);setTab(id)}}
             aria-pressed={tab === id}
             className={cn(
               "rounded-md px-3 py-1.5 text-xs transition-colors",
@@ -550,6 +567,7 @@ function ProjectWorkbench(props: {
         ))}
       </nav>
 
+      {tab==="access"?<ProjectAccessPanel key={[props.project.id,focus?.environmentId,focus?.entryId,focus?.approvalId].join("/") } projectId={props.project.id} environments={props.environments} focus={focus?.projectId===props.project.id?focus:undefined} onAsk={props.onAccessVibe}/>:null}
       {tab === "dashboard" ? (
         <ProjectDashboardPanel
           projectId={props.project.id}
@@ -609,7 +627,11 @@ function DeploysSection(props: {
               <button
                 key={approval.id}
                 type="button"
-                onClick={() => props.onOpenProject(approval.projectId)}
+                onClick={() => {
+                  if (approval.kind === "access") {
+                    void locateAccess({grantRef:approval.id}).then(items=>{if(items.length!==1)props.onOpenProject(approval.projectId)}).catch(()=>props.onOpenProject(approval.projectId));
+                  } else props.onOpenProject(approval.projectId);
+                }}
                 className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-surface"
               >
                 <ShieldCheck className="size-4 shrink-0 text-amber-600" />

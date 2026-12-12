@@ -11,10 +11,14 @@
  * 2. 显式设置 `REXYN_BRIDGE_URL` 时进入 external 模式，只连接不托管，
  *    避免与用户自己在终端跑的实例抢端口。
  */
+import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+// 只向受管 Bridge 子进程单独传入，不写入渲染器或 Agent 的公共环境。
+export const accessDesktopKey = randomBytes(32).toString("hex");
 
 export type BridgeMode = "managed" | "external" | "disabled";
 
@@ -155,6 +159,10 @@ export class RexynBridgeSupervisor {
   private async tick(): Promise<void> {
     if (this.disposed || this.mode !== "managed") return;
     this.lastCheckedAt = Date.now();
+    if (this.child) {
+      const token=readBridgeToken(this.dataDir);
+      if(token) void fetch(this.origin+"/api/v2/access/capabilities",{redirect:"error",signal:AbortSignal.timeout(3000),headers:{"X-Rexyn-Local-Token":token,"X-Rexyn-Access":accessDesktopKey}}).then(res=>res.body?.cancel()).catch(()=>undefined);
+    }
     // 二进制可能在应用启动之后才构建出来：一旦出现就解除熔断并立即拉起。
     if (!this.binary) {
       this.refreshBinary();
@@ -239,7 +247,7 @@ export class RexynBridgeSupervisor {
       ["-addr", `127.0.0.1:${DEFAULT_PORT}`, "-data-dir", this.dataDir],
       {
         cwd: join(binary, ".."),
-        env: { ...this.env, REXYN_BRIDGE_DATA_DIR: this.dataDir },
+        env: { ...this.env, REXYN_BRIDGE_DATA_DIR: this.dataDir, REXYN_ACCESS_DESKTOP_KEY: accessDesktopKey },
         stdio: logFd === null ? "ignore" : ["ignore", logFd, logFd],
       },
     );

@@ -1,3 +1,4 @@
+import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import {
   Boxes,
@@ -190,6 +191,7 @@ export function ProjectCapabilitiesPanel(props: {
                 <div className="text-[10px] text-foreground-subtle">
                   {[resource.provider, resource.region, resource.accountId].filter(Boolean).join(" · ") || "—"}
                 </div>
+                <Button size="sm" variant="outline" onClick={()=>useAccessNavigation.getState().navigate?.({projectId:props.projectId,environmentId:resource.environmentId,resourceId:resource.id})}>关联访问</Button>
               </div>
             ))}
           </div>

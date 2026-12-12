@@ -72,6 +72,7 @@ import {
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
 import type { RexynConsoleOpenRequest } from "@/rexyn/bridge.js";
 import { useRexynBindingStore } from "@/rexyn/bindingStore.js";
+import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
 import { RexynPurchaseApproval } from "@/rexyn/RexynPurchaseApproval.js";
 import { StartupPermissionGuide } from "@/rexyn/StartupPermissionGuide.js";
 import { useAppChromeState } from "@/app-shell/useAppChromeState.js";
@@ -994,6 +995,13 @@ export function App({
     preserveNextSettingsExit();
     setWorkspaceMainView("workbench");
   }, [preserveNextSettingsExit]);
+  useEffect(() => {
+    useAccessNavigation.setState({ navigate: (focus) => {
+      useAccessNavigation.getState().setFocus(focus);
+      handleOpenRexynWorkbench();
+    }});
+    return () => { useAccessNavigation.setState({navigate:undefined}); };
+  }, [handleOpenRexynWorkbench]);
   // Application menu → "RexynOps 运维". The menu lives in the main process, the
   // view lives here, so the only shared thing is this one-shot event.
   useEffect(() => {
@@ -1736,6 +1744,7 @@ export function App({
             onChooseRexynBackupDir={handleChooseRexynBackupDir}
             handleOpenRexynVault={handleOpenRexynVault}
             handleOpenRexynWorkbench={handleOpenRexynWorkbench}
+            onAccessVibe={(prompt) => handleStartRexynVibe(prompt, undefined, undefined, undefined, {bindProject:false})}
             onCreateRexynProject={handleCreateRexynProject}
             onStartRexynScratch={handleStartRexynScratch}
             onOpenRexynProjectVibe={handleOpenRexynProjectVibe}

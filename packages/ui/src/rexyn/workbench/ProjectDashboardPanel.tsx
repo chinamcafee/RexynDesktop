@@ -1,3 +1,4 @@
+import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import {
   Activity,
@@ -589,6 +590,7 @@ export function ProjectDashboardPanel(props: {
                     <div key={environment.id}>
                       <div className="flex items-baseline gap-2 text-[11px]">
                         <span className="text-xs font-medium text-foreground">{environment.name}</span>
+<Button size="sm" variant="ghost" onClick={()=>useAccessNavigation.getState().navigate?.({projectId,environmentId:environment.id})}>访问服务</Button>
                         <span className="text-foreground-subtle">{PROFILE_NAME[environment.profile] ?? environment.profile}</span>
                         <span className="ml-auto shrink-0 tabular-nums text-foreground-subtle">
                           {owned.length} 项 · {yuan(slice?.cents ?? 0)}/月

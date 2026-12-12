@@ -1,3 +1,4 @@
+import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { Activity, AlertTriangle, FileText, GitBranch, Link2, RefreshCw, Scale, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
@@ -123,7 +124,7 @@ export function ProjectOpsPanel(props: {
       <Section
         title="变更"
         description="先生成计划，再看影响面，最后才执行；升级会同时准备回滚。"
-        actions={<StatusPill tone="primary">{envName}</StatusPill>}
+        actions={<Button size="sm" variant="outline" disabled={!envId} onClick={()=>useAccessNavigation.getState().navigate?.({projectId:props.projectId,environmentId:envId})}>访问服务</Button>}
       >
         {props.environments.length > 1 ? (
           <ChoiceChips

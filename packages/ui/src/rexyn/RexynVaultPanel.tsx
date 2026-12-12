@@ -1,9 +1,9 @@
+import { accessRequest, locateAccess } from "@/rexyn/access/useRexynAccess.js";
 /* eslint-disable max-lines -- 凭据保险箱是独立一级板块：概览、本机、部署项目、独立会话、未归属五个分区共享同一份索引与弹窗状态；拆文件会把这套状态机拆散。 */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
   AlertTriangle,
   Archive,
-  Cable,
   ArrowRightLeft,
   Download,
   FolderOpen,
@@ -388,19 +388,41 @@ function entryAbsolutePath(vaultRoot: string, entry: VaultEntry): string {
 }
 
 
-function KubeconfigActionButtons({
+export function KubeconfigActionButtons({
   entry,
   vaultRoot,
 }: {
   entry: VaultEntry;
   vaultRoot: string;
 }): ReactElement {
-  const [pending, setPending] = useState<"toggle" | "tunnel" | null>(null);
+  const [pending, setPending] = useState<"toggle" | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [defaultActive, setDefaultActive] = useState(false);
+  const [lookup, setLookup] = useState("");
   const [tunnelActive, setTunnelActive] = useState(false);
 
-  // 先查真实状态，再决定按钮文案是“开启”还是“关闭”，避免用户点下去才知道。
+  const [accessState,setAccessState] = useState("");
+  const ref = entryRefKey(entry);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    setAccessState("");
+    setLookup("");
+    async function update() {
+      try {
+        const result = await accessRequest<{items: {active:number;pending:number}[]}>("access/resolve",{entryId:ref,requestId:crypto.randomUUID()});
+        if (!active) return;
+        const [first]=result.items;
+        setAccessState(result.items.length>1?"多个环境":!first?"":first.pending?"待清理":first.active?"连接中 · "+first.active:"未连接");
+      } catch {
+        if (active) setAccessState("旧版或离线");
+      }
+      if(active) timer=setTimeout(()=>void update(),8000);
+    }
+    void update();
+    return ()=>{active=false;clearTimeout(timer)};
+  }, [ref]);
+
   useEffect(() => {
     const target = entryAbsolutePath(vaultRoot, entry);
     if (!target) {
@@ -446,27 +468,6 @@ function KubeconfigActionButtons({
       .finally(() => setPending(null));
   }, [entry, pending, vaultRoot]);
 
-  const runTunnel = useCallback(() => {
-    const target = entryAbsolutePath(vaultRoot, entry);
-    if (!target || pending) return;
-    setPending("tunnel");
-    void bridge<{ active: boolean; pid?: number; stopped_pid?: number; local_port?: string; ssh?: string; remote?: string; error?: string }>(
-      "/local/kubeconfig/tunnel",
-      "POST",
-      { path: target },
-    )
-      .then((result) => {
-        setTunnelActive(result.active);
-        window.alert(
-          result.active
-            ? `SSH 隧道已托管（pid ${result.pid}）：127.0.0.1:${result.local_port} → ${result.remote}，经 ${result.ssh}。`
-            : `SSH 隧道已停止（pid ${result.stopped_pid ?? "-"}）。`,
-        );
-      })
-      .catch((error) => window.alert(`隧道操作失败：${errorText(error)}`))
-      .finally(() => setPending(null));
-  }, [entry, pending, vaultRoot]);
-
   return (
     <span
       className="ml-1 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950/70 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
@@ -502,42 +503,15 @@ function KubeconfigActionButtons({
           {statusLoading ? "检查中" : pending === "toggle" ? "切换中" : defaultActive ? "关闭默认" : "设为默认"}
         </span>
       </button>
-      <button
-        type="button"
-        title={tunnelActive ? "关闭：停止当前 SSH 隧道" : "开启：建立 SSH 隧道并托管进程"}
-        aria-label={tunnelActive ? "关闭 SSH 隧道" : "开启 SSH 隧道"}
-        aria-pressed={tunnelActive}
-        aria-busy={pending === "tunnel"}
-        disabled={pending !== null || statusLoading}
-        className={cn(
-          "group relative inline-flex h-7 items-center gap-1 overflow-hidden rounded-lg border px-2 text-[10px] font-semibold tracking-wide transition-all duration-200",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950",
-          tunnelActive
-            ? "border-emerald-300/60 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_rgba(52,211,153,0.24)]"
-            : "border-emerald-300/25 bg-gradient-to-b from-emerald-400/10 to-cyan-500/0 text-emerald-200/85 hover:border-emerald-300/60 hover:bg-emerald-400/15 hover:text-emerald-100 hover:shadow-[0_0_14px_rgba(52,211,153,0.2)]",
-          pending === "tunnel" &&
-            "border-cyan-300/60 bg-cyan-400/15 text-cyan-100 shadow-[0_0_0_1px_rgba(34,211,238,0.2),0_0_18px_rgba(34,211,238,0.25)]",
-          pending !== null && "cursor-not-allowed",
-        )}
+      <button type="button" className="rounded-md border border-white/20 px-2 py-1 text-xs text-zinc-100 hover:bg-white/10"
         onClick={(event) => {
           event.stopPropagation();
-          runTunnel();
-        }}
-      >
-        {pending === "tunnel" ? (
-          <LoaderCircle className="size-3.5 animate-spin" />
-        ) : (
-          <span className="relative flex size-3.5 items-center justify-center">
-            <Cable className="size-3.5" />
-            {tunnelActive ? (
-              <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
-            ) : null}
-          </span>
-        )}
-        <span className="min-w-[34px] text-left">
-          {statusLoading ? "检查中" : pending === "tunnel" ? (tunnelActive ? "关闭中" : "连接中") : tunnelActive ? "关闭隧道" : "开启隧道"}
-        </span>
-      </button>
+          void locateAccess({entryId:entryRefKey(entry)})
+            .then(items => setLookup(items.length===0?"暂无关联":items.length>1?"请在项目中选择环境":""))
+            .catch(()=>setLookup("需要新版 Bridge"));
+        }}>关联访问</button>
+      <span role="status" className="text-xs text-zinc-200">{lookup || accessState}</span>
+      {tunnelActive?<span className="text-xs text-amber-200">旧版隧道待核对</span>:null}
     </span>
   );
 }
