@@ -2,16 +2,17 @@ import { app, session, BrowserWindow, ipcMain, net, shell } from "electron";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { randomUUID } from "node:crypto";
-import { accessDesktopKey, resolveBridgeDataDir } from "./rexynBridgeSupervisor.js";
+import { createHash, randomUUID } from "node:crypto";
+import { type RexynBridgeSupervisor, resolveBridgeDataDir, resolveBridgeOrigin } from "./rexynBridgeSupervisor.js";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { drainPendingConsoleOpens } from "./rexynConsoleExecutor.js";
 import { readPrepackagedSkillsStatus, restorePrepackagedSkills, type PrepackagedSkillsResult } from "./prepackagedSkills.js";
 
 const CONSOLE_CHANNEL = "rexyn:console:request";
 const OPEN_OPS_CHANNEL = "rexyn:open-ops";
-const DEFAULT_BRIDGE_ORIGIN = "http://127.0.0.1:8787";
+
 const MAX_RESPONSE_BYTES = 2 << 20;
 
 /**
@@ -29,11 +30,20 @@ interface ConsoleRequest {
   body?: unknown;
 }
 
-let ipcRegistered = false;
+let registeredWindow: ((id: number, url: string) => boolean) | undefined;
 
-export function registerRexynBridgeIpc(): void {
-  if (ipcRegistered) return;
-  ipcRegistered = true;
+export function registerRexynBridgeIpc(
+  supervisor: RexynBridgeSupervisor,
+  isMainApplicationWindow: (id: number) => boolean,
+  rendererFile: string,
+): void {
+  if (registeredWindow) return;
+  // Use the same lifecycle registry and load target as the actual workspace.
+  // The URL alone cannot distinguish two different windows or web contents.
+  const devServer = app.isPackaged ? undefined : process.env["ELECTRON_RENDERER_URL"];
+  const trusted = (id: number, url: string) =>
+    isMainApplicationWindow(id) && isMainWindowURL(url, rendererFile, devServer);
+  registeredWindow = trusted;
   // 渲染层挂载后主动取一次：窗口刚起时广播可能早于 React 的监听。
   ipcMain.handle("rexyn:console:drain", () => drainPendingConsoleOpens());
   ipcMain.handle(CONSOLE_CHANNEL, async (event, raw: unknown) => {
@@ -41,21 +51,31 @@ export function registerRexynBridgeIpc(): void {
     if ("error" in request) {
       return { status: 0, body: "", error: request.error };
     }
-    const origin = (process.env["REXYN_BRIDGE_URL"] || DEFAULT_BRIDGE_ORIGIN).replace(/\/+$/, "");
+    const origin = resolveBridgeOrigin();
     const url = `${origin}${request.path}`;
-    const access = request.path.startsWith("/api/v2/") && request.path.includes("/access/");
+    let route: string;
+    try {
+      route = decodeURIComponent(request.path.split("?")[0] ?? "");
+    } catch {
+      return { status: 400, body: "" };
+    }
+    const access =
+      route === "/local/kubeconfig/toggle" ||
+      (route.startsWith("/api/v2/") && route.includes("/access/"));
     if (
       access &&
-      (!BrowserWindow.fromWebContents(event.sender) ||
+      (route.startsWith("/api/v2/access/power") ||
+        /(?:^|\/)\.{1,2}(?:\/|$)|[\\?#]/u.test(route) ||
+        !BrowserWindow.fromWebContents(event.sender) ||
         event.sender.session !== session.defaultSession ||
         event.senderFrame !== event.sender.mainFrame ||
-        !isMainWindowURL(event.sender.getURL()) ||
+        !trusted(event.sender.id, event.sender.getURL()) ||
         process.env["REXYN_BRIDGE_URL"]?.trim())
     ) {
       return { status: 403, body: JSON.stringify({ error: { code: "desktop_required" } }) };
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
+    const timer = setTimeout(() => controller.abort(), access && request.method === "POST" ? 30_000 : 15_000);
     try {
       const headers: Record<string, string> = { Accept: "application/json" };
       if (request.method !== "GET") headers["Content-Type"] = "application/json";
@@ -64,21 +84,71 @@ export function registerRexynBridgeIpc(): void {
       // page can only talk to the Bridge if the launcher exported a token.
       const token = resolveBridgeToken();
       if (token) headers["Authorization"] = `Bearer ${token}`;
-      if (access) headers["X-Rexyn-Access"] = accessDesktopKey;
+      const wire = request.method !== "GET" ? JSON.stringify(request.body ?? {}) : undefined;
+      if (access) {
+        const proof = supervisor.sign(request.method, request.path, wire);
+        if (!proof) return { status: 403, body: JSON.stringify({ error: { code: "desktop_required" } }) };
+        headers["X-Rexyn-Access"] = proof;
+      }
       const response = await net.fetch(url, {
         redirect: "error",
         method: request.method,
         headers,
-        body: request.method !== "GET" ? JSON.stringify(request.body ?? {}) : undefined,
+        body: wire,
         signal: controller.signal,
       });
       const body = await response.text();
       if (Buffer.byteLength(body, "utf8") > MAX_RESPONSE_BYTES) {
         return { status: 0, body: "", error: "Bridge response exceeds 2 MiB" };
       }
-      if (access && request.path.endsWith("/launch") && response.ok) {
+      if (access && request.path === "/api/v2/access/capabilities" && response.ok) {
+        const runtime = await availableClients();
+        return { status: 200, body: JSON.stringify({ ...JSON.parse(body), desktopClients: runtime }) };
+      }
+      if (
+        access &&
+        response.ok &&
+        (decodeURIComponent(request.path.split("?")[0] ?? "").endsWith("/launch") || body.includes('"browserProof"'))
+      ) {
         try {
-          await launchAccessClient(JSON.parse(body));
+          const receipt = JSON.parse(body);
+          if (!request.path.endsWith("/bindings/" + receipt.bindingId + "/launch")) throw Error("invalid_launch");
+          const bindingPath = request.path.slice(0, -7);
+          const verify = async () => {
+            const signed = supervisor.sign("GET", bindingPath);
+            if (!signed || !token) return false;
+            const res = await net.fetch(origin + bindingPath, {
+              redirect: "error",
+              headers: { Authorization: "Bearer " + token, "X-Rexyn-Access": signed },
+              signal: AbortSignal.timeout(2500),
+            });
+            if (!res.ok) {
+              await res.body?.cancel();
+              return false;
+            }
+            const b = (await res.json()) as { bindingId?: string; launched?: boolean };
+            return b.bindingId === receipt.bindingId && b.launched === true;
+          };
+          const detach = async () => {
+            const uri = bindingPath + "/detach";
+            const payload = JSON.stringify({
+              requestId: randomUUID(),
+              confirm: true,
+              generation: receipt.generation,
+              expectedVersion: receipt.bindingVersion,
+            });
+            const signed = supervisor.sign("POST", uri, payload);
+            if (!signed || !token) return;
+            const res = await net.fetch(origin + uri, {
+              redirect: "error",
+              method: "POST",
+              headers: { Authorization: "Bearer " + token, "X-Rexyn-Access": signed, "Content-Type": "application/json" },
+              body: payload,
+              signal: AbortSignal.timeout(2500),
+            });
+            await res.body?.cancel();
+          };
+          await launchAccessClient(receipt, verify, detach);
           return { status: 200, body: '{"launched":true}' };
         } catch {
           return {
@@ -125,7 +195,7 @@ function parseConsoleRequest(raw: unknown): ConsoleRequest | { error: string } {
  */
 export function openRexynOpsView(): void {
   const target = BrowserWindow.getAllWindows().find(
-    (win) => !win.isDestroyed() && isMainWindowURL(win.webContents.getURL()),
+    (win) => !win.isDestroyed() && registeredWindow?.(win.webContents.id, win.webContents.getURL()),
   );
   if (!target) return;
   if (target.isMinimized()) target.restore();
@@ -139,14 +209,21 @@ export function openRexynOpsView(): void {
  * `.../renderer/index.html`. Matching only the production shape would make the
  * menu do nothing in dev — which is exactly the bug this function replaces.
  */
-function isMainWindowURL(raw: string): boolean {
+function isMainWindowURL(raw: string, rendererFile: string, devServer?: string): boolean {
   if (!raw) return false;
-
   try {
     const url = new URL(raw);
-    if (url.protocol === "file:") return url.pathname.endsWith("/renderer/index.html");
-    const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-    return !app.isPackaged && loopback && (url.pathname === "/" || url.pathname === "/index.html");
+    url.search = "";
+    url.hash = "";
+    if (!devServer) return url.href === pathToFileURL(rendererFile).href;
+    const expected = new URL(devServer);
+    expected.search = "";
+    expected.hash = "";
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) &&
+      !url.username && !url.password && url.href === expected.href
+    );
   } catch {
     return false;
   }
@@ -253,15 +330,43 @@ export function registerRexynDebugLogIpc(options: { rexynRoot: string; settingsF
   });
 }
 
+const accessWindows = new WeakSet<BrowserWindow>();
+export function isAccessWindow(win: BrowserWindow) {
+  return accessWindows.has(win);
+}
+const macApps = {
+  terminal: "/System/Applications/Utilities/Terminal.app",
+  ide: "/Applications/Visual Studio Code.app",
+  database: "/Applications/DBeaver.app",
+};
+async function availableClients() {
+  const kinds = ["browser"];
+  if (process.platform === "darwin") {
+    for (const [kind, location] of Object.entries(macApps)) {
+      const stat = await fs.promises.lstat(location).catch(() => undefined);
+      if (stat?.isDirectory()) kinds.push(kind);
+    }
+  }
+  return kinds;
+}
+
 // 只接受受管 Bridge 的绑定回执。渲染器不能提供命令、路径、端口或目标网址。
-async function launchAccessClient(input: {
-  leaseId: string;
-  port: number;
-  kind: string;
-  protocol: string;
-  expiresAt: string;
-}) {
+async function launchAccessClient(
+  input: {
+    leaseId: string;
+    bindingId: string;
+    browserProof?: string;
+    configHash?: string;
+    port: number;
+    kind: string;
+    protocol: string;
+    expiresAt: string;
+  },
+  verify: () => Promise<boolean>,
+  detach: () => Promise<void>,
+) {
   if (
+    !/^bind_[a-z0-9]+$/.test(input.bindingId) ||
     !/^lease_[a-z0-9]+$/.test(input.leaseId) ||
     !Number.isInteger(input.port) ||
     input.port < 1024 ||
@@ -269,34 +374,85 @@ async function launchAccessClient(input: {
     !(Date.parse(input.expiresAt) > Date.now())
   )
     throw Error("invalid lease");
+  if (!(await availableClients()).includes(input.kind) || !(await verify())) throw Error("unavailable");
   const endpoint = "http://127.0.0.1:" + input.port;
   if (input.kind === "browser") {
+    const proof = input.browserProof;
+    if (!proof || !/^[a-zA-Z0-9]{32,128}$/.test(proof)) throw Error("invalid proof");
     const win = new BrowserWindow({
       width: 1060,
       height: 760,
-      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: "access-" + randomUUID() },
+      show: false,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        partition: "access-" + randomUUID(),
+        devTools: false,
+      },
     });
+    accessWindows.add(win);
     const allowed = (url: string) => {
       try {
-        return new URL(url).origin === endpoint;
+        const u = new URL(url);
+        return !u.username && !u.password && (u.origin === endpoint || u.origin === endpoint.replace("http:", "ws:"));
       } catch {
         return false;
       }
     };
+    const isolated = win.webContents.session;
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    win.webContents.session.setPermissionRequestHandler((_, __, callback) => callback(false));
-    win.webContents.session.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !allowed(details.url) }));
-    const timer = setTimeout(
-      () => {
-        if (!win.isDestroyed()) win.destroy();
-      },
-      Date.parse(input.expiresAt) - Date.now(),
-    );
-    win.on("closed", () => clearTimeout(timer));
+    win.webContents.on("will-navigate", (event, url) => {
+      if (!allowed(url)) event.preventDefault();
+    });
+    isolated.on("will-download", (event) => event.preventDefault());
+    isolated.setPermissionRequestHandler((_, __, callback) => callback(false));
+    isolated.setPermissionCheckHandler(() => false);
+    isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !allowed(details.url) }));
+    isolated.webRequest.onBeforeSendHeaders((details, callback) => {
+      if (!allowed(details.url) || Date.now() >= Date.parse(input.expiresAt)) {
+        callback({ cancel: true });
+        return;
+      }
+      const headers = details.requestHeaders;
+      for (const k of Object.keys(headers)) {
+        if (k.toLowerCase().startsWith("x-rexyn-")) delete headers[k];
+      }
+      headers["X-Rexyn-Browser"] = proof;
+      callback({ requestHeaders: headers });
+    });
+    let closed = false;
+    const destroy = () => {
+      if (!win.isDestroyed()) win.destroy();
+    };
+    const timer = setTimeout(destroy, Math.max(0, Date.parse(input.expiresAt) - Date.now()));
+    let checking = false;
+    const monitor = setInterval(async () => {
+      if (checking || closed) return;
+      checking = true;
+      try {
+        if (!(await verify())) destroy();
+      } catch {
+        destroy();
+      } finally {
+        checking = false;
+      }
+    }, 1500);
+    win.on("closed", () => {
+      closed = true;
+      clearTimeout(timer);
+      clearInterval(monitor);
+      isolated.webRequest.onBeforeSendHeaders(null);
+      void isolated.closeAllConnections().catch(() => undefined);
+      void isolated.clearStorageData().catch(() => undefined);
+      void detach().catch(() => undefined);
+    });
     try {
       await win.loadURL(endpoint);
+      if (closed || !(await verify())) throw Error("revoked");
+      win.showInactive();
     } catch (e) {
-      win.destroy();
+      destroy();
       throw e;
     }
     return;
@@ -307,8 +463,8 @@ async function launchAccessClient(input: {
     if (input.protocol !== "mysql" && input.protocol !== "postgres") throw Error("unsupported");
     const driver = input.protocol === "mysql" ? "mysql" : "postgresql";
     await open("/usr/bin/open", [
-      "-a",
-      "DBeaver",
+      "-na",
+      macApps.database,
       "--args",
       "-con",
       "driver=" + driver + "|host=127.0.0.1|port=" + input.port + "|savePassword=false",
@@ -316,10 +472,19 @@ async function launchAccessClient(input: {
     return;
   }
   if (input.protocol !== "kubernetes") throw Error("unsupported");
-  const config = path.resolve(resolveBridgeDataDir(), "access", "clients", input.leaseId + ".yaml");
-  if (!(await fs.promises.lstat(config)).isFile()) throw Error("missing");
+  const config = path.resolve(resolveBridgeDataDir(), "access", "clients", input.bindingId + ".yaml");
+  const info = await fs.promises.lstat(config);
+  if (
+    !info.isFile() ||
+    info.size > 1048576 ||
+    (info.mode & 0o077) !== 0 ||
+    createHash("sha256")
+      .update(await fs.promises.readFile(config))
+      .digest("hex") !== input.configHash
+  )
+    throw Error("invalid material");
   if (input.kind === "ide") {
-    await open("/usr/bin/open", ["-na", "Visual Studio Code", "--env", "KUBECONFIG=" + config, "--args", "--new-window"]);
+    await open("/usr/bin/open", ["-na", macApps.ide, "--env", "KUBECONFIG=" + config, "--args", "--new-window"]);
     return;
   }
   if (input.kind !== "terminal") throw Error("unsupported");
@@ -330,7 +495,7 @@ async function launchAccessClient(input: {
     flag: "wx",
   });
   try {
-    await open("/usr/bin/open", ["-a", "Terminal", cmd]);
+    await open("/usr/bin/open", ["-a", macApps.terminal, cmd]);
   } finally {
     setTimeout(() => void fs.promises.unlink(cmd).catch(() => undefined), 15000).unref();
   }

@@ -134,6 +134,7 @@ import { createRendererActionTraceExporter } from "./rendererActionTraceExporter
 import { registerRendererActionTraceIpc } from "./rendererActionTraceIpc.js";
 import {
   registerPrepackagedSkillsIpc,
+  isAccessWindow,
   registerRexynBridgeIpc,
   registerRexynBridgeSupervisorIpc,
   registerRexynShellIpc,
@@ -261,6 +262,7 @@ import {
 } from "./desktopRemoteUsageArmsTelemetry.js";
 import { resolveCanonicalWslTarget } from "./desktopWslTargetResolver.js";
 import {
+  isMainApplicationWindowWebContents,
   listRegisteredHostAgentProcessIds,
   setBrowserUseGuestWebContentsIdsProvider,
 } from "./resourceManagerWindow.js";
@@ -1929,7 +1931,7 @@ function resolveFocusedDesktopZoomLevel(): number {
 
 function getApplicationWindowsExcludingCuaIndicator(): BrowserWindow[] {
   return BrowserWindow.getAllWindows().filter(
-    (win) => !win.isDestroyed() && !windowsCuaOperationIndicator.ownsWindow(win),
+    (win) => !win.isDestroyed() && !isAccessWindow(win) && !windowsCuaOperationIndicator.ownsWindow(win),
   );
 }
 
@@ -2691,7 +2693,19 @@ app.whenReady().then(async () => {
     .start()
     .then((status) => logger.info("[rexyn-bridge] supervisor ready", status))
     .catch((error: unknown) => logger.warn("[rexyn-bridge] supervisor failed", error));
-  registerRexynBridgeIpc();
+  powerMonitor.on("suspend", () => {
+    void bridgeSupervisor.power("suspend");
+  });
+  powerMonitor.on("resume", () => {
+    void bridgeSupervisor.power("resume").then((ok) => {
+      if (!ok && bridgeSupervisor.status().running) void bridgeSupervisor.restart("wake-reconcile");
+    });
+  });
+  registerRexynBridgeIpc(
+    bridgeSupervisor,
+    isMainApplicationWindowWebContents,
+    join(import.meta.dirname, "../renderer/index.html"),
+  );
   // 预打包技能：随包发布、首启安装到 ~/.agents/skills，之后就是可卸载的普通技能。
   // 失败只记日志，不阻塞启动；设置页的「恢复预装技能」复用同一对路径。
   const prepackagedSkillsPaths = {

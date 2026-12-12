@@ -37,6 +37,7 @@ import {
   resolveRemoteCdnBaseUrls as resolveOrderedRemoteCdnBaseUrls,
   type ResolveRemoteCdnOptions,
 } from "./remoteCdn.js";
+import { resolveBridgeOrigin } from "./rexynBridgeSupervisor.js";
 import { getElectronAppPath, isElectronAppPackaged } from "./desktopElectronApp.js";
 import { bundledCuaDriverPath, ensureCuaDriverShim } from "./rexynCuaPermissions.js";
 
@@ -615,6 +616,10 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
   // 三层里有两层不写这个键，空对象无法覆盖 inheritedEnv，所以先无条件删掉继承值再按决策 spread 回去。
   // 少了这一行，production 包和 dev 的非法取值都会原样穿透到 Host。
   delete inheritedEnv[ZCODE_DYNAMIC_WORKFLOW_MODE_ENV];
+  // 受管控制通道的签名和执行器配置只交给 Bridge，不下发 Host、Agent 或外部命令。
+  for (const key of Object.keys(inheritedEnv)) {
+    if (key.toUpperCase().startsWith("REXYN_ACCESS_")) delete inheritedEnv[key];
+  }
 
   return {
     ...inheritedEnv,
@@ -635,8 +640,7 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
     ZCODE_DATA_BASE_DIR: dataBaseDir,
     // Local Desktop only: enables the typed RexynProjectCreate tool. Remote hosts
     // without a Bridge keep the tool unregistered instead of failing at call time.
-    REXYN_BRIDGE_URL:
-      rawInheritedEnv.REXYN_BRIDGE_URL?.trim() || "http://127.0.0.1:8787",
+    REXYN_BRIDGE_URL: resolveBridgeOrigin(rawInheritedEnv),
     // 显式注入编译期产品身份，保证主进程与 host 的身份语义一致；地址独立解析。
     // inheritedEnv 从 .env 通用变量补齐 ZCode/ZAI 链接，未覆盖时统一使用线上默认值。
     ZCODE_ENV,

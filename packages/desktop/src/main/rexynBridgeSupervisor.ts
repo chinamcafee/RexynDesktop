@@ -11,14 +11,19 @@
  * 2. 显式设置 `REXYN_BRIDGE_URL` 时进入 external 模式，只连接不托管，
  *    避免与用户自己在终端跑的实例抢端口。
  */
-import { randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 // 只向受管 Bridge 子进程单独传入，不写入渲染器或 Agent 的公共环境。
-export const accessDesktopKey = randomBytes(32).toString("hex");
+export function signAccessRequest(key: string, method: string, path: string, body = ""): string {
+  const prefix = "v1." + Date.now() + "." + randomBytes(16).toString("hex");
+  const hash = createHash("sha256").update(body).digest("hex");
+  const mac = createHmac("sha256", key).update([prefix, method, path, hash].join("\n")).digest("hex");
+  return prefix + "." + mac;
+}
 
 export type BridgeMode = "managed" | "external" | "disabled";
 
@@ -52,11 +57,17 @@ const MAX_RESTARTS = 5;
 const RESTART_WINDOW_MS = 60_000;
 
 export function resolveBridgeDataDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env["REXYN_BRIDGE_DATA_DIR"]?.trim() || join(homedir(), ".RexynDesktop", "bridge");
+  return (
+    env["REXYN_BRIDGE_DATA_DIR"]?.trim() || join(env["REXYN_HOME"]?.trim() || join(homedir(), ".RexynDesktop"), "bridge")
+  );
 }
 
+function bridgePort(env: NodeJS.ProcessEnv) {
+  const n = Number(env["REXYN_BRIDGE_PORT"]);
+  return Number.isSafeInteger(n) && n >= 1024 && n <= 65535 ? n : DEFAULT_PORT;
+}
 export function resolveBridgeOrigin(env: NodeJS.ProcessEnv = process.env): string {
-  return (env["REXYN_BRIDGE_URL"]?.trim() || `http://127.0.0.1:${DEFAULT_PORT}`).replace(/\/+$/, "");
+  return (env["REXYN_BRIDGE_URL"]?.trim() || `http://127.0.0.1:${bridgePort(env)}`).replace(/\/+$/, "");
 }
 
 export function resolveBridgeBinary(
@@ -98,6 +109,11 @@ export class RexynBridgeSupervisor {
   private lastError: string | undefined;
   private lastCheckedAt: number | undefined;
   private disposed = false;
+  private powerEpoch = 0;
+  private paused = false;
+  private restarting = false;
+  private desktopKey = "";
+  private owner: ChildProcess | null = null;
   private readonly mode: BridgeMode;
 
   constructor(private readonly options: SupervisorOptions = {}) {
@@ -140,13 +156,63 @@ export class RexynBridgeSupervisor {
 
   /** 供 IPC / Agent 调用：强制重启，用于二进制更新后立即生效。 */
   async restart(reason = "manual"): Promise<BridgeSupervisorStatus> {
-    if (this.mode !== "managed") return this.status();
+    if (this.mode !== "managed" || this.disposed || this.restarting) return this.status();
     this.log(`restart: ${reason}`);
     // 必须先等旧进程真正退出再拉起，否则新进程会撞 address already in use。
+    this.restarting = true;
+    try {
+      await this.killChildAndWait();
+      this.refreshBinary();
+      if (!this.disposed) this.spawnBridge(reason);
+      return this.status();
+    } finally {
+      this.restarting = false;
+    }
+  }
+
+  sign(method: string, path: string, body?: string): string | null {
+    if (
+      this.disposed ||
+      !this.child ||
+      this.child !== this.owner ||
+      this.child.exitCode !== null ||
+      this.child.signalCode !== null ||
+      !this.desktopKey
+    )
+      return null;
+    return signAccessRequest(this.desktopKey, method, path, body);
+  }
+
+  async power(action: "suspend" | "resume"): Promise<boolean> {
+    const epoch = ++this.powerEpoch;
+    this.paused = true;
+    const path = "/api/v2/access/power";
+    const token = readBridgeToken(this.dataDir);
+    const body = JSON.stringify({ requestId: randomUUID(), epoch, action });
+    const proof = this.sign("POST", path, body);
+    try {
+      if (!proof || !token) return false;
+      const response = await fetch(this.origin + path, {
+        method: "POST",
+        redirect: "error",
+        headers: { "X-Rexyn-Local-Token": token, "X-Rexyn-Access": proof, "Content-Type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(2500),
+      });
+      await response.body?.cancel();
+      return response.ok;
+    } catch {
+      return false;
+    } finally {
+      if (action === "resume" && this.powerEpoch === epoch) this.paused = false;
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    this.disposed = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
     await this.killChildAndWait();
-    this.refreshBinary();
-    this.spawnBridge(reason);
-    return this.status();
   }
 
   dispose(): void {
@@ -157,11 +223,19 @@ export class RexynBridgeSupervisor {
   }
 
   private async tick(): Promise<void> {
-    if (this.disposed || this.mode !== "managed") return;
+    if (this.disposed || this.paused || this.restarting || this.mode !== "managed") return;
     this.lastCheckedAt = Date.now();
     if (this.child) {
-      const token=readBridgeToken(this.dataDir);
-      if(token) void fetch(this.origin+"/api/v2/access/capabilities",{redirect:"error",signal:AbortSignal.timeout(3000),headers:{"X-Rexyn-Local-Token":token,"X-Rexyn-Access":accessDesktopKey}}).then(res=>res.body?.cancel()).catch(()=>undefined);
+      const token = readBridgeToken(this.dataDir);
+      const proof = this.sign("GET", "/api/v2/access/capabilities");
+      if (token && proof)
+        void fetch(this.origin + "/api/v2/access/capabilities", {
+          redirect: "error",
+          signal: AbortSignal.timeout(3000),
+          headers: { "X-Rexyn-Local-Token": token, "X-Rexyn-Access": proof },
+        })
+          .then((res) => res.body?.cancel())
+          .catch(() => undefined);
     }
     // 二进制可能在应用启动之后才构建出来：一旦出现就解除熔断并立即拉起。
     if (!this.binary) {
@@ -232,6 +306,8 @@ export class RexynBridgeSupervisor {
   }
 
   private spawnBridge(reason: string): void {
+    if (this.disposed || this.child) return;
+    this.desktopKey = randomBytes(32).toString("hex");
     this.refreshBinary();
     const binary = this.binary;
     if (!binary) return;
@@ -241,23 +317,23 @@ export class RexynBridgeSupervisor {
       // data-dir 建不出来时仍然尝试启动，由 Bridge 自己报错。
     }
     const logFd = this.openLogFd();
-    this.log(`spawn(${reason}) ${binary} -addr 127.0.0.1:${DEFAULT_PORT}`);
-    const child = spawn(
-      binary,
-      ["-addr", `127.0.0.1:${DEFAULT_PORT}`, "-data-dir", this.dataDir],
-      {
-        cwd: join(binary, ".."),
-        env: { ...this.env, REXYN_BRIDGE_DATA_DIR: this.dataDir, REXYN_ACCESS_DESKTOP_KEY: accessDesktopKey },
-        stdio: logFd === null ? "ignore" : ["ignore", logFd, logFd],
-      },
-    );
+    this.log(`spawn(${reason}) ${binary} -addr 127.0.0.1:${bridgePort(this.env)}`);
+    const child = spawn(binary, ["-addr", `127.0.0.1:${bridgePort(this.env)}`, "-data-dir", this.dataDir], {
+      cwd: join(binary, ".."),
+      env: { ...this.env, REXYN_BRIDGE_DATA_DIR: this.dataDir, REXYN_ACCESS_DESKTOP_KEY: this.desktopKey },
+      stdio: logFd === null ? "ignore" : ["ignore", logFd, logFd],
+    });
+    if (logFd !== null) closeSync(logFd);
+    this.owner = child;
     child.once("error", (error) => {
+      if (this.owner !== child) return;
       this.lastError = error.message;
       this.log(`启动失败: ${error.message}`);
       this.child = null;
     });
     child.once("exit", (code) => {
-      if (this.child === child) this.child = null;
+      if (this.child !== child) return;
+      this.child = null;
       if (!this.disposed && this.mode === "managed") {
         this.log(`exit code=${code}`);
         this.scheduleRestart("exit");
@@ -279,7 +355,7 @@ export class RexynBridgeSupervisor {
   private killChild(): void {
     const child = this.child;
     this.child = null;
-    if (!child || child.exitCode !== null) return;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
     // 主动停止不再触发 scheduleRestart；否则退出事件会被当成崩溃再拉起一次。
     child.removeAllListeners("exit");
     try {
@@ -293,17 +369,16 @@ export class RexynBridgeSupervisor {
   private async killChildAndWait(): Promise<void> {
     const child = this.child;
     this.child = null;
-    if (!child || child.exitCode !== null) return;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    // 原实现注册等待后又移除了监听，正常退出也会耗尽超时。
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-    child.removeAllListeners("exit");
-    child.once("exit", () => undefined);
     try {
       child.kill("SIGTERM");
     } catch {
       return;
     }
     const graceful = await this.waitFor(exited, 3000);
-    if (!graceful && child.exitCode === null) {
+    if (!graceful && child.exitCode === null && child.signalCode === null) {
       try {
         child.kill("SIGKILL");
       } catch {
@@ -332,6 +407,7 @@ export class RexynBridgeSupervisor {
         headers: token ? { "X-Rexyn-Local-Token": token } : {},
         signal: controller.signal,
       });
+      await response.body?.cancel();
       return response.ok;
     } catch {
       return false;
