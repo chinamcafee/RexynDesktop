@@ -1845,7 +1845,7 @@ Tool Agent Trace 统一在单调用 Executor 外层建立，handler 不单独埋
   background task 语义。
 
 对应执行 Trace 主规范见
-[`../../../../../docs/trace/cli-agent-telemetry.md`](../../../../../docs/trace/cli-agent-telemetry.md)。
+[`docs/trace/cli-agent-telemetry.md`](../../../../../../docs/trace/cli-agent-telemetry.md)。
 
 ### 8. I/O Adapter 与跨平台边界
 
@@ -2140,7 +2140,7 @@ history。重点检查：
 
 官方 CUA 的子 Agent 限制不是 prompt 约束，而是 provider-visible surface 与 producer
 execution backstop 的双层 tool 边界。实现细节和稳定错误见
-[`docs/cua/2026-08-18-subagent-computer-use-unavailable-spec.md`](../../../../../docs/cua/2026-08-18-subagent-computer-use-unavailable-spec.md)。
+[`docs/cua/2026-08-18-subagent-computer-use-unavailable-spec.md`](../../../../../../docs/cua/2026-08-18-subagent-computer-use-unavailable-spec.md)。
 
 - Core 必须使用 `computeOfficialCuaServerNames` 的 authority 结果，不得按 server/tool 字符串匹配。
 - wildcard child 过滤 borrowed MCP snapshot；explicit CUA server/tool/selector/Skill 在模型请求前失败。
