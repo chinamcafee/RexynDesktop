@@ -58,7 +58,6 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
 
       .about-window {
         width: 100%;
-        max-width: 256px;
         height: 280px;
         display: grid;
         place-items: stretch;
@@ -82,8 +81,6 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
 
       .content {
         width: 100%;
-        max-width: 222px;
-        margin: 0 auto;
         flex: 1;
         min-height: 0;
       }
@@ -109,6 +106,7 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
 
       .title {
         margin: 20px 0 0;
+        overflow-wrap: anywhere;
         font-size: 13.5px;
         line-height: 1.18;
         font-weight: 700;

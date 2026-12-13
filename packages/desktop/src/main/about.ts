@@ -54,9 +54,8 @@ interface AboutSnapshotOptions {
 }
 
 const ABOUT_APPLICATION_NAME = "RexynDesktop";
-// 自定义 About 内容本体是 256x280；原生窗口如果同尺寸会让内容贴满透明窗口边界。
-// 这里给 BrowserWindow 额外留出背景呼吸空间，避免正式 About 看起来比 demo 更局促。
-const ABOUT_WINDOW_WIDTH = 256;
+// 原窗口只有 222px 正文宽度，快照日期会单独换行。为中英文版本标签和时间戳留足一行。
+const ABOUT_WINDOW_WIDTH = 336;
 const ABOUT_WINDOW_HEIGHT = 312;
 // 关于窗口只内置中英；其它界面语言用英文（以前回退 DEFAULT_LOCALE 会显示中文）。
 const ABOUT_MESSAGES: Record<

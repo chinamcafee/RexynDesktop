@@ -16,6 +16,7 @@
 - 输入主版本必须和编译产物匹配。非法时刻、重复快照或过期主版本应报错。构建元数据保留编译时的 `buildTime` 与 `buildCommitId`。包内 `out/metadata/build-meta.json` 增加 `packagedAt` 与 `productVersion`，`appVersion` 为安装包版本，与包内 `package.json` 及 `app.getVersion()` 相同。生成过程不改编译目录或源码包版本。主进程与渲染器的 `ZCODE_VERSION`、远端资源版本和 `minCompatibleVersion` 保持原值。
 - 生产、Preview、测试后端共用该规则，保留各自的产品名、架构、扩展名与 `_TEST`。同一分钟内可同号，独立打包目录用 `ZCODE_DESKTOP_DIST_DIR` 隔离。提交号与 SHA-256 用于复核。快照标识不授予分发权限，不更改更新通道。自动更新策略与手工安装分别验收。
 - 安装身份不随日期变化。正式包沿用 `com.rexynops.desktop`，Preview 包沿用 `com.rexynops.desktop.preview`。Windows 打包态按对应 appId 取 AUMID，开发态目前固定为 `com.rexynops.desktop`，与正式包同值。
+- 「关于」在应用名下方用一行显示版本标签及完整快照号，窗口和内容区域使用同一个可用宽度。正常三段主版本不能把日期断到下一行，异常长的版本允许换行，不截断。
 - 验收覆盖北京时间跨日及前导零、复用相同编译产物再次打包、多平台命名、包内两份版本、签名、升级和「关于」。不修改已签名的历史应用。
 
 ## 桌面 stdio Agent 字节码试验
