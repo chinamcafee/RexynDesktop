@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import process from "node:process";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createInstallerMetadata, getBuildMetadata } from "./build-metadata.mjs";
 import { collectRuntimeModuleClosureEntries } from "./runtime-dependency-closure.mjs";
 import { resolveDesktopProductIdentity } from "./desktop-product-identity.mjs";
 import {
@@ -418,7 +419,7 @@ function run(command, args, envPatch = {}) {
   });
 }
 
-function findBuiltArtifact(os, arch) {
+function findBuiltArtifact(os, arch, version) {
   const distRoot = desktopDistRoot;
   const extensions = artifactExtensionsByOs[os] ?? [];
   const candidates = [];
@@ -426,7 +427,7 @@ function findBuiltArtifact(os, arch) {
   const archHints = artifactArchHintsByArch[arch] ?? [arch];
 
   for (const entry of readdirSync(distRoot, { withFileTypes: true })) {
-    if (!entry.isFile()) {
+    if (!entry.isFile() || !entry.name.includes(`-${version}-${os}-`)) {
       continue;
     }
 
@@ -448,7 +449,7 @@ function findBuiltArtifact(os, arch) {
   }
 
   if (candidates.length === 0) {
-    throw new Error(`未找到 ${os}/${arch} 的打包产物文件，无法执行体积审计`);
+    throw new Error(`未找到 ${version} ${os}/${arch} 的打包产物文件，无法执行体积审计`);
   }
 
   candidates.sort((left, right) => right.mtimeMs - left.mtimeMs);
@@ -678,10 +679,22 @@ function resolveAppAsarPath(os, arch) {
   throw new Error(`不支持的目标操作系统: ${os}`);
 }
 
-function verifyPackagedRuntimeDependencies(os, arch) {
+function verifyPackagedRuntimeDependencies(os, arch, expected) {
   const appAsarPath = resolveAppAsarPath(os, arch);
   if (!existsSync(appAsarPath)) {
     throw new Error(`打包产物缺少 app.asar: ${appAsarPath}`);
+  }
+
+  const { extractFile } = requireFromBundle("@electron/asar");
+  const readJson = (file) => JSON.parse(extractFile(appAsarPath, file).toString("utf8"));
+  const packaged = readJson("out/metadata/build-meta.json");
+  if (
+    readJson("package.json").version !== expected.appVersion ||
+    packaged.appVersion !== expected.appVersion ||
+    packaged.productVersion !== expected.productVersion ||
+    packaged.packagedAt !== expected.packagedAt
+  ) {
+    throw new Error(`安装包版本与本次快照 ${expected.appVersion} 不一致: ${appAsarPath}`);
   }
 
   // pnpm hoisted 依赖布局下，electron-builder 可能把运行时代码本体装进 app.asar，
@@ -775,6 +788,9 @@ async function main() {
     run(pnpmCommand, ["build"], buildEnv);
   }
 
+  // 复用 out 重打包时也取新时刻，下载重试跨分钟则共享同一批版本。
+  const installer = createInstallerMetadata(getBuildMetadata());
+  electronBuilderEnv.REXYN_DESKTOP_PACKAGED_AT = installer.packagedAt;
   await runTimedAsync("bundle:electron-builder", () =>
     runElectronBuilderWithRetry(buildArgs, electronBuilderEnv),
   );
@@ -782,10 +798,10 @@ async function main() {
   await stampMacosUpdateManifests({ outputDir: desktopDistRoot, platform: os });
 
   runTimedSync("bundle:verify-runtime-dependencies", () =>
-    verifyPackagedRuntimeDependencies(os, arch),
+    verifyPackagedRuntimeDependencies(os, arch, installer),
   );
 
-  const artifactPath = findBuiltArtifact(os, arch);
+  const artifactPath = findBuiltArtifact(os, arch, installer.appVersion);
   runTimedSync("bundle:audit-bundle-size", () =>
     run(process.execPath, [
       resolve(desktopRoot, "scripts", "audit-bundle-size.mjs"),

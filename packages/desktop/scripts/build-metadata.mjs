@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { valid } from "semver";
 
 const require = createRequire(import.meta.url);
 const moduleDir = import.meta.dirname;
@@ -107,7 +108,8 @@ export function readBuildMetadata() {
     return {
       ...metadata,
       minCompatibleVersion:
-        typeof metadata.minCompatibleVersion === "string" && metadata.minCompatibleVersion.length > 0
+        typeof metadata.minCompatibleVersion === "string" &&
+        metadata.minCompatibleVersion.length > 0
           ? normalizeVersion(metadata.minCompatibleVersion)
           : normalizeVersion(metadata.appVersion),
     };
@@ -118,6 +120,48 @@ export function readBuildMetadata() {
 
 export function getBuildMetadata() {
   return readBuildMetadata() ?? collectBuildMetadata();
+}
+
+const snapshotClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Shanghai",
+  calendar: "gregory",
+  numberingSystem: "latn",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+// 来源版本仍用来定位同版本的远端资产。只给安装包加快照，避免远端协议误判为旧版。
+export function createInstallerMetadata(
+  build,
+  packagedAt = new Date().toISOString(),
+  productVersion = normalizeVersion(readJson(resolve(workspaceDir, "package.json")).version),
+) {
+  if (!valid(productVersion) || /SNAPSHOT|\+/i.test(productVersion)) {
+    throw new Error(`无效的安装包主版本: ${productVersion}`);
+  }
+  if (build.appVersion !== productVersion) {
+    throw new Error(
+      `编译版本 ${build.appVersion} 与主版本 ${productVersion} 不一致，请重新编译桌面端`,
+    );
+  }
+  const instant = new Date(packagedAt);
+  if (!Number.isFinite(instant.valueOf()) || instant.toISOString() !== packagedAt) {
+    throw new Error("打包时间必须是完整的 UTC ISO 时间");
+  }
+  const parts = Object.fromEntries(
+    snapshotClock.formatToParts(instant).map(({ type, value }) => [type, value]),
+  );
+  const stamp = parts.year + parts.month + parts.day + parts.hour + parts.minute;
+  return {
+    ...build,
+    productVersion,
+    packagedAt,
+    appVersion: `${productVersion}-SNAPSHOT-${stamp}`,
+  };
 }
 
 export function writeBuildMetadata() {

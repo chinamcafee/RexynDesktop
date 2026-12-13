@@ -143,6 +143,7 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
   `CGRequestScreenCaptureAccess()`）。**不要用 `desktopCapturer.getSources` 当作授权请求**——
   它只枚举源，不会把 app 写进「录屏与系统录音」列表，用户点了不会有任何反应。
   助手由主进程 spawn，责任链归属 RexynDesktop，登记的就是主 app。
+- **安装包版本**遵循[桌面打包规格](docs/electron/desktop-bundle.md)。每次打包用 `<主版本>-SNAPSHOT-YYYYMMDDHHmm`，日期与 24 小时制时分取北京时间。核对文件名、包内版本和「关于」，同批制品同号。主版本来自根 `package.json`，禁止把打包时间写入远端制品版本。
 - **本地打包必须用固定签名证书**：先跑 `scripts/rexyn-cua/setup-signing-cert.sh`
   （生成 `Rexyn Local Development` 自签名证书）。ad-hoc 签名的指定需求是 cdhash，
   每打包一次就变，已授予的辅助功能 / 屏幕录制会立刻失效，且列表里残留「已开」的假记录。

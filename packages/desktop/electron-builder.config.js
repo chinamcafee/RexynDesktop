@@ -1,7 +1,7 @@
 /* eslint-disable max-lines -- Electron Builder config keeps related packaging hooks together so build order stays explicit. */
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -10,7 +10,7 @@ import { runCommand, runCommandAndReadStdout } from "../../scripts/spawn-command
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
 import { noticesFileName, stageElectronNotices } from "../../scripts/third-party-notices.mjs";
 import { resolveNativeSearchReleasePlan } from "../../scripts/native-search-tools-config.mjs";
-import { getBuildMetadata } from "./scripts/build-metadata.mjs";
+import { createInstallerMetadata, getBuildMetadata } from "./scripts/build-metadata.mjs";
 import { collectRuntimeModuleClosureEntries } from "./scripts/runtime-dependency-closure.mjs";
 import {
   preparePackagedPtyHelper,
@@ -54,7 +54,10 @@ import {
   restoreNsisInstallSectionFileSync,
 } from "./scripts/patch-nsis-install-section.mjs";
 
-const buildMetadata = getBuildMetadata();
+const installerMetadata = createInstallerMetadata(
+  getBuildMetadata(),
+  process.env.REXYN_DESKTOP_PACKAGED_AT,
+);
 const targetPlatform = getTargetPlatform();
 // 修复原因：Windows Chrome 导入入口已暂时隐藏，默认安装包不应继续携带、签名或校验原生 helper。
 // 代码和完整供应链保留在显式 opt-in 后，便于未来恢复而不影响当前发布流程。
@@ -89,6 +92,7 @@ const runtimeModuleLookupRoots = [
   resolve(workspaceRoot, "node_modules", ".pnpm", "node_modules"),
 ];
 const desktopDistDir = process.env.ZCODE_DESKTOP_DIST_DIR || "dist";
+const installerMetadataDir = resolve(desktopPackageRoot, desktopDistDir, ".rexyn-metadata");
 const bundledCuaHelperSource = resolve(
   desktopPackageRoot,
   "bundled-cua-helper",
@@ -837,7 +841,7 @@ export default {
   // Linux deb 打包（fpm）会校验 package metadata 中的 homepage、author.email、maintainer。
   // CI 环境下若这些字段缺失会在产物阶段直接失败。这里统一在构建配置补齐，避免依赖外部注入。
   extraMetadata: {
-    version: buildMetadata.appVersion,
+    version: installerMetadata.appVersion,
     zcodeProductFlavor: desktopProductIdentity.flavor,
     homepage: "https://zcode.z.ai",
     author: {
@@ -872,6 +876,9 @@ export default {
   },
   files: [
     "out/**/*",
+    // 同一份编译输出可以由各架构并行打包。仅替换包内副本，不能覆盖共享 out 的协议版本。
+    "!out/metadata/build-meta.json",
+    { from: installerMetadataDir, to: "out/metadata", filter: ["build-meta.json"] },
     "package.json",
     // app.asar 会把桌面端运行时 node_modules 一并打进去，依赖包自带的 .map / README
     // 默认也会原样进入安装包。这里统一在主包层做一次裁剪，只移除非运行时文件，LICENSE 继续保留。
@@ -888,6 +895,12 @@ export default {
     `node_modules/node-pty/prebuilds/${targetPlatform.key}/**`,
   ],
   beforePack: async (context) => {
+    await mkdir(installerMetadataDir, { recursive: true });
+    await writeFile(
+      join(installerMetadataDir, "build-meta.json"),
+      `${JSON.stringify(installerMetadata, null, 2)}\n`,
+    );
+    console.log(`[builder] installer version=${installerMetadata.appVersion}`);
     // 每次打包都重新编译 Bridge，保证安装包里的后端与源码同版本。
     // 放在 beforePack 而不是 npm prepare：直接跑 electron-builder 时也能覆盖到。
     runTimedSync("beforePack:buildRexynBridge", () => buildRexynBridge());

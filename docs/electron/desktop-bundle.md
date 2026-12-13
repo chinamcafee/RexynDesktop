@@ -2,6 +2,22 @@
 
 `pnpm bundle:desktop` 现在支持通过参数指定目标操作系统和 CPU 架构，用来驱动不同平台的桌面端打包。
 
+## RexynDesktop 安装包版本
+
+打包版本固定为 `<产品主版本>-SNAPSHOT-YYYYMMDDHHmm`。例如北京时间 2026 年 12 月 13 日 00 时 07 分生成 `4.0.0-SNAPSHOT-202612130007`。使用 `Asia/Shanghai`、公历和 24 小时制，时间不受执行机时区、语言或 12 小时偏好影响。
+
+```text
+根 package.json → 编译元数据 → 主进程、渲染器、远端协议和制品版本
+                       ↓
+打包起始时刻 → 安装包元数据 → electron-builder → 应用版本、文件名、更新清单和「关于」
+```
+
+- `scripts/build-metadata.mjs` 统一组合产品主版本与时间。`scripts/bundle.mjs` 在第一次调用构建器前冻结 UTC 时刻，镜像切换和下载重试沿用该值。直接运行 electron-builder 时由配置在加载时取一次时间。单独执行 `--skip-build` 重新打包也取新时间。
+- 输入主版本必须和编译产物匹配。非法时刻、重复快照或过期主版本应报错。构建元数据保留编译时的 `buildTime` 与 `buildCommitId`。包内 `out/metadata/build-meta.json` 增加 `packagedAt` 与 `productVersion`，`appVersion` 为安装包版本，与包内 `package.json` 及 `app.getVersion()` 相同。生成过程不改编译目录或源码包版本。主进程与渲染器的 `ZCODE_VERSION`、远端资源版本和 `minCompatibleVersion` 保持原值。
+- 生产、Preview、测试后端共用该规则，保留各自的产品名、架构、扩展名与 `_TEST`。同一分钟内可同号，独立打包目录用 `ZCODE_DESKTOP_DIST_DIR` 隔离。提交号与 SHA-256 用于复核。快照标识不授予分发权限，不更改更新通道。自动更新策略与手工安装分别验收。
+- 安装身份不随日期变化。正式包沿用 `com.rexynops.desktop`，Preview 包沿用 `com.rexynops.desktop.preview`。Windows 打包态按对应 appId 取 AUMID，开发态目前固定为 `com.rexynops.desktop`，与正式包同值。
+- 验收覆盖北京时间跨日及前导零、复用相同编译产物再次打包、多平台命名、包内两份版本、签名、升级和「关于」。不修改已签名的历史应用。
+
 ## 桌面 stdio Agent 字节码试验
 
 `pnpm dev:desktop:bytecode` 复用普通 Dev 的完整构建，然后用当前安装的 Electron
