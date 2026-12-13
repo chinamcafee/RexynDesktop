@@ -75,7 +75,7 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
           {intl.formatMessage({ id: "workspace.openPluginsSettings" })}
         </Button>
       ) : null}
-      {/* 工作台：任务主线（项目/部署/运维/能力台），排在能力入口之前。 */}
+      {/* 工作台按项目、部署、运维分区，设备管理单独从 RexynOps 进入。 */}
       {!props.isWebRemoteControl && props.onOpenRexynWorkbench ? (
         <Button
           variant="ghost"

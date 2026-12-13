@@ -991,7 +991,7 @@ export function App({
     preserveNextSettingsExit();
     setWorkspaceMainView("vault");
   }, [preserveNextSettingsExit]);
-  // 工作台是一级主线：项目/部署/运维/能力台；能力台暂由旧的 RexynOps 面板承接。
+  // 项目、部署和运维共用工作台，设备管理从 RexynOps 打开。
   const handleOpenRexynWorkbench = useCallback(() => {
     preserveNextSettingsExit();
     setWorkspaceMainView("workbench");
@@ -1194,15 +1194,14 @@ export function App({
   /**
    * 独立会话：本地 Demo 与一次性验证。
    *
-   * 它不是"第三种项目"：只是不写归属的会话。产物默认未归属，之后可以在
-   * 凭据保险箱或资源清单里收编到项目。
+   * 独立会话不自动绑定项目。凭据归属在保险箱单独核对。
    */
   const handleStartRexynScratch = useCallback(() => {
     setActiveRexynProjectId("");
     setPendingRexynTemplate("");
     setActiveRexynProjectWorkspace("");
     handleStartRexynVibe(
-      "这是一个独立会话（scratch）：不创建部署项目、不采购云资源。用本机或已有机器做一次性验证或本地 Demo，产物默认未归属，之后可以收编到项目。先问我这次要验证什么，再用选项卡片确认范围。",
+      "这是一个独立会话（scratch），不创建部署项目、不采购云资源。用本机或已有机器做一次性验证或本地 Demo，不自动绑定项目。先问我这次要验证什么，再用选项卡片确认范围。",
       undefined,
       "ops",
       undefined,

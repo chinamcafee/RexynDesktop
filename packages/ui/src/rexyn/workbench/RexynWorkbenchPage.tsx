@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import {
   Activity,
   ArrowLeft,
-  Blocks,
   FolderKanban,
   KeyRound,
   Plus,
@@ -19,7 +18,6 @@ import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "../ui.js";
 import { CreateEnvironmentDialog } from "./WorkbenchDialogs.js";
 import { RexynDeployWizard } from "./RexynDeployWizard.js";
 import { AskDock } from "./cards.js";
-import { CapabilityConsole } from "./CapabilityConsole.js";
 import { ProjectCapabilitiesPanel } from "./ProjectCapabilitiesPanel.js";
 import { PendingDeployments, useWorkspaceAsk } from "./WorkspaceLinks.js";
 import { ProjectDashboardPanel } from "./ProjectDashboardPanel.js";
@@ -32,15 +30,8 @@ import { ProjectOpsPanel } from "./ProjectOpsPanel.js";
 import { ProjectRelayPanel } from "./ProjectRelayPanel.js";
 import { ProjectTeamPanel } from "./ProjectTeamPanel.js";
 
-/**
- * 工作台：项目 / 部署 / 运维 / 能力台四个分区。
- *
- * 这一层存在的理由是「任务阶段」而不是「功能目录」：用户先看项目，再看这次
- * 部署有没有跑完，然后才是零散的能力。P0 只交付骨架与空态，真实的计划、审批
- * 与运行时间线在 P1 填充，所以这里不做任何假数据。
- */
-
-type WorkbenchSection = "projects" | "deploys" | "ops" | "capabilities";
+/** 工作台按项目、部署、运维组织，设备管理沿用侧栏的 RexynOps 入口。 */
+type WorkbenchSection = "projects" | "deploys" | "ops";
 
 interface DomainProject {
   id: string;
@@ -95,13 +86,10 @@ interface DomainApproval {
   summary?: { costCents?: number; currency?: string; resources?: string[] };
 }
 
-/** 桌面端的本地操作员身份；服务端用它记 owner 与审批人。 */
-
-const SECTIONS: { id: WorkbenchSection; label: string; icon: typeof FolderKanban; hint: string }[] = [
-  { id: "projects", label: "项目", icon: FolderKanban, hint: "按应用组织环境、资源与凭据" },
-  { id: "deploys", label: "部署", icon: Rocket, hint: "待审批、进行中与历史运行" },
-  { id: "ops", label: "运维", icon: Activity, hint: "健康、事件、成本与漂移" },
-  { id: "capabilities", label: "账号与设备", icon: Blocks, hint: "云账号、机器池与未归属资源" },
+const SECTIONS: { id: WorkbenchSection; label: string; icon: typeof FolderKanban }[] = [
+  { id: "projects", label: "项目", icon: FolderKanban },
+  { id: "deploys", label: "部署", icon: Rocket },
+  { id: "ops", label: "运维", icon: Activity },
 ];
 
 const RUN_STATE: Record<string, { label: string; className: string }> = {
@@ -115,7 +103,7 @@ const RUN_STATE: Record<string, { label: string; className: string }> = {
 };
 
 export function RexynWorkbenchPage(props: {
-  onOpenCapabilities: () => void;
+  onOpenDevices: () => void;
   onStartAccessVibe?: import("@/rexyn/access/rexynAccessStore.js").StartAccessVibe;
   onOpenVault: () => void;
   /** 打开 Vibe 会话：所有"需要值"的地方都从这里进入对话，而不是弹表单。 */
@@ -229,12 +217,7 @@ export function RexynWorkbenchPage(props: {
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4 px-6 py-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-foreground">工作台</h1>
-          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-foreground-subtle">
-            以「项目 → 环境 → 计划 → 运行」为主线：先决定部署成什么形态，再审批、执行、验收；能力台只是旁路。
-          </p>
-        </div>
+        <h1 className="text-ui-xl font-semibold text-foreground">工作台</h1>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button type="button" variant="ghost" size="sm" onClick={() => void reload()}>
             <RefreshCw className="size-3.5" />
@@ -256,7 +239,7 @@ export function RexynWorkbenchPage(props: {
         </div>
       </header>
 
-      <nav className="flex flex-wrap gap-1 rounded-lg border border-border bg-surface p-1">
+      <nav aria-label="工作台分区" className="flex flex-wrap gap-1 rounded-lg border border-border bg-surface p-1">
         {SECTIONS.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
@@ -349,18 +332,8 @@ export function RexynWorkbenchPage(props: {
       {!loading && section === "ops" ? (
         <>
           <AccessRecoveryPanel />
-          <OpsSection onOpenCapabilities={props.onOpenCapabilities} />
+          <OpsSection onOpenDevices={props.onOpenDevices} />
         </>
-      ) : null}
-      {!loading && section === "capabilities" ? (
-        <div className="space-y-3">
-          <CapabilityConsole
-            projects={projects.map((project) => ({ id: project.id, name: project.name }))}
-            onOpenExisting={props.onOpenCapabilities}
-            onOpenVault={props.onOpenVault}
-            onAsk={props.onStartVibe}
-          />
-        </div>
       ) : null}
 
       <RexynDeployWizard
@@ -761,9 +734,9 @@ function DeploysSection(props: {
   );
 }
 
-function OpsSection(props: { onOpenCapabilities: () => void }): ReactElement {
+function OpsSection(props: { onOpenDevices: () => void }): ReactElement {
   return (
-    <Panel title="运维" description="健康、事件、成本与漂移在 P3 接入；现在先在能力台查看已有的集群与机器面板。">
+    <Panel title="运维" description="在项目详情中查看环境运维，在 RexynOps 中管理云账号和机器。">
       <div className="grid gap-2 md:grid-cols-3">
         {[
           { title: "健康", hint: "逐环境汇总探活与证书到期" },
@@ -781,9 +754,9 @@ function OpsSection(props: { onOpenCapabilities: () => void }): ReactElement {
         ))}
       </div>
       <div className="mt-3">
-        <Button type="button" variant="outline" size="sm" onClick={props.onOpenCapabilities}>
+        <Button type="button" variant="outline" size="sm" onClick={props.onOpenDevices}>
           <Server className="size-3.5" />
-          打开现有集群与机器面板
+          打开 RexynOps
         </Button>
       </div>
     </Panel>

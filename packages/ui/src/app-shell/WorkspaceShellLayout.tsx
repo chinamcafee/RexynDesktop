@@ -3013,7 +3013,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                           <main className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-gutter:stable]">
                             <RexynWorkbenchPage
                               onStartAccessVibe={onStartAccessVibe}
-                              onOpenCapabilities={handleOpenRexynOps}
+                              onOpenDevices={handleOpenRexynOps}
                               onOpenVault={handleOpenRexynVault}
                               onCreateDeployment={onOpenCreateRexynProject}
                               onStartVibe={(prompt, id) =>

@@ -227,7 +227,7 @@ export function ProjectCapabilitiesPanel(props: {
 
       <Section
         title="机器"
-        description="只显示归属到本项目的 SSH 目标；机器池里的其它机器在「账号与设备」里。"
+        description="本项目的 SSH 目标。全部机器见侧栏「RexynOps」→「机器池」。"
         actions={
           <div className="flex flex-wrap gap-2">
             <ProjectMachineLink projectId={props.projectId} projectName={props.projectName} environments={view.environments} refresh={load}/>

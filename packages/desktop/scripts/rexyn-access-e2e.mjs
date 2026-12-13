@@ -131,7 +131,7 @@ function Cards(){
  return <div className="max-w-2xl mb-4"><Render key={payload.chat+payload.call} toolCallNode={tree} accessChatId={payload.chat} workspacePath="/isolated"/></div>;
 }
 const fixtureEntry={originKind:"project",originId:"demo",relPath:"kube.yaml"};
-createRoot(document.getElementById("root")).render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="bg-background text-foreground min-h-screen p-5"><AccessInbox/><Cards/>{location.search==="?workbench"?<><KubeconfigActionButtons entry={fixtureEntry} vaultRoot="/synthetic"/><Impact/><RexynWorkbenchPage onOpenCapabilities={()=>{}} onOpenVault={()=>{}} onStartAccessVibe={startAccess}/></>:location.search?<Matrix/>:<ProjectAccessPanel projectId="demo" onStartAccessVibe={startAccess} environments={[{id:"preview",name:"预发布"},{id:"empty",name:"空环境"}]}/>}</div></ZCodeIntlProvider>);
+createRoot(document.getElementById("root")).render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="bg-background text-foreground min-h-screen p-5"><AccessInbox/><Cards/>{location.search==="?workbench"?<><KubeconfigActionButtons entry={fixtureEntry} vaultRoot="/synthetic"/><Impact/><RexynWorkbenchPage onOpenDevices={()=>{}} onCreateDeployment={()=>{}} onOpenVault={()=>{}} onStartAccessVibe={startAccess}/></>:location.search?<Matrix/>:<ProjectAccessPanel projectId="demo" onStartAccessVibe={startAccess} environments={[{id:"preview",name:"预发布"},{id:"empty",name:"空环境"}]}/>}</div></ZCodeIntlProvider>);
  `,
   );
   await writeFile(

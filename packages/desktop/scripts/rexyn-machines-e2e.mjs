@@ -52,7 +52,9 @@ try {
  window.scenario="standard";
  window.probes=0;
  window.reads=0;
+ window.detachedRequests=[];
  window.rexyn={request:async q=>{
+  if (["/api/v2/capabilities","/api/v2/inventory"].some(base=>q.path===base||q.path.startsWith(base+"/")||q.path.startsWith(base+"?")))window.detachedRequests.push(q.path);
   if(window.scenario==="workspace" || window.scenario==="diagnose"){
    const scope={deploymentId:"old",projectId:"p",environmentId:"e"};
    const project={id:"p",name:"示例服务",ownerId:"operator",visibility:"private",kind:"standard",createdAt:"2026-12-01T00:00:00Z"};
@@ -140,7 +142,7 @@ try {
  window.workbench=async mode=>{
   const {RexynWorkbenchPage}=await import("@/rexyn/workbench/RexynWorkbenchPage");
   window.scenario=mode;
-  root.render(wrap(<RexynWorkbenchPage key={mode} onOpenCapabilities={()=>{}} onOpenVault={()=>{}}
+  root.render(wrap(<RexynWorkbenchPage key={mode} onOpenDevices={()=>window.deviceOpens=(window.deviceOpens||0)+1} onOpenVault={()=>{}}
    onStartVibe={(prompt,id)=>window.asked={prompt,id}} onCreateDeployment={()=>window.createCount=(window.createCount||0)+1}/>));
  };
  root.render(wrap(<RexynMachinesPanel/>));
@@ -283,6 +285,27 @@ try {
   await page.setViewportSize({ width: 1120, height: 840 });
   await page.evaluate(() => window.workbench("empty"));
   await page.getByText(/项目详情的「访问」/).waitFor();
+  const sections = page.getByRole("navigation", { name: "工作台分区" });
+  assert.deepEqual(await sections.getByRole("button").allTextContents(), ["项目", "部署", "运维"]);
+  const openSection = async (name) => {
+    const entry = sections.getByRole("button", { name, exact: true });
+    await entry.press("Enter");
+    await sections.getByRole("button", { name, exact: true, pressed: true }).waitFor();
+    assert.doesNotMatch(await page.locator("body").innerText(), /能力台|独立调用|资源池与未归属|未归属产物/);
+  };
+  await openSection("部署");
+  await page.getByText(/没有待审批事项/).waitFor();
+  await shot("UI29-deploys");
+  await openSection("运维");
+  await button("打开 RexynOps").click();
+  assert.equal(await page.evaluate(() => window.deviceOpens), 1);
+  await shot("UI30-ops");
+  await openSection("项目");
+  await page.setViewportSize({ width: 420, height: 820 });
+  await page.evaluate(() => (document.documentElement.className = "light theme-zai-light"));
+  await shot("UI31-workbench-narrow");
+  await page.evaluate(() => (document.documentElement.className = "dark theme-zai-dark"));
+  await page.setViewportSize({ width: 1120, height: 840 });
   const createButtons = page.getByRole("button", { name: "新建项目", exact: true });
   assert.equal(await createButtons.count(), 2);
   for (const item of await createButtons.all()) await item.click();
@@ -396,6 +419,8 @@ try {
   await page.setViewportSize({ width: 420, height: 700 });
   await page.evaluate(() => (document.documentElement.className = "light theme-zai-light"));
   await shot("UI28-narrow");
+  assert.deepEqual(await page.evaluate(() => window.detachedRequests), []);
+  console.log("three workbench sections, device shortcut and no global capability or inventory requests passed");
   assert.deepEqual(errors, []);
   console.log(
     "machine pool, structured errors, guarded targets, recovery and access navigation passed",
