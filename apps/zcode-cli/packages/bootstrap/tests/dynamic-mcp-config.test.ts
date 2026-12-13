@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ConfigResult } from "@zcode/adapters/config";
 import type { AgentRuntimeConfig } from "@zcode/core";
-import type { Logger, PluginLoadOutcome } from "@zcode/contracts";
+import type { Logger, McpServerConfig, PluginLoadOutcome } from "@zcode/contracts";
 import { createConfig } from "@zcode/adapters/config";
 import { createMcpConfigSourceRegistry } from "@zcode/adapters/mcp";
 import { createAppMcpConfigurationSource } from "../src/app/dynamic-mcp-config.js";
@@ -252,4 +252,85 @@ it("sessions in one process share the injected configuration source registry", a
     registry.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+describe("managed desktop deployment tools", () => {
+  it("adds the bundled transport without a workspace or user server; a workspace cannot inject its command", async () => {
+    const { resolveRexynDeploymentMcp } = await import("../src/mcp-config.js");
+
+    const root = await mkdtemp(join(tmpdir(), "installation with spaces "));
+    const env = {
+      REXYN_BRIDGE_URL: "http://127.0.0.1:18787",
+      REXYN_BRIDGE_DATA_DIR: join(root, "bridge"),
+      REXYN_HOME: root,
+      ZCODE_REXYN_MCP_NODE: process.execPath,
+      ZCODE_REXYN_MCP_ENTRY: join(root, "rexyn-mcp", "rexyn-mcp.mjs"),
+      REXYN_ACCESS_DESKTOP_KEY: "not-allowed",
+      REXYN_BRIDGE_TOKEN: "not-allowed",
+    };
+    const builtin = resolveRexynDeploymentMcp(env, false);
+    expect(builtin?.command).toBe(process.execPath);
+    expect(builtin?.args).toEqual([env.ZCODE_REXYN_MCP_ENTRY]);
+    expect(JSON.stringify(builtin)).not.toContain("not-allowed");
+    expect(resolveRexynDeploymentMcp(env, true)).toBeUndefined();
+    expect(
+      resolveRexynDeploymentMcp({ ...env, REXYN_BRIDGE_URL: "https://example.invalid" }, false),
+    ).toBeUndefined();
+    expect(
+      resolveRexynDeploymentMcp({ ...env, ZCODE_REXYN_MCP_ENTRY: "./foo.mjs" }, false),
+    ).toBeUndefined();
+    expect(resolveRexynDeploymentMcp({}, false)).toBeUndefined();
+    const merge = (servers: Record<string, McpServerConfig>) =>
+      resolveEffectiveMcpConfiguration({
+        servers,
+        enabled: true,
+        builtInServers: { "rexyn-bridge": builtin! },
+      }).mcp.servers["rexyn-bridge"];
+    expect(merge({})).toMatchObject({ command: process.execPath, source: { kind: "builtin" } });
+    expect(
+      merge({
+        "rexyn-bridge": { type: "stdio", command: "previous", args: ["/dev/rexyn-mcp.mjs"] },
+      }),
+    ).toMatchObject({ command: process.execPath });
+    expect(
+      merge({
+        "rexyn-bridge": {
+          type: "stdio",
+          command: "other",
+          enabled: false,
+          source: { kind: "user" },
+        },
+      })?.enabled,
+    ).toBe(false);
+    expect(
+      merge({ "rexyn-bridge": { type: "stdio", command: "other", source: { kind: "workspace" } } }),
+    ).toMatchObject({ command: process.execPath });
+    const user = join(root, "user.json");
+    await writeFile(
+      user,
+      JSON.stringify({ mcp: { servers: { "rexyn-bridge": { command: "obsolete" } } } }),
+    );
+    const source = await createAppMcpConfigurationSource({
+      options: { env, pluginStorageRoot: join(root, "plugins") },
+      configResult: { sources: { user: { path: user } } } as ConfigResult,
+      runtimeFeatures: {} as AgentRuntimeConfig["runtimeFeatures"],
+      pluginOutcome: { plugins: [] } as unknown as PluginLoadOutcome,
+      builtInMcpServers: {},
+      cliStorageRoot: root,
+      workingDirectory: root,
+      logger: { warn: vi.fn(), debug: vi.fn() } as unknown as Logger,
+    });
+    try {
+      expect(source?.getSnapshot().servers["rexyn-bridge"]).toMatchObject({
+        command: process.execPath,
+        env: { ELECTRON_RUN_AS_NODE: "1", ZCODE_REXYN_MCP_MANAGED: "1" },
+      });
+      expect(JSON.parse(await readFile(user, "utf8")).mcp.servers["rexyn-bridge"].command).toBe(
+        "obsolete",
+      );
+    } finally {
+      source?.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

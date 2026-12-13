@@ -10,7 +10,7 @@ import type { Logger, McpServerConfig, PluginLoadOutcome } from "@zcode/contract
 import type { ZCodeAppOptions } from "./types.js";
 import { getPluginStorageRoot } from "./paths.js";
 import { DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS } from "./official-plugin-definitions.js";
-import { resolveEffectiveMcpConfiguration } from "../mcp-config.js";
+import { resolveEffectiveMcpConfiguration, resolveRexynDeploymentMcp } from "../mcp-config.js";
 import {
   injectNodeReplBrowserBroker,
   type NodeReplBrowserBroker,
@@ -28,6 +28,12 @@ export async function createAppMcpConfigurationSource(input: {
   logger: Logger;
 }) {
   const { options, workingDirectory, configResult } = input;
+  const deployment = resolveRexynDeploymentMcp(
+    options.env ?? process.env,
+    Boolean(
+      options.workspaceHookReviewHost?.remoteSessionId || options.runtimeConfig?.parentSessionId,
+    ),
+  );
   // app（包括 fork）拥有自己的连接；借用 child 由 runtime 工厂装配，不经过此入口。
   const projectPaths = await discoverWorkspaceHookConfigPathsAsync({
     workingDirectory,
@@ -62,7 +68,9 @@ export async function createAppMcpConfigurationSource(input: {
         servers,
         pluginServers,
         explicit: options.runtimeConfig?.mcp,
-        builtInServers: input.builtInMcpServers,
+        builtInServers: deployment
+          ? { ...input.builtInMcpServers, "rexyn-bridge": deployment }
+          : input.builtInMcpServers,
         computerUse: input.runtimeFeatures?.computerUse === true,
       });
       const broker =

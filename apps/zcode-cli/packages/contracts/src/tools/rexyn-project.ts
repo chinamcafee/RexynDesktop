@@ -42,7 +42,9 @@ export const RexynProjectCreateInputSchema = z
       .string()
       .max(200)
       .optional()
-      .describe("Existing/imported cluster id; omit or use an empty string for a new DRAFT project."),
+      .describe(
+        "Existing/imported cluster id; omit or use an empty string for a new DRAFT project.",
+      ),
   })
   .strict();
 
@@ -67,6 +69,13 @@ export const RexynProjectSchema = z
 export const RexynProjectCreateOutputSchema = z
   .object({
     project: RexynProjectSchema,
+    workspace: z
+      .object({
+        deploymentId: z.string().min(1),
+        projectId: z.string().min(1),
+        environmentId: z.string().min(1),
+      })
+      .optional(),
   })
   .passthrough();
 
@@ -82,17 +91,33 @@ export const REXYN_PROJECT_BIND_CLUSTER_TOOL_NAME = "RexynProjectBindCluster";
  */
 export const RexynProjectBindClusterInputSchema = z
   .object({
-    project_id: z.string().min(1).max(200).describe("DeploymentProject id returned by RexynProjectCreate."),
+    project_id: z
+      .string()
+      .min(1)
+      .max(200)
+      .describe("DeploymentProject id returned by RexynProjectCreate."),
     name: z.string().min(1).max(200).describe("Cluster display name."),
     provider: z
       .string()
       .min(1)
       .max(64)
       .describe("Provider id from the current Rexyn provider catalog (for example tencent)."),
-    region: z.string().min(1).max(120).describe("Cloud region/zone summary recorded with the cluster."),
+    region: z
+      .string()
+      .min(1)
+      .max(120)
+      .describe("Cloud region/zone summary recorded with the cluster."),
     k8s_version: z.string().min(1).max(64).describe("Verified K3s version."),
-    kubeconfig_path: z.string().min(1).max(4096).describe("Local kubeconfig path; never include the file contents."),
-    api_endpoint: z.string().min(1).max(512).describe("Cluster API endpoint verified after bootstrap."),
+    kubeconfig_path: z
+      .string()
+      .min(1)
+      .max(4096)
+      .describe("Local kubeconfig path; never include the file contents."),
+    api_endpoint: z
+      .string()
+      .min(1)
+      .max(512)
+      .describe("Cluster API endpoint verified after bootstrap."),
     node_ips: z.array(z.string().min(1).max(64)).min(1).max(100).describe("Verified node IPs."),
   })
   .strict();

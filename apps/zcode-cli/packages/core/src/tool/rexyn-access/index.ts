@@ -32,7 +32,7 @@ export function canUseRexynAccess(config: LocalSession) {
     (config.taskType === undefined || config.taskType === "interactive" || config.taskType === "fork")
   );
 }
-export { endAccessSession } from "./adapter.js";
+export { accessOrigin, createLocalProject, endAccessSession } from "./adapter.js";
 
 function matches(verb: RexynAccessAction, input: RexynAccessInput) {
   if ("handoff_id" in input && input.handoff_id && (!input.lease_id || !input.generation))

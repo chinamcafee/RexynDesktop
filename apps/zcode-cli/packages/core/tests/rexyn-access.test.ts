@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSessionId, REXYN_DESKTOP_INPUT, type TurnInputIntentMetadata } from "@zcode/contracts";
+import {
+  createSessionId,
+  REXYN_DESKTOP_INPUT,
+  type TurnInputIntentMetadata,
+} from "@zcode/contracts";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestModelFactory } from "./test-runtime-model.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
@@ -389,5 +393,69 @@ describe("AgentRuntime tool delivery", () => {
     } finally {
       await runtime.close();
     }
+  });
+});
+
+describe("managed project creation", () => {
+  it("links both views in one idempotent request and never falls back after an incomplete receipt", async () => {
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:13456");
+    vi.stubEnv("REXYN_BRIDGE_TOKEN", "isolated-synthetic");
+    vi.stubEnv("ZCODE_REXYN_MCP_ENTRY", "/fixture/embedded/rexyn-mcp.mjs");
+    const project = {
+      id: "d1",
+      name: "sample",
+      provider: "test",
+      environment: "dev",
+      status: "DRAFT",
+    };
+    const workspace = { deploymentId: "d1", projectId: "p1", environmentId: "e1" };
+    const sent: RequestInit[] = [];
+    const urls: string[] = [];
+    let receipt: unknown = { project, workspace };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, options: RequestInit) => {
+        if (url.endsWith("/api/providers"))
+          return Response.json({ providers: [{ id: "test", status: "available" }] });
+        urls.push(url);
+        sent.push(options);
+        return Response.json(receipt);
+      }),
+    );
+    const tool = registered().get("RexynProjectCreate")!;
+    const args = {
+      name: "sample",
+      application_name: "sample",
+      environment: "dev",
+      provider: "test",
+    };
+    for (const id of ["same", "same", "different"]) {
+      const result = await tool.handler(args, context(id));
+      expect(result).toMatchObject({ project, workspace });
+    }
+    const keys = sent.map((item) => JSON.parse(String(item.body)).request_id);
+    expect(keys[0]).toMatch(/^create-[a-f0-9]{64}$/u);
+    expect(keys[1]).toEqual(keys[0]);
+    expect(keys[2]).not.toEqual(keys[0]);
+    expect(sent[0]).toMatchObject({
+      redirect: "error",
+      headers: { Authorization: "Bearer isolated-synthetic" },
+    });
+    for (receipt of [
+      { project },
+      { project, workspace: { ...workspace, deploymentId: "other" } },
+    ]) {
+      await expect(tool.handler(args, context())).rejects.toThrow();
+    }
+    expect(new Set(urls)).toEqual(new Set(["http://127.0.0.1:13456/api/v2/workspace/projects"]));
+    await expect(
+      tool.handler(args, {
+        ...context(),
+        remoteSessionId: "remote" as ToolExecutionContext["remoteSessionId"],
+      }),
+    ).rejects.toThrow();
+    vi.stubEnv("REXYN_BRIDGE_URL", "https://other.invalid");
+    await expect(tool.handler(args, context())).rejects.toThrow();
+    expect(sent).toHaveLength(5);
   });
 });

@@ -95,7 +95,8 @@ async function bridgeToken(): Promise<string> {
   const explicit = process.env.REXYN_BRIDGE_TOKEN?.trim();
   if (explicit) return explicit;
   const home = process.env.REXYN_HOME?.trim();
-  const root = process.env.REXYN_BRIDGE_DATA_DIR?.trim() || (home ? join(home, "bridge") : undefined);
+  const root =
+    process.env.REXYN_BRIDGE_DATA_DIR?.trim() || (home ? join(home, "bridge") : undefined);
   if (!root || !isAbsolute(root)) throw Error("access_unavailable");
   const file = await open(
     join(root, "bridge.token"),
@@ -113,6 +114,25 @@ async function bridgeToken(): Promise<string> {
   } finally {
     await file.close();
   }
+}
+export async function createLocalProject(
+  project: Record<string, unknown>,
+  caller: { sessionId: string; toolCallId: string; abortSignal: AbortSignal },
+) {
+  const origin = accessOrigin();
+  if (!origin || !caller.sessionId || !caller.toolCallId) throw Error("project_invalid_scope");
+  const token = await bridgeToken().catch(() => "");
+  if (!token) throw Error("project_bridge_unavailable");
+  const key = createHash("sha256")
+    .update(JSON.stringify([caller.sessionId, caller.toolCallId]))
+    .digest("hex");
+  return fetch(origin + prefix + "/workspace/projects", {
+    method: "POST",
+    signal: caller.abortSignal,
+    redirect: "error",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...project, request_id: "create-" + key }),
+  });
 }
 async function body(response: Response): Promise<unknown> {
   const reader = response.body?.getReader();
@@ -181,7 +201,8 @@ function validResult(
     );
   }
   if ("lease_id" in input && input.lease_id && input.lease_id !== out.leaseId) return false;
-  if ("generation" in input && input.generation && out.generation !== input.generation) return false;
+  if ("generation" in input && input.generation && out.generation !== input.generation)
+    return false;
   if ("entry_id" in input && input.entry_id && out.entryId && input.entry_id !== out.entryId)
     return false;
   if (verb === "list" || verb === "status")

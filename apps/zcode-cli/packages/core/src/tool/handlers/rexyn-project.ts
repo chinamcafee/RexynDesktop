@@ -12,13 +12,14 @@ import {
   type RexynProjectCreateOutput,
 } from "@zcode/contracts";
 import type { ToolEntry, ToolHandler } from "../types.js";
+import { accessOrigin, createLocalProject } from "../rexyn-access/index.js";
 
 const DEFAULT_REXYN_BRIDGE_URL = "http://127.0.0.1:8787";
 const MAX_REXYN_PROJECT_OUTPUT_BYTES = 64 * 1024;
 const REXYN_PROJECT_CREATE_DESCRIPTION = [
   "# RexynProjectCreate",
   "",
-  "Create one RexynOps DeploymentProject **metadata record** through the local RexynBridge.",
+  "Create one deployment and its workbench environment through the local RexynBridge. Keep its deployment ID separate from the workbench project and environment IDs.",
   "",
   "This tool does not purchase, start, modify or delete any cloud resource. It only writes the project, its environment/provider/profile and its managed workspace. Use `rexyn-compute-provision` later to add HA K3s, single-node K3s, Docker-host or bare-Linux compute resources; a project may combine these over time.",
   "",
@@ -54,6 +55,7 @@ async function assertProviderAvailable(
   try {
     response = await fetch(`${bridgeURL}/api/providers`, {
       method: "GET",
+      redirect: "error",
       headers,
       signal: context.abortSignal,
     });
@@ -75,26 +77,26 @@ async function assertProviderAvailable(
     payload = null;
   }
   if (!response.ok) {
-    throw createRexynBridgeError(
-      `RexynBridge provider catalog returned HTTP ${response.status}`,
-      {
-        toolCallId: context.toolCallId,
-        toolName: REXYN_PROJECT_CREATE_TOOL_NAME,
-        bridgeURL,
-      },
-    );
+    throw createRexynBridgeError(`RexynBridge provider catalog returned HTTP ${response.status}`, {
+      toolCallId: context.toolCallId,
+      toolName: REXYN_PROJECT_CREATE_TOOL_NAME,
+      bridgeURL,
+    });
   }
   const normalized = provider.trim().toLowerCase();
   const entry = payload?.providers?.find(
     (candidate) => typeof candidate.id === "string" && candidate.id.toLowerCase() === normalized,
   );
   if (!entry) {
-    throw createRexynBridgeError(`Unknown Rexyn provider "${provider}". Use a provider from the bridge provider catalog.`, {
-      toolCallId: context.toolCallId,
-      toolName: REXYN_PROJECT_CREATE_TOOL_NAME,
-      bridgeURL,
-      provider,
-    });
+    throw createRexynBridgeError(
+      `Unknown Rexyn provider "${provider}". Use a provider from the bridge provider catalog.`,
+      {
+        toolCallId: context.toolCallId,
+        toolName: REXYN_PROJECT_CREATE_TOOL_NAME,
+        bridgeURL,
+        provider,
+      },
+    );
   }
   if (entry.status !== "available") {
     const label = typeof entry.label === "string" ? entry.label : provider;
@@ -114,6 +116,18 @@ async function assertProviderAvailable(
 const rexynProjectCreateHandler: ToolHandler = async (input, context) => {
   const parsed = RexynProjectCreateInputSchema.parse(input) as RexynProjectCreateInput;
   const bridgeURL = resolveRexynBridgeURL();
+  const managed = Boolean(process.env.ZCODE_REXYN_MCP_ENTRY || process.env.REXYN_BRIDGE_DATA_DIR);
+  if (
+    managed &&
+    (!accessOrigin() ||
+      context.remoteSessionId ||
+      context.runtimeScope !== "main" ||
+      context.automationTurn ||
+      context.offPeakTurn ||
+      context.clientMode === "web-remote-replayable")
+  ) {
+    throw createRexynBridgeError("project_invalid_scope", { toolCallId: context.toolCallId });
+  }
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const token = process.env.REXYN_BRIDGE_TOKEN?.trim();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -121,23 +135,27 @@ const rexynProjectCreateHandler: ToolHandler = async (input, context) => {
 
   let response: Response;
   try {
-    response = await fetch(`${bridgeURL}/api/projects`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        name: parsed.name,
-        application_name: parsed.application_name,
-        environment: parsed.environment,
-        provider: parsed.provider,
-        profile: parsed.profile,
-        // The shared sidebar keeps this Vibe conversation under the new project even
-        // before it is rebound to the managed project workspace.
-        source_session_id: context.sessionId,
-        source_workspace_path: context.workspaceRoot,
-        ...(parsed.cluster_id !== undefined ? { cluster_id: parsed.cluster_id } : {}),
-      }),
-      signal: context.abortSignal,
-    });
+    const project = {
+      name: parsed.name,
+      application_name: parsed.application_name,
+      environment: parsed.environment,
+      provider: parsed.provider,
+      profile: parsed.profile,
+      // The shared sidebar keeps this Vibe conversation under the new project even
+      // before it is rebound to the managed project workspace.
+      source_session_id: context.sessionId,
+      source_workspace_path: context.workspaceRoot,
+      ...(parsed.cluster_id !== undefined ? { cluster_id: parsed.cluster_id } : {}),
+    };
+    response = managed
+      ? await createLocalProject(project, context)
+      : await fetch(`${bridgeURL}/api/projects`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(project),
+          signal: context.abortSignal,
+          redirect: "error",
+        });
   } catch (error) {
     throw createRexynBridgeError(
       `RexynBridge request failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -157,11 +175,13 @@ const rexynProjectCreateHandler: ToolHandler = async (input, context) => {
     payload = null;
   }
   if (!response.ok) {
-    const errorPayload = payload as { error?: unknown } | null;
+    const detail = (
+      payload as { error?: { code?: string; message?: string; nextStep?: string } } | null
+    )?.error;
     const errorMessage =
-      typeof errorPayload?.error === "string"
-        ? errorPayload.error
-        : bodyText.trim() || `RexynBridge returned HTTP ${response.status}`;
+      detail && typeof detail === "object" && detail.message
+        ? [detail.code, detail.message, detail.nextStep].filter(Boolean).join(" · ")
+        : `RexynBridge returned HTTP ${response.status}. Check the project name, provider and current workspace before retrying.`;
     throw createRexynBridgeError(errorMessage, {
       toolCallId: context.toolCallId,
       toolName: REXYN_PROJECT_CREATE_TOOL_NAME,
@@ -171,10 +191,14 @@ const rexynProjectCreateHandler: ToolHandler = async (input, context) => {
   }
 
   try {
-    return RexynProjectCreateOutputSchema.parse(payload) as RexynProjectCreateOutput;
-  } catch (error) {
+    const result = RexynProjectCreateOutputSchema.parse(payload) as RexynProjectCreateOutput;
+    if (managed && (!result.workspace || result.workspace.deploymentId !== result.project.id)) {
+      throw Error("project_incomplete");
+    }
+    return result;
+  } catch {
     throw createRexynBridgeError(
-      `RexynBridge returned an invalid project payload: ${error instanceof Error ? error.message : String(error)}`,
+      "Project receipt is incomplete. Check the existing deployment in the workbench before retrying.",
       {
         toolCallId: context.toolCallId,
         toolName: REXYN_PROJECT_CREATE_TOOL_NAME,
@@ -193,7 +217,13 @@ function formatRexynProjectCreateModelContent(output: unknown): string {
     `Provider: ${project.provider ?? "unspecified"}`,
     `Profile: ${project.profile ?? "unspecified"}`,
     `Status: ${project.status}`,
-    `Project ID: ${project.id}`,
+    `Deployment ID: ${project.id}`,
+    ...(parsed.workspace
+      ? [
+          `Workbench project ID: ${parsed.workspace.projectId}`,
+          `Workbench environment ID: ${parsed.workspace.environmentId}`,
+        ]
+      : []),
     `Workspace: ${project.workspace_path ?? "unspecified"}`,
   ].join("\n");
 }

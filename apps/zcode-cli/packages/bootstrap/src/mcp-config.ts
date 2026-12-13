@@ -1,3 +1,4 @@
+import { basename, dirname, isAbsolute } from "node:path";
 import type {
   McpPort,
   McpConfigurationSnapshot,
@@ -212,6 +213,46 @@ function getConfiguredServerError(
   return "Project MCP server requires explicit connection before use.";
 }
 
+/** 受管桌面随包启动 stdio 服务；不从项目文件或用户脚本推断可执行文件。 */
+export function resolveRexynDeploymentMcp(
+  env: Record<string, string | undefined>,
+  remote: boolean,
+): McpStdioServerConfig | undefined {
+  const entry = env.ZCODE_REXYN_MCP_ENTRY;
+  const node = env.ZCODE_REXYN_MCP_NODE;
+  const base = env.REXYN_BRIDGE_URL;
+  const data = env.REXYN_BRIDGE_DATA_DIR;
+  const home = env.REXYN_HOME;
+  if (
+    remote ||
+    !entry ||
+    !node ||
+    !data ||
+    !home ||
+    !base ||
+    ![entry, node, data, home].every(isAbsolute) ||
+    basename(entry) !== "rexyn-mcp.mjs" ||
+    basename(dirname(entry)) !== "rexyn-mcp" ||
+    !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(base)
+  )
+    return;
+  return {
+    type: "stdio",
+    source: { kind: "builtin" },
+    isolation: "session",
+    command: node,
+    args: [entry],
+    cwd: dirname(entry),
+    env: {
+      ELECTRON_RUN_AS_NODE: "1",
+      REXYN_BRIDGE_URL: base,
+      REXYN_BRIDGE_DATA_DIR: data,
+      REXYN_HOME: home,
+      ZCODE_REXYN_MCP_MANAGED: "1",
+    },
+  };
+}
+
 /** 用户覆盖插件，宿主身份最后合并；首次加载和热更新共用。 */
 export function resolveEffectiveMcpConfiguration(input: {
   enabled: boolean;
@@ -226,6 +267,14 @@ export function resolveEffectiveMcpConfiguration(input: {
     ...(input.explicit?.servers ?? input.servers),
     ...input.builtInServers,
   };
+  const prior = (input.explicit?.servers ?? input.servers)["rexyn-bridge"];
+  if (
+    input.builtInServers?.["rexyn-bridge"] &&
+    prior?.enabled === false &&
+    prior.source?.kind !== "workspace"
+  ) {
+    configured["rexyn-bridge"] = { ...input.builtInServers["rexyn-bridge"], enabled: false };
+  }
   const trusted = resolveTrustedOfficialCuaServerNames(configured, input.pluginServers ?? {});
   const bridgeNames = new Set(trusted);
   if (input.computerUse && configured.node_repl) bridgeNames.add("node_repl");
