@@ -17,6 +17,7 @@ import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "../ui.js";
 import { CreateEnvironmentDialog } from "./WorkbenchDialogs.js";
 import { RexynDeployWizard } from "./RexynDeployWizard.js";
+import { DEPLOYMENT_REMOVED } from "../useDeploymentProjects.js";
 import { AskDock } from "./cards.js";
 import { ProjectCapabilitiesPanel } from "./ProjectCapabilitiesPanel.js";
 import { PendingDeployments, useWorkspaceAsk } from "./WorkspaceLinks.js";
@@ -132,7 +133,9 @@ export function RexynWorkbenchPage(props: {
       setSection("projects");
     }
   },[accessFocus]);
+  const reloadVersion = useRef(0);
   const reload = useCallback(async () => {
+    const version = ++reloadVersion.current;
     setError("");
     try {
       const [projectPayload, runPayload, approvalPayload] = await Promise.all([
@@ -142,18 +145,22 @@ export function RexynWorkbenchPage(props: {
           approvals: [],
         })),
       ]);
+      if (version !== reloadVersion.current) return;
       setProjects(projectPayload.projects ?? []);
       setRuns(runPayload.runs ?? []);
       setApprovals(approvalPayload.approvals ?? []);
     } catch (cause) {
-      setError(errorText(cause));
+      if (version === reloadVersion.current) setError(errorText(cause));
     } finally {
-      setLoading(false);
+      if (version === reloadVersion.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void reload();
+    const refresh = () => void reload();
+    window.addEventListener(DEPLOYMENT_REMOVED, refresh);
+    return () => window.removeEventListener(DEPLOYMENT_REMOVED, refresh);
   }, [reload]);
 
   const selected = useMemo(

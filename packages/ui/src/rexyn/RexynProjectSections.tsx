@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Cloud,
+  Loader2,
   MessageSquare,
   MoreHorizontal,
   Package,
@@ -16,6 +17,16 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
+import { bridge, errorText } from "@/rexyn/bridge.js";
+import { DEPLOYMENT_REMOVED } from "@/rexyn/useDeploymentProjects.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { ProjectTaskRow } from "@/project-sidebar/ProjectTaskRows.js";
 import type { ProjectSidebarProps } from "@/project-sidebar/contract.js";
@@ -72,34 +83,180 @@ function summarizeResources(resources?: DeploymentResource[]): string {
     .join(" · ");
 }
 
-function bridgeRequest<T>(
-  path: string,
-  method: "GET" | "POST" | "PATCH" | "DELETE",
-  body?: unknown,
-): Promise<T> {
-  const rexyn = (window as Window & {
-    rexyn?: {
-      request(input: { path: string; method?: string; body?: unknown }): Promise<{
-        status: number;
-        body: string;
-        error?: string;
-      }>;
+type DeploymentTarget = {
+  deploymentId: string;
+  projectId: string;
+  environmentId: string;
+  name: string;
+  environment: string;
+  provider: string;
+  revision: string;
+  linked: boolean;
+};
+
+const workspacePath = "/api/v2/access/workspace/";
+
+// 旧侧栏曾把 {error:{message,nextStep}} 直接交给 Error，且已关联项目走旧删除必被拒绝。
+// 先按稳定来源核对，再明确选择受管清理或历史项目操作，不在失败时自动改道。
+function DeploymentRemovalDialog({
+  project,
+  close,
+  removed,
+}: {
+  project: DeploymentProject;
+  close: () => void;
+  removed: () => void;
+}) {
+  const [target, setTarget] = useState<DeploymentTarget>();
+  const [failure, setFailure] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const writing = useRef(false);
+  useEffect(() => {
+    let current = true;
+    setFailure("");
+    setTarget(undefined);
+    void bridge<{ deployments?: DeploymentTarget[] }>(workspacePath + "deployments")
+      .then((response) => {
+        if (!current) return;
+        const matches = (response.deployments ?? []).filter(
+          (item) => item?.deploymentId === project.id,
+        );
+        const row = matches[0];
+        if (
+          matches.length !== 1 ||
+          !row?.revision ||
+          row.name !== project.name ||
+          row.environment !== project.environment ||
+          (row.provider ?? "") !== (project.provider ?? "") ||
+          typeof row.linked !== "boolean" ||
+          (row.linked ? !row.projectId || !row.environmentId : row.projectId || row.environmentId)
+        ) {
+          setFailure("无法确认当前项目归属。请刷新部署项目，核对工作台和登录身份。");
+          return;
+        }
+        setTarget(row);
+      })
+      .catch((cause) => {
+        if (current) setFailure(errorText(cause));
+      });
+    return () => {
+      current = false;
     };
-  }).rexyn;
-  if (!rexyn) return Promise.reject(new Error("RexynBridge preload 未连接"));
-  return rexyn.request({ path, method, body }).then((response) => {
-    if (response.status < 200 || response.status >= 300) {
-      let message = response.body;
-      try {
-        const parsed = JSON.parse(response.body) as { error?: string };
-        message = parsed.error ?? message;
-      } catch {
-        // Keep raw body.
+  }, [attempt, project]);
+
+  const confirm = async () => {
+    if (!target || writing.current) return;
+    writing.current = true;
+    setSaving(true);
+    try {
+      if (target.linked) {
+        const { deploymentId, projectId, environmentId, revision } = target;
+        const receipt = await bridge<{
+          removed: boolean;
+          deploymentId: string;
+          projectId: string;
+          environmentId: string;
+        }>(workspacePath + "remove", "POST", {
+          deploymentId,
+          projectId,
+          environmentId,
+          revision,
+          confirmName: project.name,
+          confirm: true,
+        });
+        if (
+          !receipt?.removed ||
+          receipt.deploymentId !== deploymentId ||
+          receipt.projectId !== projectId ||
+          receipt.environmentId !== environmentId
+        ) {
+          throw new Error("删除回执与项目不一致。请刷新列表核对结果。");
+        }
+      } else {
+        const receipt = await bridge<{ deleted: boolean; id: string }>(
+          `/api/projects?id=${encodeURIComponent(project.id)}`,
+          "DELETE",
+        );
+        if (!receipt?.deleted || receipt.id !== project.id) {
+          throw new Error("未取得对应部署的删除回执。请刷新列表核对结果。");
+        }
       }
-      throw new Error(response.error || message || `Bridge 返回 ${response.status}`);
+    } catch (cause) {
+      setFailure(errorText(cause));
+      setTarget(undefined);
+      setSaving(false);
+      writing.current = false;
+      return;
     }
-    return JSON.parse(response.body) as T;
-  });
+    removed();
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !writing.current) close();
+      }}
+    >
+      <DialogContent
+        className="max-h-[86vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto"
+        showCloseButton={!saving}
+      >
+        <DialogHeader>
+          <DialogTitle>删除部署项目</DialogTitle>
+          <DialogDescription className="break-words">
+            {project.name} · {project.environment.toUpperCase()} ·{" "}
+            {getCloudProvider(project.provider ?? "").label}
+          </DialogDescription>
+        </DialogHeader>
+        {failure ? (
+          <div
+            role="alert"
+            className="rounded-lg bg-destructive-surface p-3 text-ui-caption break-words text-destructive-surface-foreground"
+          >
+            {failure}
+          </div>
+        ) : target ? (
+          <div className="space-y-2 text-ui-caption leading-relaxed">
+            <p>
+              {target.linked
+                ? "删除本地部署登记和对应的空环境。若这是最后一个环境，将同时移除空的工作台项目。"
+                : "此部署未接入工作台。将删除本地登记、关联机器与部署记录及项目凭据，并解除身份绑定。"}
+            </p>
+            <p className="text-foreground-subtle">
+              {target.linked ? "保留云资源、工作区和凭据。" : "保留云资源和工作区。"}
+              已有会话移至「独立会话」。
+            </p>
+          </div>
+        ) : (
+          <div
+            role="status"
+            className="flex items-center gap-2 text-ui-caption text-foreground-subtle"
+          >
+            <Loader2 className="size-4 motion-safe:animate-spin" />
+            正在核对项目归属…
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" disabled={saving} onClick={close}>
+            取消
+          </Button>
+          {failure ? (
+            <Button onClick={() => setAttempt((value) => value + 1)}>重新核对</Button>
+          ) : (
+            <Button
+              variant="destructive"
+              disabled={!target || saving}
+              onClick={() => void confirm()}
+            >
+              {saving ? "删除中…" : "确认删除"}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 /**
@@ -139,7 +296,7 @@ export function RexynProjectSections({
 }): React.ReactElement {
   const [editProject, setEditProject] = useState<DeploymentProject | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [actionError, setActionError] = useState("");
+  const [removeProject, setRemoveProject] = useState<DeploymentProject>();
 
   const groups = useMemo(() => {
     const applicationMap = new Map(applications.map((app) => [app.id, app]));
@@ -209,29 +366,6 @@ export function RexynProjectSections({
     return map;
   }, [tasks]);
 
-  const remove = async (project: DeploymentProject): Promise<void> => {
-    const active = project.id === activeProjectId;
-    const suffix = active
-      ? "当前正在查看该项目，删除后会自动切到其他项目或空态。"
-      : "";
-    if (
-      !window.confirm(
-        `确认删除部署项目「${project.name}」？${suffix}集群与工作区不会被自动删除。`,
-      )
-    ) {
-      return;
-    }
-    setActionError("");
-    try {
-      await bridgeRequest(`/api/projects?id=${encodeURIComponent(project.id)}`, "DELETE");
-      onDeleted?.(project);
-      await onReload();
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : String(cause));
-      await onReload();
-    }
-  };
-
   return (
     <div className="flex flex-col gap-3 px-2 py-3">
       <div className="flex items-center justify-between px-1">
@@ -270,11 +404,6 @@ export function RexynProjectSections({
       </div>
 
       {error ? <div className="px-1 text-xs text-destructive">{error}</div> : null}
-      {actionError ? (
-        <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] leading-relaxed text-destructive">
-          {actionError}
-        </div>
-      ) : null}
 
       {projects.length === 0 && !error ? (
         <div className="rounded-lg border border-dashed border-border px-3 py-4 text-xs leading-relaxed text-foreground-subtle">
@@ -378,10 +507,10 @@ export function RexynProjectSections({
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         variant="destructive"
-                        onSelect={() => void remove(project)}
+                        onSelect={() => setRemoveProject(project)}
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
-                        删除
+                        删除部署项目
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -498,6 +627,18 @@ export function RexynProjectSections({
         </div>
       ) : null}
 
+      {removeProject ? (
+        <DeploymentRemovalDialog
+          project={removeProject}
+          close={() => setRemoveProject(undefined)}
+          removed={() => {
+            setRemoveProject(undefined);
+            onDeleted?.(removeProject);
+            void onReload();
+            window.dispatchEvent(new Event(DEPLOYMENT_REMOVED));
+          }}
+        />
+      ) : null}
       {editProject ? (
         <RexynProjectDialog
           project={editProject}

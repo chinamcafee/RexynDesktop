@@ -54,6 +54,24 @@ try {
  window.reads=0;
  window.detachedRequests=[];
  window.rexyn={request:async q=>{
+  if(window.scenario==="remove"){
+   const project={id:"original",application_id:"sample",name:"示例服务",provider:"cloud-a",status:"DRAFT",environment:"dev"};
+   const record={deploymentId:project.id,projectId:"scope-a",environmentId:"env-a",name:project.name,provider:project.provider,environment:project.environment,linked:true,revision:"version-2"};
+   if(q.path==="/api/projects")return reply({projects:window.removed?[]:[project],applications:[{id:"sample",name:project.name}]});
+   if(q.path==="/api/v2/access/workspace/deployments"){
+    if(window.readConflict)return reply({error:{message:"工作台暂时不可读",nextStep:"请重新核对",details:"private-marker"}},503);
+    if(window.legacy)return reply({deployments:[{...record,linked:false,projectId:"",environmentId:""}]});
+    return reply({deployments:[{...record,deploymentId:"same-name",projectId:"wrong"},record]});
+   }
+   if(q.method==="DELETE"||q.method==="POST"){
+    window.writes.push(q);
+    if(q.method==="DELETE"&&window.legacy){window.removed=true;return reply({deleted:true,id:"original"})}
+    if(!window.allowRemoval)return reply({error:{code:"workspace_in_use",message:"该环境仍有资源",nextStep:"请核对归属",details:"private-marker"}},409);
+    await new Promise(resolve=>window.finishRemoval=resolve);
+    window.removed=true;return reply({removed:true,deploymentId:record.deploymentId,projectId:record.projectId,environmentId:record.environmentId,projectRemoved:true});
+   }
+   throw Error("unexpected cleanup request");
+  }
   if (["/api/v2/capabilities","/api/v2/inventory"].some(base=>q.path===base||q.path.startsWith(base+"/")||q.path.startsWith(base+"?")))window.detachedRequests.push(q.path);
   if(window.scenario==="workspace" || window.scenario==="diagnose"){
    const scope={deploymentId:"old",projectId:"p",environmentId:"e"};
@@ -134,6 +152,17 @@ try {
   throw Error("unexpected route");
  }};
  const wrap=child=><ZCodeIntlProvider initialLocale="zh-CN"><div className="min-h-screen p-4 bg-background text-foreground">{child}</div></ZCodeIntlProvider>;
+ window.showRemoval=async()=>{
+  window.scenario="remove";window.removed=false;window.writes=[];window.confirm=()=>true;
+  const {RexynProjectSections}=await import("@/rexyn/RexynProjectSections");
+  const {TooltipProvider}=await import("@/components/ui/tooltip");
+  const {useDeploymentProjects}=await import("@/rexyn/useDeploymentProjects");
+  function Sidebar(){
+   const state=useDeploymentProjects();
+   return <div className="w-full max-w-xs"><RexynProjectSections {...state} tasks={[]} onReload={state.reload} onCreateProject={()=>{}} refreshTasks={async()=>{}} onDeleted={p=>window.done=p.id}/></div>;
+  }
+  root.render(wrap(<TooltipProvider><Sidebar/></TooltipProvider>));
+ };
  window.showDiagnose=()=>{window.scenario="diagnose";live.project_id="p";live.deployment_id="old";live.environment_id="e";live.status="UNREACHABLE";live.identity_id="test:ops";root.render(wrap(<RexynMachinesPanel/>))};
  window.showCloud=async()=>{
   const {RexynCloudPanel}=await import("@/rexyn/RexynCloudPanel");
@@ -192,6 +221,71 @@ try {
     }, scenario);
     await button("刷新").click();
     await button("刷新").waitFor();
+  };
+  const verifyRemoval = async () => {
+    await page.setViewportSize({ width: 1090, height: 800 });
+    await page.evaluate(() => (document.documentElement.className = "dark theme-zai-dark"));
+    await page.evaluate(() => window.showRemoval());
+    const menu = button("部署项目「示例服务」操作");
+    const openRemoval = async () => {
+      await menu.click();
+      await page.getByRole("menuitem", { name: /^删除(部署项目)?$/ }).click();
+      await page.locator('[role="dialog"],[role="alert"]').first().waitFor();
+      assert.doesNotMatch(await page.locator("body").innerText(), /\[object Object\]/);
+    };
+    await openRemoval();
+    await button("确认删除").waitFor();
+    await shot("D01-confirm");
+    await button("取消").click();
+    assert.deepEqual(await page.evaluate(() => window.writes), []);
+    await page.setViewportSize({ width: 390, height: 700 });
+    await page.evaluate(() => {
+      document.documentElement.className = "light theme-zai-light";
+      window.readConflict = true;
+    });
+    await openRemoval();
+    await page.getByText(/工作台暂时不可读/).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.writes), []);
+    await shot("D02-lookup-failed");
+    await page.evaluate(() => (window.readConflict = false));
+    await button("重新核对").click();
+    await button("确认删除").click();
+    await page.getByText(/该环境仍有资源.*请核对归属/).waitFor();
+    await shot("D03-conflict");
+    const writes = await page.evaluate(() => window.writes);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].method, "POST");
+    assert.equal(writes[0].path, "/api/v2/access/workspace/remove");
+    assert.deepEqual(writes[0].body, {
+      deploymentId: "original",
+      projectId: "scope-a",
+      environmentId: "env-a",
+      revision: "version-2",
+      confirmName: "示例服务",
+      confirm: true,
+    });
+    await page.evaluate(() => (window.allowRemoval = true));
+    await button("重新核对").click();
+    await button("确认删除").click();
+    await page.waitForFunction(() => Boolean(window.finishRemoval));
+    assert.equal(await button("删除中…").isDisabled(), true);
+    await shot("D04-pending");
+    await page.evaluate(() => window.finishRemoval());
+    await menu.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.done), "original");
+    assert.equal(await page.evaluate(() => window.writes.length), 2);
+    await shot("D05-removed");
+    await page.evaluate(() => {
+      window.legacy = true;
+      return window.showRemoval();
+    });
+    await openRemoval();
+    await page.getByText(/项目凭据/).waitFor();
+    await button("确认删除").click();
+    await menu.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.writes[0].path), "/api/projects?id=original");
+    assert.deepEqual(errors, []);
+    console.log("deployment removal: cancel, signed scope, error, retry, pending, legacy passed");
   };
   await wait("应用节点");
   await wait("1/1");
@@ -425,6 +519,7 @@ try {
   console.log(
     "machine pool, structured errors, guarded targets, recovery and access navigation passed",
   );
+  await verifyRemoval();
 } finally {
   await app?.close();
   await server.close();

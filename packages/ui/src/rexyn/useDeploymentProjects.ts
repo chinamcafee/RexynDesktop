@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { bridge, errorText } from "./bridge.js";
+
+export const DEPLOYMENT_REMOVED = "rexyn:deployment-removed";
 
 export interface DeploymentProject {
   id: string;
@@ -39,20 +43,8 @@ export interface DeploymentProjectsPayload {
   applications: DeploymentApplication[];
 }
 
-interface RexynBridgeResponse {
-  status: number;
-  body: string;
-  error?: string;
-}
-
-type RexynBridgeWindow = Window & {
-  rexyn?: {
-    request(input: { path: string; method?: "GET" | "POST" }): Promise<RexynBridgeResponse>;
-  };
-};
-
 function getRexynBridge() {
-  return (window as RexynBridgeWindow).rexyn;
+  return window.rexyn;
 }
 
 /**
@@ -67,7 +59,9 @@ export function useDeploymentProjects(refreshToken?: number) {
     () => typeof window !== "undefined" && Boolean(getRexynBridge()),
   );
 
+  const generation = useRef(0);
   const reload = useCallback(async () => {
+    const request = ++generation.current;
     const rexyn = getRexynBridge();
     if (!rexyn) {
       setAvailable(false);
@@ -77,19 +71,14 @@ export function useDeploymentProjects(refreshToken?: number) {
     }
     setAvailable(true);
     try {
-      const response: RexynBridgeResponse = await rexyn.request({
-        path: "/api/projects",
-        method: "GET",
-      });
-      if (response.status < 200 || response.status >= 300) {
-        throw new Error(response.error || response.body || `Bridge 返回 ${response.status}`);
-      }
-      const payload = JSON.parse(response.body) as Partial<DeploymentProjectsPayload>;
+      const payload = await bridge<Partial<DeploymentProjectsPayload>>("/api/projects");
+      // 旧轮询的回包不能把刚删除的登记放回侧栏。
+      if (request !== generation.current) return;
       setProjects(payload.projects ?? []);
       setApplications(payload.applications ?? []);
       setError("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (request === generation.current) setError(errorText(cause));
     }
   }, []);
 
