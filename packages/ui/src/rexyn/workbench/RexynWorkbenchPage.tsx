@@ -21,6 +21,8 @@ import { RexynDeployWizard } from "./RexynDeployWizard.js";
 import { AskDock } from "./cards.js";
 import { CapabilityConsole } from "./CapabilityConsole.js";
 import { ProjectCapabilitiesPanel } from "./ProjectCapabilitiesPanel.js";
+import { REXYN_PROJECT_CREATE_VIBE_PROMPT } from "../creationPrompt.js";
+import { PendingDeployments } from "./WorkspaceLinks.js";
 import { ProjectDashboardPanel } from "./ProjectDashboardPanel.js";
 import { moveAccessFocus } from "./access/accessPresentation.js";
 import { AccessRecoveryPanel } from "./access/AccessInbox.js";
@@ -204,7 +206,7 @@ export function RexynWorkbenchPage(props: {
           input,
         );
         setCreateEnvOpen(false);
-        setNotice(`环境「${input.name}」已创建；P1 起可在这里评估形态并生成计划。`);
+        setNotice(`已创建环境「${input.name}」`);
         const payload = await bridge<{ environments: DomainEnvironment[] }>(
           `/api/v2/projects/${encodeURIComponent(selected.id)}`,
         );
@@ -247,7 +249,7 @@ export function RexynWorkbenchPage(props: {
             className="gap-1.5"
             onClick={() =>
               props.onStartVibe?.(
-                "创建一个新项目：先用选项卡片问我是「部署项目（standard）」还是「本地 Demo（独立会话 / scratch）」；若选部署项目，再问这次要部署什么（K3s 集群 / kkRepo 制品源 / 空白应用）。然后问应用名与目标环境，创建项目与第一个环境。不要让我填表。",
+                REXYN_PROJECT_CREATE_VIBE_PROMPT,
               )
             }
           >
@@ -326,12 +328,13 @@ export function RexynWorkbenchPage(props: {
           />
         ) : (
           <ProjectsSection
+            refresh={reload}
             projects={projects}
             runs={runs}
             onOpen={setSelectedId}
             onCreate={() =>
               props.onStartVibe?.(
-                "创建一个新项目：先用选项卡片问我是「部署项目（standard）」还是「本地 Demo（独立会话 / scratch）」；若选部署项目，再问这次要部署什么（K3s 集群 / kkRepo 制品源 / 空白应用）。然后问应用名与目标环境，创建项目与第一个环境。不要让我填表。",
+                REXYN_PROJECT_CREATE_VIBE_PROMPT,
               )
             }
           />
@@ -388,6 +391,7 @@ export function RexynWorkbenchPage(props: {
 }
 
 function ProjectsSection(props: {
+  refresh: () => Promise<void>;
   projects: DomainProject[];
   runs: DomainRun[];
   onOpen: (id: string) => void;
@@ -413,6 +417,7 @@ function ProjectsSection(props: {
         </Button>
       }
     >
+      <PendingDeployments projects={props.projects} refresh={props.refresh} />
       {props.projects.length === 0 ? (
         <Empty>
           工作台暂无项目。配置项目和环境后，可从项目详情的「访问」连接云端服务。侧栏旧项目需先核对归属。

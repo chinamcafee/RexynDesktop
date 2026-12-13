@@ -12,13 +12,13 @@ Use this skill when the user wants to create a deployment project from the Vibe 
 Use the host's `AskUserQuestion` tool exactly once per round with bounded questions and concrete options. Ask in this order:
 
 1. **Environment**: `dev`, `test`, `staging`, `prod` — one project per environment.
-2. **Cloud provider**: use the provider choices supplied by the user/session or the Rexyn provider catalog. First version supports `tencent`; `aliyun`, `volcano`, `jdcloud` are not available for creation unless the UI/session says the adapter is available. Never silently choose Tencent.
+2. **Cloud provider**: use the provider choices supplied by the user/session or the Rexyn provider catalog. Use only providers marked available by the current catalog.
 3. **Compute source**: `new` (create a DRAFT and add compute resources later), `import` (already-purchased hosts; requires provider authorization), `existing` (bind an existing cluster or host). A project may start empty and later combine HA K3s, single-node K3s, Docker hosts and bare Linux hosts.
 
 RexynDesktop is domain-agnostic. It must not know which services, components, applications, or profiles are deployed. Never offer `Link-U`, `RTD`, `link-u`, `rtd`, or any other built-in application/profile option.
 
 Follow-up only when needed:
-- For `existing`/`import`, ask for the cluster ID.
+- For an existing cluster, verify the actual cluster ID. For existing machines without a cluster, leave the cluster ID empty and confirm machine ownership after creation.
 - Ask for a project display name only if the user has not supplied one. Do **not** propose application names.
 - Ask for an application/deployment-target name only when the user explicitly distinguishes it from the project name; otherwise use the project name as `application_name`.
 - Ask for a deployment profile only when the user explicitly provides one (a profile file/name from their own repository or workspace). Otherwise omit `profile`; never invent it or select a bundled profile.
@@ -36,7 +36,7 @@ Call the **`RexynProjectCreate`** tool exactly once with the confirmed values:
 - `profile` (optional; only when the user supplied their own profile file/name, otherwise omit)
 - `cluster_id` (existing/import cluster id, or omit for a new DRAFT project)
 
-The tool writes only DeploymentProject metadata and its managed workspace through the local RexynBridge. Do **not** use Bash/curl as a substitute for this tool. Do not retry with a different provider if the tool returns an error. Use the returned `project.workspace_path` explicitly for project files when the current conversation is still in a draft workspace; the conversation itself stays in Vibe.
+The managed desktop links one deployment, a workbench project and an environment. Keep `workspace.deploymentId` (equal to `project.id`) for legacy deployment, procurement and credential ownership. Use `workspace.projectId` and `workspace.environmentId` for workbench access, order receipts and dependency checks. Keep using `project.workspace_path` for files. If the receipt is missing, inspect the original deployment in the workbench. Never create a duplicate, switch provider or substitute HTTP, shell or database writes. Existing deployments require the user's signed decision to link them and another confirmation to claim a machine.
 
 On success, tell the user the project name, environment, provider, and status (`DRAFT` unless a cluster was bound). Keep the conversation in Vibe; do not tell the user to switch to the RexynOps tab.
 

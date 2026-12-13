@@ -19,9 +19,9 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 2. **实时发现** → `GET /api/providers/discover`（可用区、可售机型、镜像、VPC/子网/安全组/密钥对）。
 3. **网络就绪** → `POST /api/providers/<vendor>/network/ensure`（子网 + 安全组 + 固定端口规则，含出站）。
 4. **SSH 访问方式四选一（固定顺序）** → 本机新建 / 本机已有 / 密码 / 云上新建并下载（见“SSH 访问方式”）。
-5. **出采购计划** → `RexynCloudPlan`（真实询价，超出预算即拒绝）。
-6. **人工审批（弹窗，不跳页）** → 调 `rexyn_cloud_approve`（或 `POST /api/cloud/compute/approve`）。RexynDesktop 会在当前会话之上弹出审批卡片，操作员点「批准并购买」或「拒绝」，工具等到决定才返回。**不要**让用户切到 RexynOps 页面，**不要**用 AskUserQuestion 问审批方式，也**不要**自己调 `/api/plans/approve` 签发。
-7. **执行** → `rexyn_cloud_buy`（或 `RexynCloudExecute`），回读校验 VPC/子网/安全组/计费方式/密钥。
+5. **出采购计划**。按本次项目回执，用 `rexyn_cloud_quote` 提交最终配置。`project_id` 为部署项目 `workspace.deploymentId`，并提供同一 `identity_id`、`environment`、地域、计费、网络、公钥和 SSH 登录方式。预估参数有变化时重新报价。
+6. **桌面审批**。调 `rexyn_cloud_approve`，由操作员在当前会话的审批卡核对并决定。拒绝、超时或未能核对原回执时停止云写入。
+7. **执行和对账**。仅在已批准时用原参数调 `rexyn_cloud_buy`。待核对时以工作台项目和环境调 `rexyn_workspace_orders`，不重下单。存量机器先核对身份、地域、实例编号与地址，在工作台由用户确认关联。探活失败先调 `rexyn_machine_diagnose`。禁止用新建安全组、放宽来源、重复建机或更换身份绕开诊断。临时授权专供一次只读复测，不用于部署。
 8. **引导集群** → `scripts/k3s-bootstrap.sh`（镜像链 + 版本策略 + 一致 join 参数）。
 9. **可选 Headlamp** → `scripts/headlamp-install.sh`（离线镜像 + 固定参数）。
 10. **绑定并报告** → `RexynProjectBindCluster`，输出证据与遗留项。
@@ -233,7 +233,7 @@ curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/network/ensure \
   }'
 ```
 
-`expose_node_ports` 省略即**默认放开** `30000-32767`。不要为了“更安全”主动传 `false`：装完打不开服务的集群算没装完，而让用户回控制台补规则正是本流程要消灭的人工步骤。只有用户明确要求封闭集群时才传 `false`。
+NodePort 按已批准的部署网络计划决定。未获准开放时显式传 `expose_node_ports=false`。网络初始化仅限新项目已核定的范围，不能向存量部署自动补入站。
 
 返回 `subnet`（复用或新建的 /24）与 `security_group`（含新增规则数与出站状态）。
 
@@ -251,7 +251,7 @@ curl -s -X POST http://127.0.0.1:8787/api/providers/<vendor>/network/ensure \
 
 **出站为空 = 拒绝所有出站**。`ModifySecurityGroupPolicies` 是整体替换语义，只传 Ingress 会把 Egress 清空，导致节点之间连 ICMP 都不通，join 报 `cacerts: context deadline exceeded`。本仓库的 `network/ensure` 已封装成“先读后合并、并强制保留出站”，不要自己手写该 API 调用。
 
-`ssh_cidr` 默认取操作者出口 IP。用户要求临时全开 `0.0.0.0/0` 时：执行、提示一次风险、并在报告里列为待回收项，不重复劝说。
+操作机临时入站仅可在机器池预览，经用户确认由独立到期执行器执行。来源只允许云端核验的单一出口。不得以网络初始化操作替代恢复。
 
 **`ssh_cidr` 可以省略**：Bridge 会自己探测（国内源优先），并在响应里回显 `operator_cidr` 与 `operator_cidr_note`。想先看探测结果再决定时调 `GET /api/net/egress-ip`，返回 `ip / cidr / source / domestic_confirmed / probes[]`。
 
@@ -350,11 +350,9 @@ bash scripts/k3s-bootstrap.sh \
 
 要点：
 
-- **先发现制品源，再装集群**：先调 **`rexyn_artifact_source`**（自动读 Bridge 项目/机器记录并 SSH 读 kkRepo 部署摘要，返回 `artifact_base_url`、`registry_endpoint`、`api_token`）；失败再退回 `rexyn_project_dependencies` / `preview_dependency`。调用脚本时显式传 `--private-base <artifact_base_url> --private-token <api_token> --mirror private`（kkRepo 读仓库需要认证；token 不要回显）。只有两者都失败或私有源探测失败时才退回 `--mirror auto`，并在总结里说明退回了公网。
+- **先发现制品源，再装集群**。用 `rexyn_project_dependencies` 核对提供方。在提供方工作台项目、环境范围调 `rexyn_artifact_source`，有多条记录时明确选择原部署回执。确认服务可用性与受托只读凭据。禁止从机器摘要、会话或命令行提取令牌。缺少安全交接或预检失败时阻止购买并报告缺口。
 - **版本由用户决定（固定弹窗）**：装集群前先跑 `scripts/k3s-list-versions.sh` 拿到最近三个稳定版本，用一张 `AskUserQuestion` 给三个选项：①latest（写明版本号）②latest 之前一个版本（写明版本号）③latest 之前两个版本（写明版本号）。用户可以用 Other 自行填写任意版本。**不要默认 latest，也不要跳过这一步。**
-- **任意版本缺失都走同步，不是 latest 特例**：用选中版本跑 `--fetch-only --mirror private`；若预检 404，立刻执行
-  `bash scripts/k3s-artifact-sync.sh --version <版本> --kkrepo-base <内网地址> --token <api_token>`
-  把 binary / install.sh / airgap / sha256 下载校验后 PUT 到 `raw-hosted`，然后**同步等待**它结束并重跑预检；通过后再买机器。同步失败就停下来报告缺哪个文件，不要退回公网。
+- 对目标版本执行经授权的私有制品预检，缺少二进制、安装文件、离线镜像或校验文件时只允许经受管凭据的同步任务。复核通过后再采购，缺凭据或不具备受管同步时停止。
   说明：kkRepo 的 proxy 是**请求时同步回源**，没有后台补版本任务；404 还会进负缓存，所以不能靠“等一会儿再试”，必须显式同步到 hosted。
 - **操作者上行不是瓶颈**：私有源模式下脚本默认 `--artifact-mode node`，由每台节点直接从 kkRepo 拉 binary/install.sh/airgap 并校验 sha256；只有公网源才由操作者下载后 SCP。若节点访问不了制品源，显式传 `--artifact-mode operator`。
 - **join 必须用首台内网 IP**：脚本会回读 `/var/lib/rancher/k3s/server/node-token` 并把 `K3S_URL` 改成 `https://<首台内网IP>:6443`；不要用自造 token 或公网地址。

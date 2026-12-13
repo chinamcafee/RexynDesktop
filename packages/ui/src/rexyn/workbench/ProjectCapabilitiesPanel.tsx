@@ -15,6 +15,9 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText } from "../bridge.js";
 import { Notice } from "../ui.js";
+import { ProjectMachineLink } from "./WorkspaceLinks.js";
+import { sshBadge, useProbeClock, type MachineTarget } from "../machineStatus.js";
+import { MachineDiagnosis } from "../MachineDiagnosis.js";
 import {
   Callout,
   EmptyAsk,
@@ -46,14 +49,8 @@ interface ProjectResource {
   spec?: Record<string, unknown>;
 }
 
-interface ProjectMachine {
-  id: string;
-  name: string;
-  host: string;
-  user: string;
-  status: string;
+interface ProjectMachine extends MachineTarget {
   role?: string;
-  environmentID?: string;
 }
 
 interface CapabilityView {
@@ -104,6 +101,7 @@ export function ProjectCapabilitiesPanel(props: {
   onAsk?: (prompt: string) => void;
   onOpenWizard?: () => void;
 }): ReactElement {
+  const now = useProbeClock();
   const [view, setView] = useState<CapabilityView | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -115,7 +113,9 @@ export function ProjectCapabilitiesPanel(props: {
       const payload = await bridge<CapabilityView>(
         `/api/v2/projects/${encodeURIComponent(props.projectId)}/capabilities`,
       );
-      setView(payload);
+      if (payload?.project?.id !== props.projectId || !payload.summary) throw Error("本项目资源清单不完整，请刷新");
+      setView({ ...payload, environments: payload.environments ?? [], resources: payload.resources ?? [],
+        shared: payload.shared ?? [], machines: payload.machines ?? [], grants: payload.grants ?? [] });
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -229,9 +229,10 @@ export function ProjectCapabilitiesPanel(props: {
         title="机器"
         description="只显示归属到本项目的 SSH 目标；机器池里的其它机器在「账号与设备」里。"
         actions={
-          <Button variant="outline" size="sm" onClick={() => ask("为本项目接入一台机器：从云实例收编或直接 SSH 接入，探测系统与登录方式后登记归属。")}>
-            接入机器
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <ProjectMachineLink projectId={props.projectId} projectName={props.projectName} environments={view.environments} refresh={load}/>
+            <Button variant="outline" size="sm" onClick={() => ask("为本项目接入新机器，核对身份、环境和已有资源，先给出方案。")}>让 Agent 接入</Button>
+          </div>
         }
       >
         {view.machines.length === 0 ? (
@@ -245,14 +246,15 @@ export function ProjectCapabilitiesPanel(props: {
                 <div className="flex items-center gap-1.5">
                   <Server className="size-3.5 text-foreground-subtle" />
                   <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{machine.name}</span>
-                  <StatusPill tone={machine.status === "READY" ? "success" : "warning"} dot>
-                    {machine.status === "READY" ? "可达" : machine.status}
+                  <StatusPill tone={sshBadge(machine, now).tone} dot>
+                    {sshBadge(machine, now).label}
                   </StatusPill>
                 </div>
                 <div className="mt-0.5 truncate font-mono text-[10px] text-foreground-subtle">
                   {machine.host} · {machine.user}
                 </div>
                 {machine.role ? <div className="text-[10px] text-foreground-subtle">{machine.role}</div> : null}
+                <MachineDiagnosis machine={machine} refresh={load} />
               </div>
             ))}
           </div>

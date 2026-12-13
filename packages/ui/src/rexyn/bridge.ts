@@ -57,10 +57,12 @@ declare global {
 export class BridgeRequestError extends Error {
   readonly readiness: unknown;
   readonly status: number;
+  readonly code: string;
 
-  constructor(message: string, status: number, readiness?: unknown) {
+  constructor(message: string, status: number, readiness?: unknown, code = "") {
     super(message);
     this.status = status;
+    this.code = code;
     this.readiness = readiness;
   }
 }
@@ -130,6 +132,7 @@ export async function bridge<T>(
       detail || `Bridge 请求失败（${response.status}）`,
       response.status,
       fields(payload)["readiness"],
+      bridgeText(fields(fields(payload)["error"])["code"]) || bridgeText(fields(payload)["code"]),
     );
   }
   try {

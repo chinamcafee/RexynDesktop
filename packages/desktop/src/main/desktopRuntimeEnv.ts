@@ -37,7 +37,7 @@ import {
   resolveRemoteCdnBaseUrls as resolveOrderedRemoteCdnBaseUrls,
   type ResolveRemoteCdnOptions,
 } from "./remoteCdn.js";
-import { resolveBridgeOrigin } from "./rexynBridgeSupervisor.js";
+import { resolveBridgeDataDir, resolveBridgeOrigin } from "./rexynBridgeSupervisor.js";
 import { getElectronAppPath, isElectronAppPackaged } from "./desktopElectronApp.js";
 import { bundledCuaDriverPath, ensureCuaDriverShim } from "./rexynCuaPermissions.js";
 
@@ -619,6 +619,14 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
   // 受管控制通道的签名和执行器配置只交给 Bridge，不下发 Host、Agent 或外部命令。
   for (const key of Object.keys(inheritedEnv)) {
     if (key.toUpperCase().startsWith("REXYN_ACCESS_")) delete inheritedEnv[key];
+    if (key.toUpperCase().startsWith("ZCODE_REXYN_MCP_")) delete inheritedEnv[key];
+  }
+  const bundledMcp = packagedDesktop && !rawInheritedEnv.REXYN_BRIDGE_URL?.trim()
+    ? join(process.resourcesPath, "rexyn-mcp", "rexyn-mcp.mjs")
+    : undefined;
+  if (!rawInheritedEnv.REXYN_BRIDGE_URL?.trim()) {
+    delete inheritedEnv.REXYN_BRIDGE_TOKEN;
+    inheritedEnv.REXYN_BRIDGE_DATA_DIR = resolveBridgeDataDir({ ...rawInheritedEnv, REXYN_HOME: rexynHome });
   }
 
   return {
@@ -641,6 +649,10 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
     // Local Desktop only: enables the typed RexynProjectCreate tool. Remote hosts
     // without a Bridge keep the tool unregistered instead of failing at call time.
     REXYN_BRIDGE_URL: resolveBridgeOrigin(rawInheritedEnv),
+    ...(bundledMcp && existsSync(bundledMcp) ? {
+      ZCODE_REXYN_MCP_ENTRY: bundledMcp,
+      ZCODE_REXYN_MCP_NODE: process.execPath,
+    }:{}),
     // 显式注入编译期产品身份，保证主进程与 host 的身份语义一致；地址独立解析。
     // inheritedEnv 从 .env 通用变量补齐 ZCode/ZAI 链接，未覆盖时统一使用线上默认值。
     ZCODE_ENV,

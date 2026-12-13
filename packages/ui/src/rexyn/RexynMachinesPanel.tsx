@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
+import { MachineDiagnosis } from "./MachineDiagnosis.js";
 import { bridge, BridgeRequestError, bridgeText, errorText, formatTime } from "./bridge.js";
 import {
   inventoryOf,
@@ -117,9 +118,11 @@ function MachineCard({
   row,
   disabled,
   act,
+  refresh,
 }: {
   row: Row;
   disabled: boolean;
+  refresh: () => Promise<void>;
   act: (machine: MachineTarget, action: "probe" | "remove") => void;
 }) {
   const { machine, inventory, badge, result } = row;
@@ -213,10 +216,11 @@ function MachineCard({
             )}
           </Button>
         ) : null}
+        <MachineDiagnosis machine={machine} disabled={disabled} refresh={refresh} />
         {inventory.canProbe && machine.instance_id && badge.label !== "待刷新" ? (
           <span className="text-ui-sm text-foreground-subtle">{inventory.label}</span>
         ) : null}
-        <Button
+        {!machine.deployment_id ? <Button
           variant="ghost"
           size="sm"
           className="ml-auto gap-1 text-foreground-subtle"
@@ -225,7 +229,7 @@ function MachineCard({
         >
           <Trash2 className="size-3.5" />
           移除
-        </Button>
+        </Button> : null}
       </div>
       {inventory.hint ? (
         <p className="text-ui-sm text-foreground-subtle">{inventory.hint}</p>
@@ -364,6 +368,10 @@ export function RexynMachinesPanel(props: { onAsk?: (prompt: string) => void } =
         <MachineCard
           key={row.machine.id}
           row={row}
+          refresh={async () => {
+            setFeedback((old) => ({ ...old, [row.machine.id]: {} }));
+            await refresh();
+          }}
           act={(m, a) => void act(m, a)}
           disabled={loading || Boolean(loadError) || Boolean(row.result?.pending)}
         />

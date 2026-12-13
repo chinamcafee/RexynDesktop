@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { bridgeText } from "./bridge.js";
 import type { Tone } from "./workbench/cards.js";
 
@@ -14,6 +15,8 @@ export interface MachineTarget {
   auth_kind: string;
   status: string;
   project_id?: string;
+  deployment_id?: string;
+  identity_id?: string;
   environment_id?: string;
   last_probe_at?: string;
   last_error?: string;
@@ -137,7 +140,10 @@ export function inventoryOf(machine: MachineTarget, check: CloudCheck | undefine
 }
 
 // 云端清单只能确认登记关系。统计和卡片必须使用同一 SSH 状态，不能把历史成功一直标绿。
-export function sshBadge(machine: MachineTarget, now: number): MachineBadge {
+export function sshBadge(
+  machine: Pick<MachineTarget, "status" | "last_probe_at">,
+  now: number,
+): MachineBadge {
   const stamp = Date.parse(machine.last_probe_at ?? "");
   const elapsed = now - stamp;
   if (
@@ -149,4 +155,18 @@ export function sshBadge(machine: MachineTarget, now: number): MachineBadge {
   }
   if (machine.status === "UNREACHABLE") return { label: "SSH 不可达", tone: "danger" };
   return { label: "待探活", tone: "neutral" };
+}
+
+export function useProbeClock() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const handle = window.setInterval(tick, 5000);
+    window.addEventListener("focus", tick);
+    return () => {
+      window.clearInterval(handle);
+      window.removeEventListener("focus", tick);
+    };
+  }, []);
+  return now;
 }

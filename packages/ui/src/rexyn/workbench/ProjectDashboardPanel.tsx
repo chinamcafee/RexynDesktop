@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
+import { sshBadge, useProbeClock } from "../machineStatus.js";
 import { Notice } from "../ui.js";
 import { ProjectDependenciesPanel } from "./ProjectDependenciesPanel.js";
 import {
@@ -54,6 +55,7 @@ interface DashboardResource {
 }
 
 interface DashboardMachine {
+  last_probe_at?: string;
   id: string;
   name: string;
   host: string;
@@ -217,6 +219,7 @@ export function ProjectDashboardPanel(props: {
   onCreateEnvironment?: () => void;
 }): ReactElement {
   const { onAsk, projectId, projectName } = props;
+  const now = useProbeClock();
   const [data, setData] = useState<Dashboard | null>(null);
   const [days, setDays] = useState<"7" | "14" | "30">("14");
   const [busy, setBusy] = useState("");
@@ -287,7 +290,7 @@ export function ProjectDashboardPanel(props: {
   const { health, cost, todos, runs, counts } = data;
   const costTone: Tone = cost.deltaCents > 0 ? "warning" : cost.deltaCents < 0 ? "success" : "neutral";
   const healthTone = HEALTH_TONE[health.state] ?? "neutral";
-  const readyMachines = data.machines.filter((machine) => machine.status === "REACHABLE").length;
+  const readyMachines = data.machines.filter((machine) => sshBadge(machine, now).tone === "success").length;
   const maxKind = Math.max(1, ...cost.byKind.map((slice) => slice.cents));
   const envCost = new Map(cost.byEnvironment.map((slice) => [slice.key, slice]));
 
@@ -423,7 +426,7 @@ export function ProjectDashboardPanel(props: {
           {
             label: "机器",
             value: counts.machines ? `${readyMachines}/${counts.machines}` : "—",
-            hint: counts.machines ? "可达 / 已登记" : "还没有机器",
+            hint: counts.machines ? "近五分钟 SSH 可达 / 已登记" : "还没有机器",
             tone: counts.machines === 0 ? "warning" : readyMachines === counts.machines ? "success" : "danger",
           },
           {
@@ -654,7 +657,7 @@ export function ProjectDashboardPanel(props: {
             {data.machines.map((machine) => (
               <StatusPill
                 key={machine.id}
-                tone={machine.status === "REACHABLE" ? "success" : machine.status === "UNREACHABLE" ? "danger" : "neutral"}
+                tone={sshBadge(machine, now).tone}
                 dot
               >
                 <Server className="size-3" />

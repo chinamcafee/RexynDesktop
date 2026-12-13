@@ -53,6 +53,38 @@ try {
  window.probes=0;
  window.reads=0;
  window.rexyn={request:async q=>{
+  if(window.scenario==="workspace" || window.scenario==="diagnose"){
+   const scope={deploymentId:"old",projectId:"p",environmentId:"e"};
+   const project={id:"p",name:"示例服务",ownerId:"operator",visibility:"private",kind:"standard",createdAt:"2026-12-01T00:00:00Z"};
+   const env={id:"e",name:"staging",profile:"single_linux",projectId:"p"};
+   const picked={machineId:"active",identityId:"test:ops",instanceId:"vm-current",region:"test-1",vendor:"cloud-a",host:live.host,port:22};
+   if(q.path==="/api/v2/access/workspace/deployments")return reply({deployments:[{...scope,name:project.name,environment:"staging",provider:"cloud-a",revision:"deploy-1",linked:!!window.linked}]});
+   if(q.path==="/api/v2/access/workspace/link"){if(q.body.deploymentId!=="old"||q.body.revision!=="deploy-1"||!q.body.confirm)throw Error("bad link");window.linked=true;return reply({workspace:scope})}
+   if(q.path==="/api/v2/projects")return reply({projects:window.linked?[project]:[]});
+   if(q.path==="/api/v2/projects/p")return reply({project,environments:[env]});
+   if(q.path.startsWith("/api/v2/projects/p/dashboard"))return reply({error:{message:"合成环境暂无指标"}},503);
+   if(q.path==="/api/v2/projects/p/capabilities")return reply({project,environments:[env],resources:window.bound?[{id:"res",kind:"compute",provider:"cloud-a",externalId:"vm-current",environmentId:"e",state:"active"}]:null,machines:window.bound?[live]:null,shared:null,summary:{shared:0,monthlyCents:0}});
+   if(q.path.startsWith("/api/v2/access/workspace/machines?"))return reply({workspace:scope,machines:[{...picked,state:window.bound?"linked":"eligible",revision:"machine-1"}]});
+   if(q.path.startsWith("/api/v2/workspace/orders?"))return reply({orders:[{planId:"plan-a",region:"test-1",identityId:"test:ops",state:"received",instances:["vm-current"]}]});
+   if(q.path==="/api/v2/access/workspace/claim"){
+    if(!window.linked||!q.body.confirm||q.body.machineId!=="active"||q.body.revision!=="machine-1"||q.body.projectId!=="p"||q.body.environmentId!=="e")throw Error("bad claim");
+    if(window.stale){window.stale=false;return reply({error:{code:"target_changed",message:"实例归属已变化"}},409)}
+    window.bound=true;return reply({workspace:scope,machine:{...picked,state:"linked",resourceId:"res"}})
+   }
+   if(q.path.startsWith("/api/v2/workspace/diagnosis?"))return reply({machineId:"active",port:22,claimed:true,code:"ingress_missing",inventory:"matched",ingress:"no_allow",probe:"timeout",summary:"关联安全组未放行登记的 SSH 端口",nextStep:"核对独立到期保障后可预览短时复测"});
+   if(q.path.startsWith("/api/v2/access/workspace/recovery/status"))return reply(window.outcome||{state:"none",machineId:"active"});
+   if(q.path.endsWith("recovery/preview")){
+    if(window.workerMissing)return reply({error:{code:"worker_required",message:"未登记独立到期执行器"}},409);
+    return reply({previewId:"pr",machineId:"active",revision:"revision",existing:false,expiresAt:new Date(Date.now()+300000).toISOString(),rule:{...scope,provider:"cloud-a",identity:"test:ops",region:"test-1",instance:"vm-current",group:"sg-sample",networkId:"network",accountId:"account",instanceId:"vm-current",source:"192.0.2.30",targetIp:"192.0.2.10",port:22}});
+   }
+   if(q.path.endsWith("recovery/decide")){
+    if(q.body.previewId!=="pr"||q.body.revision!=="revision"||q.body.machineId!=="active"||q.body.decision!=="approve")throw Error("bad decision");
+    window.decisions=(window.decisions||0)+1;
+    window.outcome={machineId:"active",operationId:"pr",state:"cleanup_pending",probe:"passed",cleanup:"pending"};
+    return reply(window.outcome);
+   }
+   if(q.path.endsWith("recovery/reconcile")){window.outcome={...window.outcome,state:"complete",cleanup:"released"};return reply(window.outcome)}
+  }
   if(q.path.startsWith("/api/machines?")||q.path==="/api/machines"){
    window.reads++;
    if(window.scenario==="broken")return reply({error:{code:"bridge_offline",message:"读取失败",nextStep:"稍后重试"}},503);
@@ -96,6 +128,7 @@ try {
   throw Error("unexpected route");
  }};
  const wrap=child=><ZCodeIntlProvider initialLocale="zh-CN"><div className="min-h-screen p-4 bg-background text-foreground">{child}</div></ZCodeIntlProvider>;
+ window.showDiagnose=()=>{window.scenario="diagnose";live.project_id="p";live.deployment_id="old";live.environment_id="e";live.status="UNREACHABLE";live.identity_id="test:ops";root.render(wrap(<RexynMachinesPanel/>))};
  window.showCloud=async()=>{
   const {RexynCloudPanel}=await import("@/rexyn/RexynCloudPanel");
   root.render(wrap(<RexynCloudPanel/>));
@@ -275,6 +308,66 @@ try {
   assert.equal(selected.identity_id, "test:two");
   assert.equal(await page.getByText("节点-test:one").count(), 0);
   await shot("UI16-identity");
+  await page.evaluate(() => window.workbench("workspace"));
+  await button("接入工作台").waitFor();
+  await shot("UI17-existing");
+  await button("接入工作台").click();
+  await button("确认接入").waitFor();
+  assert.equal(await page.evaluate(() => Boolean(window.linked)), false);
+  await shot("UI18-link-preview");
+  await button("确认接入").click();
+  await page
+    .getByRole("button", { name: /示例服务/ })
+    .first()
+    .click();
+  await nav.getByRole("button", { name: "资源", exact: true }).click();
+  await button("关联机器").click();
+  await wait("vm-current");
+  await shot("UI19-choose");
+  await button("核对归属").click();
+  await button("确认关联").waitFor();
+  await shot("UI20-claim");
+  await page.evaluate(() => {
+    window.stale = true;
+  });
+  await button("确认关联").click();
+  await page
+    .getByText(/实例归属已变化/)
+    .first()
+    .waitFor();
+  await shot("UI21-conflict");
+  assert.equal(await page.evaluate(() => Boolean(window.bound)), false);
+  await button("重新核对").click();
+  await button("核对归属").click();
+  await button("确认关联").click();
+  await wait("关联访问");
+  await shot("UI22-claimed");
+  await page.evaluate(() => window.showDiagnose());
+  await button("诊断").click();
+  await wait("关联安全组未放行登记的 SSH 端口");
+  await shot("UI23-diagnosis");
+  await page.evaluate(() => {
+    window.workerMissing = true;
+  });
+  await button("预览短时复测").click();
+  await wait("选择执行器配置");
+  await shot("UI24-worker");
+  await page.evaluate(() => {
+    window.workerMissing = false;
+  });
+  await button("预览短时复测").click();
+  await button("批准并复测").waitFor();
+  await shot("UI25-approval");
+  await button("批准并复测").click();
+  await wait("待核销");
+  await shot("UI26-pending");
+  await button("核对回收").click();
+  await wait("已回收");
+  await shot("UI27-recovered");
+  assert.equal(await page.evaluate(() => window.decisions), 1);
+  await page.setViewportSize({ width: 420, height: 700 });
+  await page.evaluate(() => (document.documentElement.className = "light theme-zai-light"));
+  await shot("UI28-narrow");
   assert.deepEqual(errors, []);
   console.log(
     "machine pool, structured errors, guarded targets, recovery and access navigation passed",

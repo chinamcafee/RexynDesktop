@@ -1,4 +1,4 @@
-import { app, session, BrowserWindow, ipcMain, net, shell } from "electron";
+import { app, session, BrowserWindow, dialog, ipcMain, net, shell } from "electron";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -60,6 +60,7 @@ export function registerRexynBridgeIpc(
       return { status: 400, body: "" };
     }
     const access =
+      route === "/api/cloud/compute/approve/decide" ||
       route === "/local/kubeconfig/toggle" ||
       (route.startsWith("/api/v2/") && route.includes("/access/"));
     if (
@@ -74,10 +75,27 @@ export function registerRexynBridgeIpc(
     ) {
       return { status: 403, body: JSON.stringify({ error: { code: "desktop_required" } }) };
     }
+    if (route === "/api/v2/access/workspace/worker") {
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      if (!parent || request.method !== "POST" || request.path !== route || Object.keys(request.body ?? {}).length) {
+        return { status: 403, body: "" };
+      }
+      const choice = await dialog.showOpenDialog(parent, {
+        title: "选择已获授权的独立执行器客户端配置",
+        filters: [{ name: "客户端配置", extensions: ["json"] }],
+        properties: ["openFile", "dontAddToRecent"],
+      });
+      if (choice.canceled || !choice.filePaths[0] || parent.isDestroyed() ||
+        event.sender.isDestroyed() || !trusted(event.sender.id, event.sender.getURL())) {
+        return { status: 409, body: JSON.stringify({ error: { code: "cancelled", message: "未登记执行器" } }) };
+      }
+      request.body = { profilePath: choice.filePaths[0] };
+    }
     const controller = new AbortController();
     // 机器探活先核对实例（最多 8 秒），再执行只读 SSH（最多 15 秒），保留读取失败报告的时间。
     const slowPost = request.method === "POST" && (access || route === "/api/machines/probe");
-    const timer = setTimeout(() => controller.abort(), slowPost ? 30_000 : 15_000);
+    const timeout = route === "/api/v2/access/workspace/recovery/decide" ? 90_000 : slowPost ? 30_000 : 15_000;
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const headers: Record<string, string> = { Accept: "application/json" };
       if (request.method !== "GET") headers["Content-Type"] = "application/json";

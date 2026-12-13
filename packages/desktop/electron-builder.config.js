@@ -1064,6 +1064,11 @@ export default {
     { from: resolve(workspaceRoot, "..", "scripts", "k3s-artifact-sync.sh"), to: "scripts/k3s-artifact-sync.sh" },
     { from: resolve(workspaceRoot, "..", "scripts", "k3s-list-versions.sh"), to: "scripts/k3s-list-versions.sh" },
     { from: resolve(workspaceRoot, "..", "configs", "artifact-sources.conf"), to: "configs/artifact-sources.conf" },
+    // 只安装受控入口和同代清单。干净安装不能依赖开发仓库或个人 MCP 配置。
+    ...["rexyn-mcp.mjs", "kkrepo-repositories.json"].map((name) => ({
+      from: resolve(workspaceRoot, "..", "RexynControlPlane", "scripts", name),
+      to: "rexyn-mcp/" + name,
+    })),
 
     ...(targetPlatform.os === "darwin"
       ? [
