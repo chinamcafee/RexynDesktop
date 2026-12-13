@@ -61,7 +61,11 @@ try {
    if(q.path==="/api/v2/access/workspace/deployments")return reply({deployments:[{...scope,name:project.name,environment:"staging",provider:"cloud-a",revision:"deploy-1",linked:!!window.linked}]});
    if(q.path==="/api/v2/access/workspace/link"){if(q.body.deploymentId!=="old"||q.body.revision!=="deploy-1"||!q.body.confirm)throw Error("bad link");window.linked=true;return reply({workspace:scope})}
    if(q.path==="/api/v2/projects")return reply({projects:window.linked?[project]:[]});
-   if(q.path==="/api/v2/projects/p")return reply({project,environments:[env]});
+   if(q.path==="/api/v2/projects/p")return reply({project,environments:window.multiple?[env,{...env,id:"other",name:"prod"}]:[env]});
+   if(q.path==="/api/v2/workspace/scopes"){
+    window.scopesRead=true;
+    return reply({scopes:[{workspace:{...scope,projectId:"different",deploymentId:"external"}},{workspace:scope}]});
+   }
    if(q.path.startsWith("/api/v2/projects/p/dashboard"))return reply({error:{message:"合成环境暂无指标"}},503);
    if(q.path==="/api/v2/projects/p/capabilities")return reply({project,environments:[env],resources:window.bound?[{id:"res",kind:"compute",provider:"cloud-a",externalId:"vm-current",environmentId:"e",state:"active"}]:null,machines:window.bound?[live]:null,shared:null,summary:{shared:0,monthlyCents:0}});
    if(q.path.startsWith("/api/v2/access/workspace/machines?"))return reply({workspace:scope,machines:[{...picked,state:window.bound?"linked":"eligible",revision:"machine-1"}]});
@@ -136,7 +140,8 @@ try {
  window.workbench=async mode=>{
   const {RexynWorkbenchPage}=await import("@/rexyn/workbench/RexynWorkbenchPage");
   window.scenario=mode;
-  root.render(wrap(<RexynWorkbenchPage key={mode} onOpenCapabilities={()=>{}} onOpenVault={()=>{}}/>));
+  root.render(wrap(<RexynWorkbenchPage key={mode} onOpenCapabilities={()=>{}} onOpenVault={()=>{}}
+   onStartVibe={(prompt,id)=>window.asked={prompt,id}} onCreateDeployment={()=>window.createCount=(window.createCount||0)+1}/>));
  };
  root.render(wrap(<RexynMachinesPanel/>));
  `,
@@ -278,6 +283,11 @@ try {
   await page.setViewportSize({ width: 1120, height: 840 });
   await page.evaluate(() => window.workbench("empty"));
   await page.getByText(/项目详情的「访问」/).waitFor();
+  const createButtons = page.getByRole("button", { name: "新建项目", exact: true });
+  assert.equal(await createButtons.count(), 2);
+  for (const item of await createButtons.all()) await item.click();
+  assert.equal(await page.evaluate(() => window.createCount), 2);
+  assert.equal(await page.evaluate(() => window.asked), undefined);
   await shot("UI12-project-empty");
   await page.evaluate(() => window.workbench("project"));
   await page.getByRole("button", { name: /验收项目/ }).click();
@@ -342,6 +352,24 @@ try {
   await button("确认关联").click();
   await wait("关联访问");
   await shot("UI22-claimed");
+  await page.waitForFunction(() => window.scopesRead);
+  await button("健康巡检").click();
+  const ask = await page.evaluate(() => window.asked);
+  assert.equal(ask.id, "old");
+  assert.match(ask.prompt, /工作台项目 p，环境 e，部署 old/);
+  await page.evaluate(() => {
+    window.multiple = true;
+    window.asked = null;
+    window.scopesRead = false;
+  });
+  await button("返回").click();
+  await page.getByRole("button", { name: /示例服务/ }).first().click();
+  await button("健康巡检").click();
+  const ambiguous = await page.evaluate(() => window.asked);
+  assert.equal(ambiguous.id, undefined);
+  assert.match(ambiguous.prompt, /工作台项目 p。先核对部署与环境/);
+  assert.equal(await page.evaluate(() => window.scopesRead), false);
+  console.log("two creation actions, unique mapping and ambiguous workbench scopes passed");
   await page.evaluate(() => window.showDiagnose());
   await button("诊断").click();
   await wait("关联安全组未放行登记的 SSH 端口");

@@ -104,6 +104,14 @@ export interface CreateTaskOptions {
 
 export type CreateTaskRequest = ZCodeProvider | CreateTaskOptions;
 
+export type RexynVibeOptions = { toolMentions?: readonly string[] } & (
+  | { bindProject?: boolean; workbenchDeployment?: never }
+  | {
+      bindProject: false;
+      workbenchDeployment: import("@/rexyn/RexynProjectSections.js").DeploymentProject | null;
+    }
+);
+
 export interface RemoteWorkspaceRecoveryStatus {
   mode: "automatic" | "manual";
   attempt?: number;
@@ -277,7 +285,13 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   onPurchaseRexynCluster: (
     project: import("@/rexyn/RexynProjectSections.js").DeploymentProject,
   ) => void;
-  onStartRexynVibe: (prompt: string, mention?: ComposerMentionPrefill, phase?: import("@/rexyn/phases.js").RexynPhase, skillMentions?: string[]) => void;
+  onStartRexynVibe: (
+    prompt: string,
+    mention?: ComposerMentionPrefill,
+    phase?: import("@/rexyn/phases.js").RexynPhase,
+    skillMentions?: string[],
+    options?: RexynVibeOptions,
+  ) => void;
   onCreateRexynTask: () => void;
   onOpenCreateRexynProject: () => void;
   onRexynProjectDeleted: (

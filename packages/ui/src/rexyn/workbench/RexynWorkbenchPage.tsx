@@ -21,8 +21,7 @@ import { RexynDeployWizard } from "./RexynDeployWizard.js";
 import { AskDock } from "./cards.js";
 import { CapabilityConsole } from "./CapabilityConsole.js";
 import { ProjectCapabilitiesPanel } from "./ProjectCapabilitiesPanel.js";
-import { REXYN_PROJECT_CREATE_VIBE_PROMPT } from "../creationPrompt.js";
-import { PendingDeployments } from "./WorkspaceLinks.js";
+import { PendingDeployments, useWorkspaceAsk } from "./WorkspaceLinks.js";
 import { ProjectDashboardPanel } from "./ProjectDashboardPanel.js";
 import { moveAccessFocus } from "./access/accessPresentation.js";
 import { AccessRecoveryPanel } from "./access/AccessInbox.js";
@@ -120,7 +119,8 @@ export function RexynWorkbenchPage(props: {
   onStartAccessVibe?: import("@/rexyn/access/rexynAccessStore.js").StartAccessVibe;
   onOpenVault: () => void;
   /** 打开 Vibe 会话：所有"需要值"的地方都从这里进入对话，而不是弹表单。 */
-  onStartVibe?: (prompt: string) => void;
+  onStartVibe?: (prompt: string, deploymentId?: string) => void;
+  onCreateDeployment: () => void;
   /** 当前工作区路径，作为向导里的默认项目目录。 */
   workspacePath?: string;
 }): ReactElement {
@@ -172,6 +172,7 @@ export function RexynWorkbenchPage(props: {
     () => projects.find((project) => project.id === selectedId) ?? null,
     [projects, selectedId],
   );
+  const askProject = useWorkspaceAsk(selected?.id, environments, props.onStartVibe);
 
   useEffect(() => {
     if (!selected) {
@@ -247,11 +248,7 @@ export function RexynWorkbenchPage(props: {
             type="button"
             size="sm"
             className="gap-1.5"
-            onClick={() =>
-              props.onStartVibe?.(
-                REXYN_PROJECT_CREATE_VIBE_PROMPT,
-              )
-            }
+            onClick={props.onCreateDeployment}
           >
             <Plus className="size-3.5" />
             新建项目
@@ -324,7 +321,7 @@ export function RexynWorkbenchPage(props: {
             onOpenVault={props.onOpenVault}
             onCreateEnvironment={() => setCreateEnvOpen(true)}
             onOpenWizard={() => setWizardOpen(true)}
-            onAsk={props.onStartVibe}
+            onAsk={askProject}
           />
         ) : (
           <ProjectsSection
@@ -332,11 +329,7 @@ export function RexynWorkbenchPage(props: {
             projects={projects}
             runs={runs}
             onOpen={setSelectedId}
-            onCreate={() =>
-              props.onStartVibe?.(
-                REXYN_PROJECT_CREATE_VIBE_PROMPT,
-              )
-            }
+            onCreate={props.onCreateDeployment}
           />
         )
       ) : null}
@@ -577,7 +570,7 @@ function ProjectWorkbench(props: {
           拆成十几个互不相干的会话。 */}
       <AskDock
         title={`交给 Agent · ${props.project.name}`}
-        hint="发送后在本项目里开一次会话；资源与审批都归到本项目"
+        hint="先核对项目和环境，变更按权限审批"
         placeholder="评估当前项目在目标环境的部署成本和访问方案"
         suggestions={[
           { id: "assess", label: "评估并部署", prompt: "先评估当前项目该用哪种形态，给出成本与风险，再生成计划等我审批。" },

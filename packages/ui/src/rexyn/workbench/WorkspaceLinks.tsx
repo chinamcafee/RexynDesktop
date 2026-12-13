@@ -14,6 +14,46 @@ import { ChoiceChips, FactSheet, StatusPill } from "./cards.js";
 
 const path = "/api/v2/access/workspace/";
 type Scope = { projectId: string; environmentId: string; deploymentId: string };
+
+// 工作台与侧栏是两个独立的选择器。作用域来自当前项目，缺少唯一来源时只传核对意图。
+export function useWorkspaceAsk(
+  projectId: string | undefined,
+  environments: { id: string; projectId: string }[],
+  start?: (prompt: string, deploymentId?: string) => void,
+) {
+  const [scope, setScope] = useState<Scope>();
+  const enabled = Boolean(start);
+  const active = environments.filter((entry) => entry.projectId === projectId);
+  const environmentId = active.length === 1 ? active[0]?.id : undefined;
+  useEffect(() => {
+    setScope(undefined);
+    if (!projectId || !environmentId || !enabled) return;
+    let current = true;
+    void bridge<{ scopes?: { workspace?: Scope }[] }>("/api/v2/workspace/scopes")
+      .then((result) => {
+        if (!current) return;
+        const matched = (result.scopes ?? []).filter((item) => item?.workspace?.projectId === projectId);
+        const only = matched.length === 1 ? matched[0]?.workspace : undefined;
+        if (only?.environmentId === environmentId && only.deploymentId) setScope(only);
+      })
+      .catch(() => {
+        if (current) setScope(undefined);
+      });
+    return () => {
+      current = false;
+    };
+  }, [projectId, environmentId, enabled]);
+  return (prompt: string) => {
+    if (!projectId || !start) return;
+    const current =
+      scope?.projectId === projectId && scope.environmentId === environmentId ? scope : undefined;
+    const instruction = current
+      ? `工作台项目 ${projectId}，环境 ${current.environmentId}，部署 ${current.deploymentId}。先用 rexyn_workspace_list 核对这三项，不一致时停止。`
+      : `工作台项目 ${projectId}。先核对部署与环境，范围不明时询问用户，禁止在确认前操作资源。`;
+    start(`${instruction}\n${prompt}`, current?.deploymentId);
+  };
+}
+
 type Source = Scope & {
   name: string;
   provider: string;

@@ -3015,7 +3015,13 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                               onStartAccessVibe={onStartAccessVibe}
                               onOpenCapabilities={handleOpenRexynOps}
                               onOpenVault={handleOpenRexynVault}
-                              onStartVibe={onStartRexynVibe}
+                              onCreateDeployment={onOpenCreateRexynProject}
+                              onStartVibe={(prompt, id) =>
+                                onStartRexynVibe(prompt, undefined, "ops", undefined, {
+                                  bindProject: false,
+                                  workbenchDeployment: deployment.projects.find((p) => p.id === id) ?? null,
+                                })
+                              }
                               workspacePath={workspaceAbsPath}
                             />
                           </main>

@@ -91,7 +91,7 @@ import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js"
 import { useWorkspaceTerminalTaskNotifications } from "@/hooks/useTaskNotifications.js";
 import { useMarketingTaskCompletionRefresh } from "@/components/marketing-touch/useMarketingTaskCompletionRefresh.js";
 import { useOffPeakTaskNotifications } from "@/hooks/useOffPeakTaskNotifications.js";
-import type { AppProps, WorkspaceMainView } from "@/app-shell/types.js";
+import type { AppProps, RexynVibeOptions, WorkspaceMainView } from "@/app-shell/types.js";
 import type {
   ChatSearchResultHighlightRequest,
   ConversationFindMatchState,
@@ -1086,28 +1086,28 @@ export function App({
       mention?: import("@/store/zcodeSessionStoreTypes.js").ComposerMentionPrefill,
       phase?: import("@/rexyn/phases.js").RexynPhase,
       skillMentions?: string[],
-      options?: {
-        bindProject?: boolean;
-        workspace?: { workspacePath: string; workspaceIdentity?: string };
-        toolMentions?: readonly string[];
-      },
+      options?: RexynVibeOptions,
     ) => {
       preserveNextSettingsExit();
       setWorkspaceMainView("chat");
-      // kkRepo 这类独立会话必须落在 conversation 工作区：绑到项目 workspace 后，
-      // 一旦切项目它就会被当成该项目的会话，历史里再也找不回来。
-      const bindProject = options?.bindProject !== false && Boolean(activeRexynProjectWorkspace);
+      // 工作台与侧栏可以指向不同项目，不能让上一次的选择成为新草稿的部署上下文。
+      if (options?.workbenchDeployment !== undefined) {
+        setActiveRexynProjectId(options.workbenchDeployment?.id ?? "");
+        setActiveRexynProjectWorkspace(options.workbenchDeployment?.workspace_path ?? "");
+        setPendingRexynTemplate("");
+      }
       const workspace =
-        options?.workspace ??
-        (bindProject && activeRexynProjectWorkspace
+        options?.bindProject !== false && activeRexynProjectWorkspace
           ? { workspacePath: activeRexynProjectWorkspace }
-          : undefined);
+          : undefined;
       // 验证码是跨流程的：每个 Rexyn 会话都预载通用能力，
       // 不依赖某条提示词里刚好提到了它。
       const skillMentionsWithVerification = Array.from(
         new Set([...(skillMentions ?? []), "human-verification"]),
       );
       onCreateTask({
+        // 缺省 projectId 会继承活动标签页及其 Host。工作台 ID 不能充当编辑器项目 ID。
+        ...(options?.bindProject === false ? { hostId: "local", projectId: null, taskGroupId: null } : {}),
         initialPrompt: withRexynConversationRules(prompt),
         ...(mention ? { initialPromptMention: mention } : {}),
         initialPromptSkillMentions: skillMentionsWithVerification,
@@ -1118,7 +1118,7 @@ export function App({
         ...(workspace ? { targetWorkspace: workspace } : {}),
       });
     },
-    [activeRexynProjectId, activeRexynProjectWorkspace, onCreateTask, preserveNextSettingsExit],
+    [activeRexynProjectWorkspace, onCreateTask, preserveNextSettingsExit],
   );
   // 独立本机草稿只携带范围引用。真正的会话通过 Bridge 认领申请后仍需人工确认。
   const handleStartAccessVibe = useCallback<import("@/rexyn/access/rexynAccessStore.js").StartAccessVibe>(
@@ -1169,6 +1169,7 @@ export function App({
     // 否则新项目的会话会出现在旧项目的历史里。
     setActiveRexynProjectId("");
     setActiveRexynProjectWorkspace("");
+    setPendingRexynTemplate("");
     handleStartRexynVibe(
       REXYN_PROJECT_CREATE_VIBE_PROMPT,
       REXYN_PROJECT_CREATE_VIBE_MENTION,
@@ -1177,41 +1178,19 @@ export function App({
       { toolMentions: REXYN_BUILTIN_TOOL_MENTIONS, bindProject: false },
     );
   }, [handleStartRexynVibe]);
-  /**
-   * 「部署 kkRepo」入口。
-   *
-   * 与“创建部署项目”分开：kkRepo 是第 4 层的一个 recipe，装机链路自己会买机器
-   * 或接管已有实例，不需要先有 DeploymentProject。按 ops 阶段开一个普通会话，
-   * 提示词里写死工具顺序与付费确认点。
-   */
+  /** 先核对已有部署，新建时使用独立本机草稿，由 Root 统一准备一次目录。 */
   const handleDeployRexynKkRepo = useCallback(() => {
-    // kkRepo 是 standard 部署项目（template=kkrepo），但它是一个**新**项目：
-    // 会话不能继承当前选中项目的 workspace，否则新项目的会话会挂在旧项目名下。
+    // 选择模板本身不能证明目标项目。先解除侧栏选择，后续按明确回执复用或建项。
     setActiveRexynProjectId("");
     setActiveRexynProjectWorkspace("");
-    // 控制台页面由模型第一次 attach 时打开：这一刻会话已经存在，标签页才归属
-    // 当前对话，登录态和后续 Browser Use 都落在同一个面板里。
-    const start = (workspace?: { workspacePath: string; workspaceIdentity?: string }) => {
-      handleStartRexynVibe(
-        REXYN_KKREPO_DEPLOY_VIBE_PROMPT,
-        undefined,
-        "ops",
-        [...REXYN_KKREPO_DEPLOY_SKILL_MENTIONS],
-        {
-          toolMentions: REXYN_KKREPO_DEPLOY_TOOL_MENTIONS,
-          bindProject: false,
-          ...(workspace ? { workspace } : {}),
-        },
-      );
-    };
-    if (!onResolveConversationWorkspace) {
-      start();
-      return;
-    }
-    void onResolveConversationWorkspace()
-      .then((target) => start(target))
-      .catch(() => start());
-  }, [handleStartRexynVibe, onResolveConversationWorkspace]);
+    handleStartRexynVibe(
+      REXYN_KKREPO_DEPLOY_VIBE_PROMPT,
+      undefined,
+      "project-create",
+      [...REXYN_KKREPO_DEPLOY_SKILL_MENTIONS],
+      { toolMentions: REXYN_KKREPO_DEPLOY_TOOL_MENTIONS, bindProject: false },
+    );
+  }, [handleStartRexynVibe]);
   /**
    * 独立会话：本地 Demo 与一次性验证。
    *
