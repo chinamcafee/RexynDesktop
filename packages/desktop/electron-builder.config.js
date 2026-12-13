@@ -13,6 +13,7 @@ import { resolveNativeSearchReleasePlan } from "../../scripts/native-search-tool
 import { getBuildMetadata } from "./scripts/build-metadata.mjs";
 import { collectRuntimeModuleClosureEntries } from "./scripts/runtime-dependency-closure.mjs";
 import {
+  preparePackagedPtyHelper,
   resolvePackagedNodePtyPrebuildPath,
   restoreTargetNodePtyPrebuild,
 } from "./scripts/node-pty-package-assets.mjs";
@@ -699,12 +700,14 @@ function assertPackagedNativeResourcePolicy(context) {
 }
 
 function assertPackagedNodePtyPrebuild(context) {
-  const targetBinaryPath = resolvePackagedNodePtyPrebuildPath({
+  const target = {
     resourcesDir: resolvePackagedResourcesDir(context),
     platformKey: targetPlatform.key,
-  });
+  };
+  const targetBinaryPath = resolvePackagedNodePtyPrebuildPath(target);
   if (!existsSync(targetBinaryPath))
     throw new Error(`node-pty 预编译产物缺失: ${targetBinaryPath}`);
+  preparePackagedPtyHelper(target);
 }
 
 function assertPackagedCuaSharp(context) {

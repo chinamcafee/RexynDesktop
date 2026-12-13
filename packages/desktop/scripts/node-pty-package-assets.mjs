@@ -1,4 +1,15 @@
-import { cpSync, existsSync, mkdirSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  cpSync,
+  existsSync,
+  fchmodSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 
@@ -68,4 +79,29 @@ export function resolvePackagedNodePtyPrebuildPath({ resourcesDir, platformKey }
     platformKey,
     "pty.node",
   );
+}
+
+// macOS 的 node-pty 原生模块在首个终端启动前就需要此程序。只在最终 asar 整理后、
+// 代码签名前更正包内文件，不能靠用户对安装目录拥有写权限。
+export function preparePackagedPtyHelper({ resourcesDir, platformKey }) {
+  if (platformKey !== "darwin-arm64" && platformKey !== "darwin-x64") return;
+  const root = realpathSync(resourcesDir);
+  const prebuild = resolvePackagedNodePtyPrebuildPath({ resourcesDir: root, platformKey });
+  const helper = resolve(dirname(prebuild), "spawn-helper");
+  if (!lstatSync(helper).isFile() || realpathSync(helper) !== helper) {
+    throw new Error("node-pty spawn-helper must be a packaged regular file");
+  }
+  const fd = openSync(helper, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size === 0) {
+      throw new Error("Invalid or linked node-pty spawn-helper");
+    }
+    fchmodSync(fd, 0o755);
+    if ((fstatSync(fd).mode & 0o7777) !== 0o755) {
+      throw new Error("Packaged node-pty spawn-helper is not executable");
+    }
+  } finally {
+    closeSync(fd);
+  }
 }
