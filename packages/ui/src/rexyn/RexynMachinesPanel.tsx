@@ -1,327 +1,484 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Cpu, HardDrive, Radar, RefreshCw, Server, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import {
+  CheckCircle2,
+  Loader2,
+  Radar,
+  RefreshCw,
+  Server,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
-import { bridge, errorText, formatTime } from "./bridge.js";
-import { Notice, Panel } from "./ui.js";
+import { bridge, BridgeRequestError, bridgeText, errorText, formatTime } from "./bridge.js";
 import {
-  Callout,
+  inventoryOf,
+  readReport,
+  sshBadge,
+  type MachineBadge,
+  type MachineList,
+  type MachineTarget,
+  type ProbeReport,
+} from "./machineStatus.js";
+import {
+  CollapsibleSection,
   EmptyAsk,
   FactSheet,
   MetricStrip,
   PageHeader,
   Section,
   StatusPill,
-  type Tone,
 } from "./workbench/cards.js";
 
-/**
- * 机器（第 3 层）。
- *
- * 一台机器 = host + user + 一种认证方式。这里不提供"登记表"：
- * - 云上的机器由「接管云」收编，实例 ID 与地址自动带入；
- * - 非云机器由 Agent 在对话里接入（它自己探测 OS、用户与认证方式）；
- * - 人只做两件事：看一眼事实，点一下探活。
- */
-
-interface MachineTarget {
-  id: string;
-  name: string;
-  source: string;
-  vendor_id?: string;
-  region?: string;
-  instance_id?: string;
-  host: string;
-  port: number;
-  user: string;
-  auth_kind: string;
-  key_path?: string;
-  status: string;
-  project_id?: string;
-  environment_id?: string;
-  role?: string;
-  last_probe_at?: string;
-  last_error?: string;
-  facts?: Record<string, string>;
+interface Feedback {
+  pending?: "probe" | "remove";
+  report?: ProbeReport;
+  error?: string;
+}
+interface Row {
+  machine: MachineTarget;
+  inventory: ReturnType<typeof inventoryOf>;
+  badge: MachineBadge;
+  result?: Feedback;
 }
 
-interface Check {
-  name: string;
-  status: string;
-  detail: string;
-  next_step?: string;
+function badgeFor(
+  machine: MachineTarget,
+  inventory: Row["inventory"],
+  result: Feedback | undefined,
+  failed: boolean,
+  now: number,
+): MachineBadge {
+  if (failed) return { label: "待刷新", tone: "warning" };
+  if (!inventory.canProbe) return { label: inventory.label, tone: "warning" };
+  if (result?.pending === "probe") return { label: "检查中", tone: "primary" };
+  if (result?.error) {
+    const sshFailed = result.report?.checks.some((c) => c.name === "ssh" && c.status === "FAIL");
+    return sshFailed
+      ? { label: "SSH 不可达", tone: "danger" }
+      : { label: "待核对", tone: "warning" };
+  }
+  return sshBadge(machine, now);
 }
 
-interface Readiness {
-  target_id: string;
-  ok: boolean;
-  checks: Check[];
-  facts?: Record<string, string>;
+function Result({ result }: { result: Feedback }): ReactElement | null {
+  if (result.pending)
+    return (
+      <div className="text-ui-sm text-foreground-subtle" role="status">
+        {result.pending === "probe" ? "正在检查 SSH 连接…" : "正在移除本地登记…"}
+      </div>
+    );
+  const { report, error } = result;
+  if (!error && !report) return null;
+  const warning = report?.checks.some((item) => item.status === "WARN");
+  const description = error || (warning ? "连接成功，部分检查有提醒" : "SSH 连接成功");
+  return (
+    <div
+      role={error ? "alert" : "status"}
+      className={cn(
+        "rounded-lg px-3 py-2 text-ui-sm leading-relaxed break-words",
+        error
+          ? "bg-destructive-surface text-destructive-surface-foreground"
+          : warning
+            ? "bg-warning-surface text-warning-surface-foreground"
+            : "bg-success-surface text-success-surface-foreground",
+      )}
+    >
+      <div className="flex items-start gap-1.5">
+        {error || warning ? (
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+        ) : (
+          <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+        )}
+        <span className="min-w-0">{description}</span>
+      </div>
+      {report?.checks.length ? (
+        <details className="mt-1.5">
+          <summary className="cursor-pointer font-medium">检查项（{report.checks.length}）</summary>
+          <ul className="mt-1 space-y-1">
+            {report.checks.map((check, index) => (
+              <li key={check.name + index} className="break-words">
+                <span className="font-medium">
+                  {check.name} ·{" "}
+                  {check.status === "PASS" ? "通过" : check.status === "WARN" ? "提醒" : "失败"}
+                </span>
+                {check.detail ? <div>{check.detail}</div> : null}
+                {check.next_step ? <div>{check.next_step}</div> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
 }
 
-function toneOf(status: string): Tone {
-  if (["READY", "REACHABLE", "PASS"].includes(status)) return "success";
-  if (["UNREACHABLE", "FAIL"].includes(status)) return "danger";
-  if (["WARN", "PENDING"].includes(status)) return "warning";
-  return "neutral";
-}
-
-function statusLabel(status: string): string {
-  if (status === "READY" || status === "REACHABLE") return "可达";
-  if (status === "UNREACHABLE") return "不可达";
-  return status;
+function MachineCard({
+  row,
+  disabled,
+  act,
+}: {
+  row: Row;
+  disabled: boolean;
+  act: (machine: MachineTarget, action: "probe" | "remove") => void;
+}) {
+  const { machine, inventory, badge, result } = row;
+  const scope = [machine.vendor_id, machine.region].filter(Boolean).join(" / ");
+  const name = machine.name || machine.instance_id || machine.host;
+  const at = machine.last_probe_at;
+  const lastError =
+    machine.status === "UNREACHABLE" && inventory.canProbe && !result
+      ? bridgeText(machine.last_error)
+      : "";
+  return (
+    <article
+      aria-label={name}
+      aria-busy={Boolean(result?.pending)}
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-card-border bg-card p-4"
+    >
+      <header className="flex items-start gap-2">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-foreground-subtle">
+          <Server className="size-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="min-w-0 break-all text-ui-base font-medium text-foreground">{name}</h3>
+            <StatusPill
+              tone={badge.tone}
+              dot
+              className={cn(
+                "ml-auto shrink-0 text-ui-xs",
+                badge.tone === "success" &&
+                  "border-transparent bg-success-surface text-success-surface-foreground",
+                badge.tone === "warning" &&
+                  "border-transparent bg-warning-surface text-warning-surface-foreground",
+                badge.tone === "danger" &&
+                  "border-transparent bg-destructive-surface text-destructive-surface-foreground",
+              )}
+            >
+              {badge.label}
+            </StatusPill>
+          </div>
+          <div className="mt-1 break-all font-mono text-ui-caption text-foreground-subtle">
+            {machine.host}:{machine.port} · {machine.user} · {machine.auth_kind}
+          </div>
+        </div>
+      </header>
+      <FactSheet
+        columns={2}
+        className="grid-cols-2 gap-x-3"
+        rows={[
+          {
+            label: "实例",
+            value: machine.instance_id || "手工登记",
+            hint: scope || undefined,
+            mono: true,
+          },
+          {
+            label: "规格",
+            value:
+              machine.facts?.cpu && machine.facts.mem_mb
+                ? `${machine.facts.cpu}C / ${machine.facts.mem_mb}MB`
+                : "未探测",
+            hint: machine.facts?.os,
+          },
+          {
+            label: "归属",
+            value: machine.project_id
+              ? [machine.project_id, machine.environment_id].filter(Boolean).join(" / ")
+              : "未归属",
+          },
+          { label: "最近探活", value: at && !at.startsWith("0001-") ? formatTime(at) : "尚未探活" },
+        ]}
+      />
+      <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border pt-3">
+        {inventory.canProbe ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={() => act(machine, "probe")}
+            disabled={disabled}
+          >
+            {result?.pending === "probe" ? (
+              <>
+                <Loader2 className="size-3.5 motion-safe:animate-spin" />
+                探活中…
+              </>
+            ) : (
+              <>
+                <Radar className="size-3.5" />
+                探活
+              </>
+            )}
+          </Button>
+        ) : null}
+        {inventory.canProbe && machine.instance_id && badge.label !== "待刷新" ? (
+          <span className="text-ui-sm text-foreground-subtle">{inventory.label}</span>
+        ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto gap-1 text-foreground-subtle"
+          onClick={() => act(machine, "remove")}
+          disabled={disabled}
+        >
+          <Trash2 className="size-3.5" />
+          移除
+        </Button>
+      </div>
+      {inventory.hint ? (
+        <p className="text-ui-sm text-foreground-subtle">{inventory.hint}</p>
+      ) : null}
+      {lastError ? <p className="text-ui-sm text-destructive">{lastError}</p> : null}
+      {result && (!result.report?.ok || badge.tone === "success") ? (
+        <Result result={result} />
+      ) : null}
+    </article>
+  );
 }
 
 export function RexynMachinesPanel(props: { onAsk?: (prompt: string) => void } = {}): ReactElement {
-  const [machines, setMachines] = useState<MachineTarget[]>([]);
-  const [readiness, setReadiness] = useState<Readiness | null>(null);
-  const [selected, setSelected] = useState("");
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [list, setList] = useState<MachineList>({ machines: [] });
+  const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState("");
+  const [now, setNow] = useState(Date.now);
+  const lifetime = useRef({ generation: 0, mounted: false });
+  const active = useRef(new Set<string>());
 
   const refresh = useCallback(async () => {
+    const state = lifetime.current;
+    if (!state.mounted) return;
+    const request = ++state.generation;
+    setLoading(true);
     try {
-      const payload = await bridge<{ machines: MachineTarget[] }>("/api/machines");
-      setMachines(payload.machines || []);
-      setError("");
+      const payload = await bridge<MachineList>("/api/machines?verify_cloud=1");
+      if (request !== state.generation) return;
+      if (!Array.isArray(payload?.machines)) throw new Error("机器清单数据不完整，请刷新重试");
+      setList(payload);
+      setLoadError("");
+      setNow(Date.now());
     } catch (cause) {
-      setError(errorText(cause));
+      if (request === state.generation) setLoadError(errorText(cause));
+    } finally {
+      if (request === state.generation) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    const state = lifetime.current;
+    state.mounted = true;
     void refresh();
+    // 页面长期停留或系统休眠时，成功标记也必须按最近探活时间失效。这里只更新时间，不自动连接目标。
+    const tick = () => setNow(Date.now());
+    const timer = window.setInterval(tick, 5000);
+    window.addEventListener("focus", tick);
+    return () => {
+      state.mounted = false;
+      state.generation++;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
+    };
   }, [refresh]);
 
-  async function probe(id: string): Promise<void> {
-    setBusy(id);
-    setError("");
+  async function act(machine: MachineTarget, action: "probe" | "remove") {
+    const { id } = machine;
+    if (active.current.has(id)) return;
+    if (
+      action === "remove" &&
+      !window.confirm(
+        `移除 ${machine.name}（${machine.host}）的本地 SSH 登记？\n不会删除云端实例或凭据。`,
+      )
+    )
+      return;
+    active.current.add(id);
+    setFeedback((old) => ({ ...old, [id]: { pending: action } }));
     setNotice("");
+    let result: Feedback = {};
     try {
-      const payload = await bridge<{ readiness: Readiness; error?: { reason?: string } }>("/api/machines/probe", "POST", {
-        id,
-      });
-      setReadiness(payload.readiness);
-      setSelected(id);
-      setNotice(payload.readiness.ok ? "SSH 可达，机器已就绪。" : "探活未通过，请查看检查项。");
-      await refresh();
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function remove(id: string): Promise<void> {
-    if (!window.confirm("从控制面移除这台机器？不会影响服务器本身。")) return;
-    setBusy(id);
-    try {
-      await bridge(`/api/machines?id=${encodeURIComponent(id)}`, "DELETE");
-      if (selected === id) {
-        setSelected("");
-        setReadiness(null);
+      if (action === "remove") {
+        const payload = await bridge<{ deleted: boolean }>(
+          `/api/machines?id=${encodeURIComponent(id)}`,
+          "DELETE",
+        );
+        if (!payload.deleted) throw new Error("登记未移除，请刷新后核对");
+        setNotice("已移除本地登记");
+      } else {
+        const payload = await bridge<{ readiness: unknown }>("/api/machines/probe", "POST", { id });
+        const report = readReport(id, payload?.readiness);
+        if (!report) throw new Error("探活回执不完整，请刷新核对");
+        if (report.ok) result = { report };
+        else {
+          const failure = report.checks.find((c) => c.status === "FAIL");
+          result = {
+            report,
+            error:
+              [failure?.detail, failure?.next_step].filter(Boolean).join(" · ") ||
+              "探活未通过，请查看检查项",
+          };
+        }
       }
-      await refresh();
     } catch (cause) {
-      setError(errorText(cause));
+      const report =
+        cause instanceof BridgeRequestError ? readReport(id, cause.readiness) : undefined;
+      const error =
+        cause instanceof BridgeRequestError && cause.status === 0
+          ? "未收到 Bridge 回执，请刷新核对"
+          : errorText(cause);
+      result = { report: report?.ok ? undefined : report, error };
     } finally {
-      setBusy("");
+      setFeedback((old) => ({ ...old, [id]: result }));
+      active.current.delete(id);
+      // SSH 失败也会落盘。原来只有 2xx 才重读，导致失败后仍显示旧的绿色卡片。
+      await refresh();
     }
   }
 
-  const reachable = useMemo(() => machines.filter((machine) => machine.status === "READY").length, [machines]);
-  const withOwnership = useMemo(() => machines.filter((machine) => machine.project_id).length, [machines]);
-
-  // 以云为单位聚合：不同云的机器不混排，因为登录凭据、地域与计费都按云隔离。
-  // 无 vendor_id 的是 Agent 手工接入的主机，单独成组放最后。
-  const machineGroups = useMemo(() => {
-    const byVendor = new Map<string, MachineTarget[]>();
-    for (const machine of machines) {
-      const key = machine.vendor_id?.trim() || "local";
-      const list = byVendor.get(key) ?? [];
-      list.push(machine);
-      byVendor.set(key, list);
+  const groups = new Map<string, Row[]>();
+  const review: Row[] = [];
+  let count = 0,
+    reachable = 0,
+    owned = 0;
+  for (const machine of list.machines) {
+    const inventory = inventoryOf(machine, list.cloud_checks?.[machine.id]);
+    const result = feedback[machine.id];
+    const badge = badgeFor(machine, inventory, result, Boolean(loadError), now);
+    const row = { machine, inventory, result, badge };
+    if (inventory.review) {
+      review.push(row);
+      continue;
     }
-    const vendorOrder = [...byVendor.keys()]
-      .filter((key) => key !== "local")
-      .sort((a, b) => a.localeCompare(b));
-    if (byVendor.has("local")) vendorOrder.push("local");
-    return vendorOrder.map((key) => ({
-      key,
-      label: key === "local" ? "手工接入" : key,
-      hint:
-        key === "local"
-          ? "由 Agent 直接接入的主机，不绑定任何云；登录凭据由你提供。"
-          : `凭证、地域与计费都归属 ${key}；接入新机器请到「云账号」里对应云的专属区域。`,
-      machines: byVendor.get(key) ?? [],
-    }));
-  }, [machines]);
+    count++;
+    if (badge.tone === "success") reachable++;
+    if (machine.project_id) owned++;
+    const group = machine.vendor_id || "手工接入";
+    const rows = groups.get(group) ?? [];
+    rows.push(row);
+    groups.set(group, rows);
+  }
+  const cards = (rows: Row[]) => (
+    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
+      {rows.map((row) => (
+        <MachineCard
+          key={row.machine.id}
+          row={row}
+          act={(m, a) => void act(m, a)}
+          disabled={loading || Boolean(loadError) || Boolean(row.result?.pending)}
+        />
+      ))}
+    </div>
+  );
+  const unknown = Boolean(loadError);
+  const failedReview = review.some((r) => r.result?.error);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-4">
       <PageHeader
-        eyebrow="机器"
+        eyebrow="机器池"
         title="SSH 目标"
-        description="后续部署只认这张表：能 SSH、能 sudo，就能装任何东西。地址与登录方式由系统采集。"
         actions={
-          <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => void refresh()}>
-            <RefreshCw className="size-3.5" /> 刷新
+          <Button
+            variant="ghost"
+            size="sm"
+            className="gap-1.5"
+            disabled={loading || Object.values(feedback).some((entry) => entry.pending)}
+            onClick={() => {
+              setFeedback({});
+              setNotice("");
+              void refresh();
+            }}
+          >
+            <RefreshCw className={cn("size-3.5", loading && "motion-safe:animate-spin")} />
+            {loading ? "核对中…" : "刷新"}
           </Button>
         }
       />
-
-      {error ? <Notice tone="error">{error}</Notice> : null}
-      {notice ? <Notice tone="ok">{notice}</Notice> : null}
-
-      {machines.length === 0 ? (
-        <EmptyAsk
-          icon={<Server className="size-4" />}
-          title="还没有可用的机器"
-          description="从云上收编一台已有实例，或让 Agent 接入一台你能 SSH 的主机（它会自己探测系统、用户与认证方式）。"
-          action={
-            <Button
-              size="sm"
-              onClick={() =>
-                props.onAsk?.("接入一台已有机器：告诉我需要什么信息，然后探测可达性、识别系统与登录方式，登记为 SSH 目标。")
-              }
-            >
-              让 Agent 接入
-            </Button>
-          }
-        />
+      {loadError ? (
+        <div
+          role="alert"
+          className="rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+        >
+          清单核对失败 · {loadError}
+        </div>
+      ) : null}
+      {notice ? (
+        <div role="status" className="text-ui-sm text-foreground">
+          {notice}
+        </div>
+      ) : null}
+      {list.machines.length === 0 ? (
+        loading ? (
+          <p role="status" className="text-ui-sm text-foreground-subtle">
+            正在读取机器清单…
+          </p>
+        ) : !loadError ? (
+          <EmptyAsk
+            icon={<Server className="size-4" />}
+            title="还没有登记的机器"
+            description="可在「云账号」接入实例，或让 Agent 接入已有主机。"
+            action={
+              props.onAsk ? (
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    props.onAsk?.("接入一台已有机器，先确认目标、身份与 SSH 登录方式。")
+                  }
+                >
+                  让 Agent 接入
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : null
       ) : (
         <>
           <MetricStrip
             items={[
-              { label: "机器", value: String(machines.length), hint: "已登记" },
-              { label: "可达", value: `${reachable}/${machines.length}`, hint: "最近一次探活", tone: reachable === machines.length ? "success" : "warning" },
-              { label: "已归属", value: `${withOwnership}/${machines.length}`, hint: "挂到项目/环境" },
+              {
+                label: "当前目标",
+                value: unknown ? "—" : String(count),
+                hint: "已核对实例和手工主机",
+              },
+              {
+                label: "SSH 可达",
+                value: unknown || !count ? "—" : `${reachable}/${count}`,
+                hint: "近 5 分钟探活成功",
+              },
+              {
+                label: "已归属",
+                value: unknown || !count ? "—" : `${owned}/${count}`,
+                hint: "已关联项目或环境",
+              },
+              {
+                label: "待核对",
+                value: unknown ? "—" : String(review.length),
+                hint: "未计入当前目标",
+              },
             ]}
           />
-
-          {machineGroups.map((group) => (
-          <Section
-            key={group.key}
-            title={group.label}
-            description={`${group.hint} 点卡片查看探活结果，探活不会改动服务器。`}
-            actions={
-              <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground-subtle">
-                {group.machines.length} 台
-              </span>
-            }
-          >
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-              {machines.map((machine) => (
-                <div
-                  key={machine.id}
-                  className={cn(
-                    "flex flex-col gap-2 rounded-xl border p-3 transition-colors",
-                    selected === machine.id ? "border-primary/50 bg-primary/[0.04]" : "border-border bg-background",
-                  )}
-                >
-                  <div className="flex items-start gap-2">
-                    <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-foreground-subtle">
-                      <Server className="size-3.5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold text-foreground">{machine.name}</span>
-                        <StatusPill tone={toneOf(machine.status)} dot className="ml-auto">
-                          {statusLabel(machine.status)}
-                        </StatusPill>
-                      </div>
-                      <div className="mt-0.5 truncate font-mono text-[10px] text-foreground-subtle">
-                        {machine.host}:{machine.port} · {machine.user} · {machine.auth_kind}
-                      </div>
-                    </div>
-                  </div>
-
-                  <FactSheet
-                    columns={2}
-                    rows={[
-                      {
-                        label: "规格",
-                        value: machine.facts?.cpu ? `${machine.facts.cpu}C / ${machine.facts.mem_mb}MB` : "未探测",
-                        hint: machine.facts?.os,
-                      },
-                      { label: "来源", value: machine.source, hint: machine.vendor_id ? `${machine.vendor_id}/${machine.region}` : undefined },
-                      {
-                        label: "归属",
-                        value: machine.project_id ? `${machine.project_id}${machine.environment_id ? ` / ${machine.environment_id}` : ""}` : "未归属",
-                        tone: machine.project_id ? undefined : "warning",
-                      },
-                      { label: "最近探活", value: formatTime(machine.last_probe_at) },
-                    ]}
-                  />
-
-                  {machine.last_error ? (
-                    <p className="line-clamp-2 text-[10px] leading-relaxed text-destructive" title={machine.last_error}>
-                      {machine.last_error}
-                    </p>
-                  ) : null}
-
-                  <div className="mt-auto flex items-center gap-1">
-                    <Button variant="outline" size="sm" className="gap-1" onClick={() => void probe(machine.id)} disabled={busy === machine.id}>
-                      <Radar className={cn("size-3", busy === machine.id && "animate-pulse")} /> 探活
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="ml-auto gap-1 text-foreground-subtle"
-                      onClick={() => void remove(machine.id)}
-                      disabled={busy === machine.id}
-                    >
-                      <Trash2 className="size-3" /> 移除
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Section>
+          {Array.from(groups, ([name, rows]) => (
+            <Section
+              key={name}
+              title={name}
+              actions={<span className="text-ui-sm text-foreground-subtle">{rows.length} 台</span>}
+            >
+              {cards(rows)}
+            </Section>
           ))}
+          {review.length ? (
+            <CollapsibleSection
+              key={String(failedReview)}
+              title="待核对的本地登记"
+              summary={[`${review.length} 台`, ...new Set(review.map((r) => r.inventory.label))]}
+              defaultOpen={failedReview}
+            >
+              {cards(review)}
+            </CollapsibleSection>
+          ) : null}
         </>
       )}
-
-      {readiness ? (
-        <Panel
-          title="探活结果"
-          description={readiness.ok ? "SSH、sudo 与基础容量都符合部署要求。" : "有检查项未通过，修复后再部署。"}
-          actions={<StatusPill tone={readiness.ok ? "success" : "danger"} dot>{readiness.ok ? "就绪" : "未通过"}</StatusPill>}
-        >
-          <div className="grid gap-1.5 sm:grid-cols-2">
-            {readiness.checks.map((check) => (
-              <div key={check.name} className="flex items-start gap-2 rounded-xl border border-border bg-background px-3 py-2">
-                {check.status === "PASS" ? (
-                  <Cpu className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
-                ) : (
-                  <HardDrive className="mt-0.5 size-3.5 shrink-0 text-destructive" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-medium text-foreground">{check.name}</span>
-                    <StatusPill tone={toneOf(check.status)} className="ml-auto">
-                      {check.status}
-                    </StatusPill>
-                  </div>
-                  <div className="mt-0.5 break-words text-[10px] leading-relaxed text-foreground-subtle">{check.detail}</div>
-                  {check.next_step ? <div className="mt-0.5 text-[10px] text-amber-600">{check.next_step}</div> : null}
-                </div>
-              </div>
-            ))}
-          </div>
-          {readiness.facts ? (
-            <Callout tone="info" className="mt-3">
-              {Object.entries(readiness.facts)
-                .slice(0, 6)
-                .map(([key, value]) => `${key}=${value}`)
-                .join(" · ")}
-            </Callout>
-          ) : null}
-        </Panel>
-      ) : null}
-
-      
     </div>
   );
 }

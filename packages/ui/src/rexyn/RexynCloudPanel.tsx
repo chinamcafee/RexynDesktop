@@ -568,7 +568,9 @@ export function RexynCloudPanel(props: {
   const [vendors, setVendors] = useState<VendorState[]>([]);
   const [selected, setSelected] = useState("");
   const [tasks, setTasks] = useState<ConsoleTask[]>([]);
-  const [instances, setInstances] = useState<CloudInstance[]>([]);
+  const [instancePage, setInstancePage] = useState<{ scope: string; rows: CloudInstance[] }>();
+  const instanceRequest = useRef(0);
+  const identityRequest = useRef(0);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [identityViews, setIdentityViews] = useState<IdentityPermissionView[]>([]);
   const [identityManagerOpen, setIdentityManagerOpen] = useState(false);
@@ -619,6 +621,7 @@ export function RexynCloudPanel(props: {
   }, []);
 
   const refreshPermissions = useCallback(async (vendorID: string) => {
+    const ticket = ++identityRequest.current;
     if (!vendorID) {
       setIdentityViews([]);
       return;
@@ -627,10 +630,11 @@ export function RexynCloudPanel(props: {
       const payload = await bridge<{ identities: IdentityPermissionView[] }>(
         `/api/cloud/vendors/${vendorID}/identities`,
       );
+      if (ticket !== identityRequest.current) return;
       setIdentityViews(payload.identities || []);
       setActiveIdentity(
         (current) =>
-          current ||
+          (payload.identities?.some((item) => item.identity.id === current) ? current : "") ||
           (payload.identities?.some((item) => item.identity.id === initialIdentityRef.current)
             ? initialIdentityRef.current
             : "") ||
@@ -639,7 +643,9 @@ export function RexynCloudPanel(props: {
       );
     } catch {
       // 权限拉不到不阻塞主面板：身份是增强信息，不是必需事实。
+      if (ticket !== identityRequest.current) return;
       setIdentityViews([]);
+      setActiveIdentity("");
     } finally {
       // 身份是增强信息：拉不到就保持空，不阻塞主面板。
     }
@@ -678,10 +684,9 @@ export function RexynCloudPanel(props: {
 
   // 切换云厂商必须隔离上下文：实例列表与勾选属于上一朵云，留着会张冠李戴。
   useEffect(() => {
-    setInstances([]);
-    setPicked(new Set());
     setRegion("");
     setActiveIdentity("");
+    setIdentityViews([]);
     void refreshPermissions(selected);
   }, [selected, refreshPermissions]);
 
@@ -716,6 +721,15 @@ export function RexynCloudPanel(props: {
     : (current?.descriptor.regions ?? []).map((id) => ({ id, label: id }));
   const regions = regionOptions.map((option) => option.id);
   const activeRegion = region && regions.includes(region) ? region : regions[0] || "";
+  // 选中身份必须随查询与收编一起提交。地域或身份切换后旧列表和迟到回包均失效。
+  const instanceScope = JSON.stringify([selected, activeIdentity, activeRegion]);
+  const instances = instancePage?.scope === instanceScope ? instancePage.rows : [];
+  useEffect(() => {
+    instanceRequest.current++;
+    setInstancePage(undefined);
+    setPicked(new Set());
+    setBusy((value) => value === "instances" ? "" : value);
+  }, [instanceScope]);
 
   // 控制台任务属于具体厂商：在阿里云卡片下显示腾讯云的任务是串云。
   // 老数据没有 vendor_id 时保留（宁可多显示，也不要凭空藏掉进行中的任务）。
@@ -792,23 +806,28 @@ export function RexynCloudPanel(props: {
   /* ---------- 实例收编 ---------- */
 
   async function browseInstances(): Promise<void> {
+    const ticket = ++instanceRequest.current;
     setBusy("instances");
     setError("");
+    setInstancePage(undefined);
+    setPicked(new Set());
     try {
+      const query = new URLSearchParams({ vendor_id: selected, region: activeRegion, identity_id: activeIdentity });
       const payload = await bridge<{ instances: CloudInstance[] }>(
-        `/api/cloud/instances?vendor_id=${encodeURIComponent(selected)}&region=${encodeURIComponent(activeRegion)}`,
+        `/api/cloud/instances?${query}`,
       );
-      setInstances(payload.instances || []);
+      if (ticket !== instanceRequest.current) return;
+      setInstancePage({ scope: instanceScope, rows: payload.instances || [] });
       setNotice(payload.instances?.length ? "" : "该账号当前地域没有实例。");
     } catch (cause) {
-      setError(errorText(cause));
+      if (ticket === instanceRequest.current) setError(errorText(cause));
     } finally {
-      setBusy("");
+      if (ticket === instanceRequest.current) setBusy("");
     }
   }
 
   async function adopt(): Promise<void> {
-    if (!picked.size) return;
+    if (!picked.size || !instances.length || ![...picked].every((id) => instances.some((item) => item.id === id))) return;
     setBusy("adopt");
     setError("");
     try {
@@ -818,6 +837,7 @@ export function RexynCloudPanel(props: {
         "POST",
         {
           vendor_id: selected,
+          identity_id: activeIdentity,
           region: first?.region || activeRegion,
           instance_ids: Array.from(picked),
           user: sshUserForImage(first?.os || ""),
@@ -1183,8 +1203,6 @@ export function RexynCloudPanel(props: {
                   value={activeRegion}
                   onSelect={(next) => {
                     setRegion(next);
-                    setInstances([]);
-                    setPicked(new Set());
                   }}
                   options={regionOptions.map((option) => ({ id: option.id, label: option.label || option.id }))}
                 />

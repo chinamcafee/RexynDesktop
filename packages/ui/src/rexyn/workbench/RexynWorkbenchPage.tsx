@@ -415,7 +415,7 @@ function ProjectsSection(props: {
     >
       {props.projects.length === 0 ? (
         <Empty>
-          还没有项目。先选类型（部署项目 / 独立会话）；部署项目再选模板（K3s / kkRepo / 空白）。
+          工作台暂无项目。配置项目和环境后，可从项目详情的「访问」连接云端服务。侧栏旧项目需先核对归属。
         </Empty>
       ) : (
         <div className="space-y-4">

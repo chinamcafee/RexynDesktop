@@ -53,6 +53,62 @@ declare global {
   }
 }
 
+/** 只保留调用者需要核对的检查项，不把整个响应或 details 放进错误消息。 */
+export class BridgeRequestError extends Error {
+  readonly readiness: unknown;
+  readonly status: number;
+
+  constructor(message: string, status: number, readiness?: unknown) {
+    super(message);
+    this.status = status;
+    this.readiness = readiness;
+  }
+}
+
+function fields(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+export function bridgeText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (!text || text === "[object Object]" || /^<(!doctype|html|body|head)\b/i.test(text)) return "";
+  // 老版本的 SSH 错误可能拼接了本机密钥路径或完整 stderr。
+  if (
+    /-----BEGIN .*PRIVATE KEY|\b(?:bearer\s+\S+|AKID\w{12,}|AKIA\w{12,}|LTAI\w{12,})|(?:secret[_-]?(?:id|key)|password|token)\s*["']?\s*[:=]|\/(?:Users|home|root|private)\/|[A-Z]:\\Users\\/i.test(
+      text,
+    )
+  ) {
+    return "错误详情含敏感信息，已隐藏";
+  }
+  return text.slice(0, 512);
+}
+
+// 旧接口有顶层 reason，也有 {error:{reason,next_step},readiness}。
+// 原实现把后者直接交给 Error，导致界面出现 [object Object] 并丢失检查项。
+function failureMessage(value: unknown): string {
+  const top = fields(value);
+  const nested = fields(top["error"]);
+  const reason = [
+    nested["reason"],
+    nested["message"],
+    top["reason"],
+    top["message"],
+    top["error"],
+    value,
+    nested["code"],
+    top["code"],
+  ]
+    .map(bridgeText)
+    .find(Boolean);
+  const next = [nested["next_step"], nested["nextStep"], top["next_step"], top["nextStep"]]
+    .map(bridgeText)
+    .find(Boolean);
+  return [reason, next].filter(Boolean).join(" · ");
+}
+
 export async function bridge<T>(
   path: string,
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET",
@@ -63,29 +119,28 @@ export async function bridge<T>(
   }
   const response = await window.rexyn.request({ path, method, body });
   if (response.status < 200 || response.status >= 300) {
-    let detail = response.body;
+    let payload: unknown;
     try {
-      const parsed = JSON.parse(response.body) as {
-        error?: string;
-        message?: string;
-        reason?: string;
-        next_step?: string;
-      };
-      // Every /api endpoint returns {code, reason, next_step}; show the operator
-      // the actionable half instead of a bare code.
-      detail = parsed.reason
-        ? `${parsed.reason}${parsed.next_step ? `（下一步：${parsed.next_step}）` : ""}`
-        : parsed.message || parsed.error || detail;
+      payload = JSON.parse(response.body);
     } catch {
-      // A proxy error or an HTML error page is not JSON; surface it verbatim.
+      if (!/^\s*(?:<|\{|\[)/.test(response.body)) payload = response.body;
     }
-    throw new Error(response.error || detail || `Bridge 返回 ${response.status}`);
+    const detail = failureMessage(payload) || failureMessage(response.error);
+    throw new BridgeRequestError(
+      detail || `Bridge 请求失败（${response.status}）`,
+      response.status,
+      fields(payload)["readiness"],
+    );
   }
-  return JSON.parse(response.body) as T;
+  try {
+    return JSON.parse(response.body) as T;
+  } catch {
+    throw new BridgeRequestError("Bridge 回包格式异常，请刷新后重试", response.status);
+  }
 }
 
 export function errorText(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
+  return failureMessage(cause) || "未取得有效响应，请检查 Bridge 连接后重试";
 }
 
 /**

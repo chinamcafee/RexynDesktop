@@ -75,7 +75,9 @@ export function registerRexynBridgeIpc(
       return { status: 403, body: JSON.stringify({ error: { code: "desktop_required" } }) };
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), access && request.method === "POST" ? 30_000 : 15_000);
+    // 机器探活先核对实例（最多 8 秒），再执行只读 SSH（最多 15 秒），保留读取失败报告的时间。
+    const slowPost = request.method === "POST" && (access || route === "/api/machines/probe");
+    const timer = setTimeout(() => controller.abort(), slowPost ? 30_000 : 15_000);
     try {
       const headers: Record<string, string> = { Accept: "application/json" };
       if (request.method !== "GET") headers["Content-Type"] = "application/json";
