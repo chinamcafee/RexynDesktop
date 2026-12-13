@@ -15,6 +15,8 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { Empty, Notice, Panel, Stat, TABLE_CELL, TABLE_HEAD } from "../ui.js";
+import { ProjectDeliveryPanel } from "../delivery/ProjectDeliveryPanel.js";
+import { useDeliveryText } from "../delivery/useDelivery.js";
 import { CreateEnvironmentDialog } from "./WorkbenchDialogs.js";
 import { RexynDeployWizard } from "./RexynDeployWizard.js";
 import { DEPLOYMENT_REMOVED } from "../useDeploymentProjects.js";
@@ -281,12 +283,14 @@ export function RexynWorkbenchPage(props: {
       {error ? <Notice tone="error">{error}</Notice> : null}
       {notice ? <Notice tone="ok">{notice}</Notice> : null}
 
-      <div className="grid gap-2 sm:grid-cols-4">
+      {!(selected && section === "projects") ? (
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Stat label="项目" value={String(projects.length)} hint="已创建的项目数" />
         <Stat label="环境" value={String(selected ? environments.length : "—")} hint={selected ? "当前项目" : "选择项目后显示"} />
         <Stat label="待审批" value={String(approvals.length)} hint="需要你决定" tone={approvals.length ? "warning" : "default"} />
         <Stat label="进行中运行" value={String(runs.filter((run) => run.state === "running").length)} hint="执行中的计划" />
       </div>
+      ) : null}
 
       {loading ? (
         <Panel title="正在读取" description="从本机 Bridge 拉取项目与运行。">
@@ -467,7 +471,8 @@ function ProjectWorkbench(props: {
   const intent = useAccessNavigation((s) => s.focus);
   const returnToChat = useAccessNavigation((s) => s.returnToChat);
   const focus = intent?.projectId === props.project.id ? intent : undefined;
-  const [tab, setTab] = useState<"dashboard" | "capability" | "access" | "ops" | "team" | "relay">(
+  const deliveryText = useDeliveryText();
+  const [tab, setTab] = useState<"dashboard" | "delivery" | "capability" | "access" | "ops" | "team" | "relay">(
     focus ? "access" : "dashboard",
   );
   const [opsEnv, setOpsEnv] = useState<string>();
@@ -504,12 +509,12 @@ function ProjectWorkbench(props: {
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={goBack}>
               <ArrowLeft className="size-3.5" />
               {backLabel}
             </Button>
-            <h2 className="truncate text-base font-semibold text-foreground">{props.project.name}</h2>
+            <h2 className="max-w-full break-all text-base font-semibold text-foreground">{props.project.name}</h2>
             <Badge variant="outline" className="text-[10px]">
               {props.project.kind === "scratch" ? "独立会话" : "部署项目"}
             </Badge>
@@ -564,6 +569,7 @@ function ProjectWorkbench(props: {
         {(
           [
             ["dashboard", "仪表盘"],
+            ...(props.project.kind==="scratch"?[]:[["delivery", deliveryText("tab")] as const]),
             ["capability", "资源"],
             ["access", "访问"],
             ["ops", "运维"],
@@ -591,6 +597,9 @@ function ProjectWorkbench(props: {
         ))}
       </nav>
 
+      {tab === "delivery" ? (
+        <ProjectDeliveryPanel projectId={props.project.id} environments={props.environments} onAsk={props.onAsk} onVault={props.onOpenVault} onAccess={()=>setTab("access")}/>
+      ) : null}
       {tab === "access" ? (
         <ProjectAccessPanel
           key={JSON.stringify([props.project.id, focus])}

@@ -411,6 +411,7 @@ try {
   const nav = page.getByRole("navigation", { name: "项目视图" });
   assert.deepEqual(await nav.getByRole("button").allTextContents(), [
     "仪表盘",
+    "交付",
     "资源",
     "访问",
     "运维",

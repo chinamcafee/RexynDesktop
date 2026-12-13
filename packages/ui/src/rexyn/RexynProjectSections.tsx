@@ -419,7 +419,8 @@ export function RexynProjectSections({
           ) : null}
           {group.projects.map((project) => {
             const provider = getCloudProvider(project.provider);
-            const resourceSummary = summarizeResources(project.resources);
+            const resourceSummary = summarizeResources(project.resources) ||
+              (project.workspaceComputeCount ? `已关联主机 × ${project.workspaceComputeCount}` : "");
             const workspaceTasks = project.workspace_path
               ? (tasksByWorkspace.get(project.workspace_path) ?? [])
               : [];

@@ -35,6 +35,7 @@ interface PurchaseApprovalRequest {
   title: string;
   details?: PurchaseApprovalLine[];
   cost_cents: number;
+  projection_hours?: number;
   currency: string;
   requested_by: string;
   expires_at: string;
@@ -71,7 +72,7 @@ export function RexynPurchaseApproval() {
       );
       const next = payload.requests?.[0] ?? null;
       // 同一时刻只展示一张卡片；队列里还有的会在决定后立刻补上。
-      setRequest((current) => (current && !next ? current : next));
+      setRequest(next);
     } catch {
       // Bridge 不在线时静默：这个卡片是增强能力，不该打断正常使用。
     } finally {
@@ -152,9 +153,13 @@ export function RexynPurchaseApproval() {
   }
 
   const vendor = VENDOR_LABELS[request.vendor_id] ?? request.vendor_id;
+  const hours = request.projection_hours;
   return (
     <AlertDialog open>
-      <AlertDialogContent className="max-w-md" data-testid="rexyn-purchase-approval">
+      <AlertDialogContent
+        className="flex max-h-[90dvh] flex-col gap-3 overflow-hidden sm:max-w-lg"
+        data-testid="rexyn-purchase-approval"
+      >
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
             <ShieldCheck className="size-4 text-foreground" aria-hidden="true" />
@@ -165,27 +170,42 @@ export function RexynPurchaseApproval() {
           </AlertDialogDescription>
         </AlertDialogHeader>
 
-        <div className="space-y-3">
+        <div className="min-h-0 space-y-3 overflow-y-auto pr-1">
           <div className="rounded-lg border border-border bg-muted/40 px-3 py-2">
             <div className="flex items-baseline justify-between gap-3">
               <span className="text-ui-sm text-foreground-subtle">
-                {intl.formatMessage({ id: "rexyn.approval.cost" })}
+                {hours
+                  ? intl.formatMessage({ id: "rexyn.approval.projection" }, { hours })
+                  : intl.formatMessage({ id: "rexyn.approval.cost" })}
               </span>
               <span className="text-lg font-semibold tabular-nums">
                 {formatCost(request.cost_cents, request.currency)}
               </span>
             </div>
-            <p className="mt-1 text-[11px] text-foreground-subtle">
+            {hours ? (
+              <p className="text-ui-sm font-medium tabular-nums">
+                {intl.formatMessage(
+                  { id: "rexyn.approval.hourly" },
+                  {
+                    amount: (request.cost_cents / (100 * hours)).toFixed(4),
+                    currency: request.currency,
+                  },
+                )}
+              </p>
+            ) : null}
+            <p className="mt-1 text-[11px] text-foreground-subtle [overflow-wrap:anywhere]">
               {intl.formatMessage({ id: "rexyn.approval.plan" })} · {request.plan_id}
             </p>
           </div>
 
           {request.details?.length ? (
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-ui-sm">
+            <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm">
               {request.details.map((line) => (
                 <div key={line.label} className="contents">
                   <dt className="text-foreground-subtle">{line.label}</dt>
-                  <dd className="text-right font-medium">{line.value}</dd>
+                  <dd className="min-w-0 text-right font-medium [overflow-wrap:anywhere]">
+                    {line.value}
+                  </dd>
                 </div>
               ))}
             </dl>
@@ -199,8 +219,15 @@ export function RexynPurchaseApproval() {
             {" · "}
             {intl.formatMessage({ id: "rexyn.approval.audit" })}
           </p>
-          {error ? <p className="text-ui-sm text-destructive">{error}</p> : null}
         </div>
+        {error ? (
+          <p
+            role="alert"
+            className="max-h-20 overflow-y-auto text-ui-sm text-destructive [overflow-wrap:anywhere]"
+          >
+            {error}
+          </p>
+        ) : null}
 
         <AlertDialogFooter>
           <Button type="button" variant="ghost" disabled={deciding} onClick={snooze}>

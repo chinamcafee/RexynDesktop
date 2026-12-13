@@ -194,9 +194,9 @@ export function RexynAppDeployPanel(props: { onAsk?: (prompt: string) => void } 
   // Poll while a plan or apply is running. Both run asynchronously because they
   // can take minutes (SSH probe, package install) and the desktop proxy times out
   // long before that.
+  const deploymentId = current?.id;
   useEffect(() => {
-    if ((busy !== "plan" && busy !== "apply") || !current) return;
-    const deploymentId = current.id;
+    if ((busy !== "plan" && busy !== "apply") || !deploymentId) return;
     const timer = window.setInterval(async () => {
       try {
         const payload = await bridge<{ deployment: Deployment }>(
@@ -224,7 +224,7 @@ export function RexynAppDeployPanel(props: { onAsk?: (prompt: string) => void } 
       }
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [busy, current?.id, refreshLists]);
+  }, [busy, deploymentId, refreshLists]);
 
   async function createDeployment() {
     if (!recipe) return;

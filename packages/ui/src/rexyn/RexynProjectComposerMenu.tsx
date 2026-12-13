@@ -1,3 +1,4 @@
+import { useDeliveryText } from "./delivery/useDelivery.js";
 import { useMemo, useState, type ReactElement } from "react";
 import {
   ArrowLeft,
@@ -232,6 +233,7 @@ function NewProjectTemplates(props: {
   onBack: () => void;
   onPick: (template: "k3s" | "kkrepo" | "blank") => void;
 }): ReactElement {
+  const t=useDeliveryText();
   return (
     <div className="p-1" onKeyDown={(event) => event.stopPropagation()}>
       <button
@@ -262,7 +264,7 @@ function NewProjectTemplates(props: {
         <span className="min-w-0 flex-1">
           <span className="block">kkRepo 制品源</span>
           <span className="block text-[11px] leading-relaxed text-foreground-subtle">
-            三仓 + robot 凭据 + airgap 同步；供多个项目共享
+            {t("tagline")}
           </span>
         </span>
       </DropdownMenuItem>

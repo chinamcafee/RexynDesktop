@@ -16,6 +16,7 @@ export interface DeploymentProject {
   source_session_id?: string;
   source_workspace_path?: string;
   resources?: DeploymentResource[];
+  workspaceComputeCount?: number;
   status: string;
 }
 
@@ -40,6 +41,7 @@ export interface DeploymentApplication {
 
 export interface DeploymentProjectsPayload {
   projects: DeploymentProject[];
+  workspaceComputeCounts?: Record<string, number>;
   applications: DeploymentApplication[];
 }
 
@@ -74,7 +76,9 @@ export function useDeploymentProjects(refreshToken?: number) {
       const payload = await bridge<Partial<DeploymentProjectsPayload>>("/api/projects");
       // 旧轮询的回包不能把刚删除的登记放回侧栏。
       if (request !== generation.current) return;
-      setProjects(payload.projects ?? []);
+      setProjects((payload.projects ?? []).map((project) => ({
+        ...project, workspaceComputeCount: payload.workspaceComputeCounts?.[project.id],
+      })));
       setApplications(payload.applications ?? []);
       setError("");
     } catch (cause) {

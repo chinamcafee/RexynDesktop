@@ -41,7 +41,8 @@ The managed desktop links one deployment, a workbench project and an environment
 On success, tell the user the project name, environment, provider, and status (`DRAFT` unless a cluster was bound). Keep the conversation in Vibe; do not tell the user to switch to the RexynOps tab.
 
 Then:
-- For `new`, ask whether to continue with the **`rexyn-compute-provision`** skill in this same conversation. If the user agrees, continue the resource-shape selection (HA K3s / single K3s / Docker / bare Linux), planning, approval and provisioning here. The project may add additional resource groups later. RexynOps is an optional monitoring view, not a required next step.
+- For a selected managed delivery template, verify the returned workspace and continue directly in the same conversation with `rexyn_delivery_start`. Default to `all` for kkRepo. The template already expresses the user's intention to continue. Only ask for missing information and leave approval to the signed desktop cards.
+- For `new` outside a managed delivery, ask whether to continue with the **`rexyn-compute-provision`** skill in this same conversation. If the user agrees, continue the resource-shape selection (HA K3s / single K3s / Docker / bare Linux), planning, approval and provisioning here. The project may add additional resource groups later. RexynOps is an optional monitoring view, not a required next step.
 - For `existing`/`import`, verify the cluster binding and continue with Vibe diagnostics if needed.
 
 Every paid-resource action still requires the existing explicit budget/price confirmation and approval gates. Do not create cloud resources during project metadata creation.

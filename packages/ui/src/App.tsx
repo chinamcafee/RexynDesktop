@@ -74,6 +74,7 @@ import type { RexynConsoleOpenRequest } from "@/rexyn/bridge.js";
 import { useRexynBindingStore } from "@/rexyn/bindingStore.js";
 import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
 import { AccessInbox } from "@/rexyn/workbench/access/AccessInbox.js";
+import { RexynDeliveryInbox } from "@/rexyn/delivery/RexynDeliveryInbox.js";
 import { RexynPurchaseApproval } from "@/rexyn/RexynPurchaseApproval.js";
 import { StartupPermissionGuide } from "@/rexyn/StartupPermissionGuide.js";
 import { useAppChromeState } from "@/app-shell/useAppChromeState.js";
@@ -1604,7 +1605,6 @@ export function App({
       handleOpenCommunity,
       handleOpenFeedback,
       handleOpenProductDocs,
-      handleOpenSettingsSection,
       handleSwitchTheme,
       handleOpenBrowserTab,
       handleOpenGitIfWritable,
@@ -1740,6 +1740,7 @@ export function App({
       {/* 采购审批必须覆盖在任何视图之上：Agent 提交报价后，用户在当前会话里
           就能批准，不必切到 RexynOps 页面。 */}
       <RexynPurchaseApproval />
+      {isDesktop ? <RexynDeliveryInbox /> : null}
       <AccessInbox />
       {/* 启动期系统权限自检：只看 Rexyn 实际使用的 cua-driver 运行时；非模态、
           可稍后处理，拒绝后保留「设置 → 基础设置 → 电脑控制」的直达入口。 */}
