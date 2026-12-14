@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { runIdentityWorkflow } from "../src/main/consoleWiring";
+import { runIdentityWorkflow, runBoundReview, type ReviewSurface } from "../src/main/consoleWiring";
 import type { IdentityWorkflow } from "../src/main/consoleWorkflows";
 
 const workflow: IdentityWorkflow = {
@@ -95,14 +95,98 @@ describe("runIdentityWorkflow", () => {
   it("每一步的尝试都会回传，便于审计在哪一步切了通道", async () => {
     const attempts: string[] = [];
     await runIdentityWorkflow({
-      workflow,
+      workflow: { ...workflow, steps: [{ id: "open", action: "click", title: "只读导航" }] },
       browser: { run: async () => ({ ok: false, error: { code: "ref_not_found" } }) },
       computer: { click: async () => {}, typeText: async () => {} },
+      confirmReadOnlyPoint: async () => true,
       resolve: async () => ({ ref: "x", point: { x: 3, y: 4 } }),
-      onAttempt: (attempt, step) => attempts.push(`${step.id}:${attempt.channel}:${attempt.failure ?? "ok"}`),
+      onAttempt: (attempt, step) =>
+        attempts.push(`${step.id}:${attempt.channel}:${attempt.failure ?? "ok"}`),
     });
 
     expect(attempts[0]).toBe("open:browser:not-found");
     expect(attempts[1]).toBe("open:computer:ok");
+  });
+});
+
+describe("受管控制台交接", () => {
+  function harness() {
+    const calls: string[] = [];
+    let snapshot: ReviewSurface = {
+      binding: "owner-1",
+      page: "start",
+      focused: true,
+      account: true,
+      subject: false,
+      point: { x: 10, y: 15 },
+      graphical: false,
+    };
+    const ports = {
+      active: () => true,
+      inspect: async () => ({ ...snapshot }),
+      navigate: async () => {
+        calls.push("browser");
+        snapshot.page = "target";
+        snapshot.subject = true;
+        return true;
+      },
+      capture: async () => {
+        calls.push("frame");
+        return true;
+      },
+      click: async () => {
+        calls.push("computer");
+        snapshot.page = "target";
+        snapshot.subject = true;
+      },
+    };
+    return { ports, calls, snapshot };
+  }
+  it("优先浏览器，并且交还后再核验主体", async () => {
+    const { ports, calls } = harness();
+    expect(await runBoundReview(ports)).toEqual({ result: "reviewed", browser: 1, computer: 0 });
+    expect(calls).toEqual(["browser"]);
+  });
+  it("图形控件只在同一窗口核对和抓帧后交接一次", async () => {
+    const { ports, calls, snapshot } = harness();
+    snapshot.graphical = true;
+    expect(await runBoundReview(ports)).toEqual({ result: "reviewed", browser: 1, computer: 1 });
+    expect(calls).toEqual(["frame", "computer"]);
+  });
+  it("没有回执时不点击、不再次导航", async () => {
+    const { ports, calls } = harness();
+    ports.navigate = async () => {
+      calls.push("lost");
+      throw Error("no response");
+    };
+    expect((await runBoundReview(ports)).result).toBe("outcome_unknown");
+    expect(calls).toEqual(["lost"]);
+  });
+  it.each(["focus", "account", "switch", "point", "stale", "missing"])(
+    "revalidates %s after the capture",
+    async (issue) => {
+      const { ports, calls, snapshot } = harness();
+      snapshot.graphical = true;
+      let active = true;
+      ports.active = () => active;
+      ports.capture = async () => {
+        if (issue === "focus") snapshot.focused = false;
+        if (issue === "switch") snapshot.binding = "other";
+        if (issue === "account") snapshot.account = false;
+        if (issue === "point") snapshot.point = { x: 11, y: 15 };
+        if (issue === "stale") active = false;
+        return issue !== "missing";
+      };
+      expect((await runBoundReview(ports)).result).not.toBe("reviewed");
+      expect(calls).toHaveLength(0);
+    },
+  );
+  it("不能信任只出现登录页、缺失主体或错误站点", async () => {
+    for (const page of ["login", "other", "target"] as const) {
+      const { ports, calls, snapshot } = harness();
+      snapshot.page = page;
+      expect((await runBoundReview(ports)).result).not.toBe("reviewed");
+      expect(calls).toHaveLength(0);
+    }
   });
 });

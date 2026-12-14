@@ -2729,7 +2729,11 @@ app.whenReady().then(async () => {
     .catch((error: unknown) => logger.warn("[prepackaged-skills] install failed", error));
   // Layer 2's browser/computer channel: the Bridge queues console tasks and this
   // process drives the window. It is a no-op until a task is queued.
-  startRexynConsoleExecutor();
+  startRexynConsoleExecutor({
+    manager: browserGuestManager,
+    supervisor: bridgeSupervisor,
+    main: isMainApplicationWindowWebContents,
+  });
   // 平台与远控两组 IPC 共用同一确认器，打开可执行类文件时语言跟随当前应用设置。
   const confirmExecutableFileOpen = createExecutableFileOpenConfirmer(
     () => currentApplicationLocale,

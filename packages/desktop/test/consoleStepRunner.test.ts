@@ -32,8 +32,8 @@ describe("classifyBrowserError", () => {
   it("把'换通道可能有用'的错误归到可切换类", () => {
     expect(classifyBrowserError("ref_not_found")).toBe("not-found");
     expect(classifyBrowserError("capability_unsupported")).toBe("not-interactable");
-    expect(classifyBrowserError("renderer_unreachable")).toBe("not-interactable");
-    expect(classifyBrowserError("backend_unavailable")).toBe("not-interactable");
+    expect(classifyBrowserError("renderer_unreachable")).toBe("outcome-unknown");
+    expect(classifyBrowserError("backend_unavailable")).toBe("outcome-unknown");
   });
 
   it("把'换通道没用'的错误归到人工类", () => {
@@ -51,6 +51,7 @@ describe("runConsoleStep", () => {
     const outcome = await runConsoleStep(
       { action: "click", ref: "e12", point: { x: 100, y: 200 } },
       { browser, computer },
+      { confirmReadOnlyPoint: async () => true },
     );
 
     expect(outcome.ok).toBe(true);
@@ -59,7 +60,7 @@ describe("runConsoleStep", () => {
     expect(outcome.attempts.map((a) => a.channel)).toEqual(["browser", "computer"]);
   });
 
-  it("fill 在浏览器通道不支持时，用 Computer Use 先点后输", async () => {
+  it("不在备用通道输入文本", async () => {
     const browser = browserDriver([{ ok: false, error: { code: "capability_unsupported" } }]);
     const computer = computerDriver();
 
@@ -68,9 +69,9 @@ describe("runConsoleStep", () => {
       { browser, computer },
     );
 
-    expect(outcome.ok).toBe(true);
-    expect(computer.clicks).toEqual([{ x: 10, y: 20 }]);
-    expect(computer.typed).toEqual(["rexyn-ops"]);
+    expect(outcome.ok).toBe(false);
+    expect(computer.clicks).toEqual([]);
+    expect(computer.typed).toEqual([]);
   });
 
   it("提交失败不切通道也不重试，直接交给人", async () => {
@@ -88,7 +89,7 @@ describe("runConsoleStep", () => {
     expect(browser.calls).toHaveLength(1);
   });
 
-  it("发送验证码只点一次，失败也停手", async () => {
+  it("本人发码，不自动点击", async () => {
     const browser = browserDriver([{ ok: false, error: { code: "timeout" } }]);
     const computer = computerDriver();
 
@@ -98,7 +99,7 @@ describe("runConsoleStep", () => {
     );
 
     expect(outcome.ok).toBe(false);
-    expect(browser.calls).toHaveLength(1);
+    expect(browser.calls).toHaveLength(0);
     expect(computer.clicks).toHaveLength(0);
   });
 
@@ -142,13 +143,50 @@ describe("runConsoleStep", () => {
 
 describe("guardSubmit", () => {
   it("条件不满足时给明确原因", () => {
-    const verdict = guardSubmit({ requiredFieldsFilled: false, captchaSatisfied: true, submitEnabled: true });
+    const verdict = guardSubmit({
+      requiredFieldsFilled: false,
+      captchaSatisfied: true,
+      submitEnabled: true,
+    });
     expect(verdict.ok).toBe(false);
   });
 
   it("三项齐备才放行", () => {
-    expect(guardSubmit({ requiredFieldsFilled: true, captchaSatisfied: true, submitEnabled: true })).toEqual({
+    expect(
+      guardSubmit({ requiredFieldsFilled: true, captchaSatisfied: true, submitEnabled: true }),
+    ).toEqual({
       ok: true,
     });
   });
+});
+
+it.each(["timeout", "renderer_unreachable", "other"])(
+  "does not click again after an ambiguous response %s",
+  async (code) => {
+    const computer = computerDriver();
+    const outcome = await runConsoleStep(
+      { action: "click", ref: "approve", point: { x: 1, y: 2 } },
+      { browser: browserDriver([{ ok: false, error: { code } }]), computer },
+    );
+    expect(outcome.ok).toBe(false);
+    expect(computer.clicks).toHaveLength(0);
+  },
+);
+it("does not translate a failed read into a coordinate click", async () => {
+  const computer = computerDriver();
+  await runConsoleStep(
+    { action: "read", point: { x: 1, y: 2 } },
+    { browser: browserDriver([{ ok: false, error: { code: "ref_not_found" } }]), computer },
+  );
+  expect(computer.clicks).toHaveLength(0);
+});
+
+it("没有受管控件证明时拒绝传入的任意坐标", async () => {
+  const computer = computerDriver();
+  const outcome = await runConsoleStep(
+    { action: "click", ref: "payment", point: { x: 100, y: 200 } },
+    { browser: browserDriver([{ ok: false, error: { code: "ref_not_found" } }]), computer },
+  );
+  expect(outcome.ok).toBe(false);
+  expect(computer.clicks).toEqual([]);
 });

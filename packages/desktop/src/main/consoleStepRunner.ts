@@ -61,10 +61,9 @@ export function classifyBrowserError(code: string | undefined): ConsoleFailure {
       return "timeout";
     case "renderer_unreachable":
     case "backend_unavailable":
-      // 这两类是"这个通道现在干不了活"，正是需要切 Computer Use 的场景。
-      return "not-interactable";
+      return "outcome-unknown";
     case "capability_unsupported":
-      // 例如 fill 不在核心子集里：必须换通道。
+      // 执行器在输入前拒绝不支持的命令。
       return "not-interactable";
     case "navigation_blocked":
       // 地址不在允许列表里：Computer Use 也点不动，交给人判断。
@@ -75,8 +74,7 @@ export function classifyBrowserError(code: string | undefined): ConsoleFailure {
     case "execution_error":
       return "invalid-input";
     default:
-      // 未知错误按"可能换通道能好"处理一次，但不豁免额度。
-      return "timeout";
+      return "outcome-unknown";
   }
 }
 
@@ -107,7 +105,10 @@ function toBrowserCommand(step: ConsoleStep) {
 }
 
 const HUMAN_ONLY_REASON: Partial<Record<ConsoleAction, string>> = {
-  "sms-fill": "短信验证码只能由用户提供：Agent 负责点击发送与回填，码在用户手里。",
+  "sms-fill": "短信验证码由本人在可信窗口填写。",
+  "sms-send": "请本人在可信窗口完成短信验证。",
+  "captcha-image": "请本人完成验证。",
+  "captcha-text": "请本人完成验证。",
 };
 
 /**
@@ -116,7 +117,11 @@ const HUMAN_ONLY_REASON: Partial<Record<ConsoleAction, string>> = {
 export async function runConsoleStep(
   step: ConsoleStep,
   drivers: { browser?: BrowserStepDriver; computer?: ComputerStepDriver },
-  options: { previousAttempts?: readonly Attempt[]; onAttempt?: (attempt: Attempt) => void } = {},
+  options: {
+    confirmReadOnlyPoint?: (step: ConsoleStep) => Promise<boolean>;
+    previousAttempts?: readonly Attempt[];
+    onAttempt?: (attempt: Attempt) => void;
+  } = {},
 ): Promise<StepOutcome> {
   const attempts: Attempt[] = [...(options.previousAttempts ?? [])];
 
@@ -133,7 +138,10 @@ export async function runConsoleStep(
   }
 
   for (;;) {
-    const channel = nextChannel(step.action, attempts.filter((a) => a.action === step.action));
+    const channel = nextChannel(
+      step.action,
+      attempts.filter((a) => a.action === step.action),
+    );
 
     if (channel === "human") {
       record("human", "needs-human");
@@ -149,7 +157,10 @@ export async function runConsoleStep(
         record("browser", "not-interactable");
         continue;
       }
-      const result = await drivers.browser.run(toBrowserCommand(step));
+      const result = await drivers.browser.run(toBrowserCommand(step)).catch(() => ({
+        ok: false,
+        error: { code: "renderer_unreachable" },
+      }));
       if (result.ok) {
         record("browser");
         return { ok: true, attempts };
@@ -169,12 +180,15 @@ export async function runConsoleStep(
       };
     }
     try {
-      if (step.action === "fill" || step.action === "captcha-text" || step.action === "sms-fill") {
-        await drivers.computer.click(step.point);
-        await drivers.computer.typeText(step.text ?? "");
-      } else {
-        await drivers.computer.click(step.point);
+      if (
+        step.action !== "click" ||
+        !drivers.browser ||
+        !(await options.confirmReadOnlyPoint?.(step))
+      ) {
+        record("human", "needs-human");
+        return { ok: false, attempts, needHuman: "无法核实只读控件和当前坐标。" };
       }
+      await drivers.computer.click(step.point);
       record("computer");
       return { ok: true, attempts };
     } catch {

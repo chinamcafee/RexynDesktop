@@ -5,11 +5,11 @@
 
 `nextChannel(action, attempts)` 只看**错误类型**：
 
-- `not-found` / `not-interactable` / `obscured` / `timeout` / `stale-snapshot` → Browser Use 切 Computer Use
+- `not-found` / `not-interactable` 且已确认未发送 → 允许切至受限 Computer Use
 - Computer Use 再失败 → 交给人，不回切（同通道连败两次，第三次大概率还败）
 - `permission-denied` / `needs-human` / `invalid-input` → 直接交给人，换通道没有意义
-- 短信验证码恒为人工环节（Agent 点发送、用户交码），且不占用重试额度
-- 重试额度：navigate 3、click/fill/select/read/captcha 各 2、submit 与 sms-send 各 1
+- 本人验证的发码、填写和提交均由用户在可信窗口完成。
+- 只有明确未发送且具备受管控件证明的只读导航允许第二条通道，其他动作无自动重放。
 - 额度用尽一律交给人，**不返回"失败"**——调用方拿到空值最容易自己乱试
 
 `canSubmit` 要求必填项、验证码、按钮可用三项同时满足，因为控制台提交即落库，回滚要人工。
@@ -20,3 +20,7 @@ browser 失败(权限/需人) → human
 ```
 
 测试：`packages/desktop/test/consoleTakeoverPolicy.test.ts`。
+
+## 受管交付约束
+
+本段收紧上文的通用重试描述。超时、未知错误、失焦、过期画面或可能已发送的动作都不允许切换后重放。辅助控件限单一受管网页中的只读导航。换到受限图形通道前必须确认没有发出输入、主体与窗口仍匹配、有新鲜画面和清晰命中结果。只有回到浏览器并核验目标页才报告已到达。未确认时停止，不能自动恢复云写入。发码、本人验证码和费用决定都不委托给交接接口。

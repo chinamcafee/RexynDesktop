@@ -1245,6 +1245,7 @@ modules:
       - packages/desktop/src/main/consoleWiring.ts
       - packages/desktop/src/main/consolePorts.ts
       - packages/desktop/src/main/rexyn-console-takeover/contract.ts
+      - packages/desktop/src/main/rexyn-console-takeover/review.ts
     layers:
       adapters: .
     owner: desktop

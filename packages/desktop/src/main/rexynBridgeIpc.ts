@@ -7,6 +7,7 @@ import { type RexynBridgeSupervisor, resolveBridgeDataDir, resolveBridgeOrigin }
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
+import { mainProcessOnly } from "./consoleWorkflows.js";
 import { drainPendingConsoleOpens } from "./rexynConsoleExecutor.js";
 import { readPrepackagedSkillsStatus, restorePrepackagedSkills, type PrepackagedSkillsResult } from "./prepackagedSkills.js";
 
@@ -45,7 +46,13 @@ export function registerRexynBridgeIpc(
     isMainApplicationWindow(id) && isMainWindowURL(url, rendererFile, devServer);
   registeredWindow = trusted;
   // 渲染层挂载后主动取一次：窗口刚起时广播可能早于 React 的监听。
-  ipcMain.handle("rexyn:console:drain", () => drainPendingConsoleOpens());
+  ipcMain.handle("rexyn:console:drain", (event) =>
+    event.senderFrame === event.sender.mainFrame &&
+    event.sender.session === session.defaultSession &&
+    trusted(event.sender.id, event.sender.getURL())
+      ? drainPendingConsoleOpens(event.sender.id)
+      : [],
+  );
   ipcMain.handle(CONSOLE_CHANNEL, async (event, raw: unknown) => {
     const request = parseConsoleRequest(raw);
     if ("error" in request) {
@@ -59,15 +66,14 @@ export function registerRexynBridgeIpc(
     } catch {
       return { status: 400, body: "" };
     }
+    if (mainProcessOnly(request.path)) return { status: 403, body: "" };
     const access =
       route === "/api/cloud/compute/approve/decide" ||
       route === "/local/kubeconfig/toggle" ||
       (route.startsWith("/api/v2/") && route.includes("/access/"));
     if (
       access &&
-      (route.startsWith("/api/v2/access/power") ||
-        /(?:^|\/)\.{1,2}(?:\/|$)|[\\?#]/u.test(route) ||
-        !BrowserWindow.fromWebContents(event.sender) ||
+      (!BrowserWindow.fromWebContents(event.sender) ||
         event.sender.session !== session.defaultSession ||
         event.senderFrame !== event.sender.mainFrame ||
         !trusted(event.sender.id, event.sender.getURL()) ||

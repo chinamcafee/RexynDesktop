@@ -1,357 +1,266 @@
 import { BrowserWindow, app, net, webContents, type WebContents } from "electron";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
+import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
+import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
+import { executeManagedReview, guestIsVisible } from "./rexyn-console-takeover/review.js";
+import { consoleLocation, parseReviewTicket, type ReviewTicket } from "./consoleWorkflows.js";
+import type { ReviewReport } from "./consoleWiring.js";
 
-/**
- * Desktop executor for layer 2's console tasks.
- *
- * 这里只做一件事：把「需要人去登录/授权」这件事变成界面上的一次开页。
- *
- * 过去的实现自己 new 一个 BrowserWindow，用 executeJavaScript 驱动页面。那条路
- * 把控制台关在了主进程里：用户在侧栏看不到它，Browser Use 也接不上，后续任何
- * 网页操作都要再写一套。现在统一改成——主进程只发一条 IPC，把 URL 交给渲染层，
- * 由内置浏览器面板（右侧可切换面板里的「浏览器」）开一个前台标签页：
- *
- *   - 用户看得见、能扫码、能点授权；
- *   - 登录态留在面板里，后面的 Browser Use 可以直接接管这个标签页；
- *   - 主进程不再持有任何页面句柄，也就不存在「窗口关了就失联」的问题。
- *
- * 任务状态不再默认「等人工」：开页后读内置浏览器里腾讯云标签的 URL，落在
- * console.cloud.tencent.com 且不是 /login 时直接报完成；只有确实停在登录页才报
- * AWAITING_OPERATOR。Advance 之后第二次领取仍直接收尾。剧本步骤保留在任务里当证据，
- * 不再由桌面执行。
- */
-
-const DEFAULT_BRIDGE_ORIGIN = "http://127.0.0.1:8787";
-const POLL_INTERVAL_MS = 3_000;
+const POLL_INTERVAL_MS = 3000;
 const MAX_MESSAGE_BYTES = 4 << 20;
-/** 控制台首屏可能先落 about:blank 再跳登录页/首页；给一次加载留出窗口。 */
-const CONSOLE_READY_TIMEOUT_MS = 15_000;
-const CONSOLE_READY_POLL_MS = 500;
-/** 登录页可能先出现再被 SSO 自动带回控制台；给它一个跳转窗口，别急着报等人工。 */
-const LOGIN_REDIRECT_GRACE_MS = 4_000;
-
-
-/** 渲染层监听这个通道，把 URL 开进内置浏览器面板的前台标签。 */
 export const REXYN_CONSOLE_OPEN_CHANNEL = "rexyn:console:open";
-
-interface ConsoleTask {
-  id: string;
-  kind: string;
-  vendor_id: string;
-  title: string;
-  status: string;
-  current_step: number;
-  steps?: unknown[];
-  console_url?: string;
+interface Executor {
+  supervisor: Pick<RexynBridgeSupervisor, "status" | "sign">;
+  manager: BrowserGuestManager;
+  main(id: number): boolean;
 }
-
 export interface RexynConsoleOpenPayload {
   task_id: string;
   vendor_id: string;
   url: string;
   title: string;
 }
-
+interface ConsoleTask {
+  id: string;
+  vendor_id: string;
+  title: string;
+  current_step: number;
+  console_url?: string;
+}
 let started = false;
 let stopping = false;
-/**
- * 已发给渲染层、但还没被取走的「打开控制台」请求。
- *
- * 事件是单向广播：窗口刚起、React 还没挂监听时发出去的那一条会直接丢。任务已经
- * 报成等人工，用户却看不到页面——所以这里留一份待取队列，渲染层挂载后 drain。
- */
-const pendingConsoleOpens = new Map<string, RexynConsoleOpenPayload>();
+const pending = new Map<string, { owner: number; payload: RexynConsoleOpenPayload }>();
 
-export function drainPendingConsoleOpens(): RexynConsoleOpenPayload[] {
-  const pending = [...pendingConsoleOpens.values()];
-  pendingConsoleOpens.clear();
-  return pending;
+// 渲染层尚未挂载时只允许原窗口补取自己的开页通知。
+export function drainPendingConsoleOpens(id: number): RexynConsoleOpenPayload[] {
+  const items: RexynConsoleOpenPayload[] = [];
+  for (const [key, entry] of pending) {
+    if (entry.owner !== id) continue;
+    pending.delete(key);
+    items.push(entry.payload);
+  }
+  return items;
 }
 
-export function startRexynConsoleExecutor(): void {
+export function startRexynConsoleExecutor(executor: Executor): void {
   if (started) return;
   started = true;
-  app.on("before-quit", () => {
+  app.once("before-quit", () => {
     stopping = true;
+    pending.clear();
   });
-  void pollLoop();
+  void pollLoop(executor);
+}
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function bridge(
+  path: string,
+  body?: unknown,
+  supervisor?: Executor["supervisor"],
+): Promise<unknown> {
+  const method = body === undefined ? "GET" : "POST";
+  const wire = body === undefined ? undefined : JSON.stringify(body);
+  const token = resolveBridgeToken();
+  if (!token) return;
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    Authorization: "Bearer " + token,
+  };
+  if (wire) headers["Content-Type"] = "application/json";
+  if (supervisor) {
+    const signature = supervisor.sign(method, path, wire);
+    if (!signature || process.env["REXYN_BRIDGE_URL"]?.trim()) return;
+    headers["X-Rexyn-Access"] = signature;
+  }
+  const response = await net.fetch(resolveBridgeOrigin() + path, {
+    method,
+    headers,
+    body: wire,
+    redirect: "error",
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!response.ok || response.status === 204) {
+    await response.body?.cancel();
+    return;
+  }
+  const raw = await response.text();
+  if (!raw || Buffer.byteLength(raw) > MAX_MESSAGE_BYTES) return;
+  return JSON.parse(raw);
 }
 
-async function pollLoop(): Promise<void> {
+async function pollLoop(ex: Executor): Promise<void> {
   while (!stopping) {
     try {
-      const task = await claimTask();
-      if (task) {
-        await runTask(task);
-        // A finished task usually means more are queued; loop immediately.
+      const status = ex.supervisor.status();
+      if (status.mode === "managed" && status.running && status.pid) {
+        const ticket = parseReviewTicket(
+          await bridge("/api/v2/access/workspace/console/claim", {}, ex.supervisor),
+        );
+        if (ticket) {
+          await review(ex, ticket, status.pid);
+          continue;
+        }
+      }
+      const row = (await bridge("/api/desktop-tasks?claim=1")) as
+        | { task?: ConsoleTask }
+        | undefined;
+      if (row?.task) {
+        await runTask(ex, row.task);
         continue;
       }
-    } catch (error) {
-      // The Bridge may not be running yet. Stay quiet: this loop is a background
-      // service, not a user-facing feature.
-      void error;
+    } catch {
+      // Bridge 启停、窗口销毁或回执丢失都不重放。由原任务保留未决状态。
     }
     await delay(POLL_INTERVAL_MS);
   }
 }
 
-function origin(): string {
-  return (process.env["REXYN_BRIDGE_URL"] || DEFAULT_BRIDGE_ORIGIN).replace(/\/+$/, "");
-}
-
-async function bridgeFetch(
-  path: string,
-  init?: { method?: string; body?: unknown },
-): Promise<Response> {
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (init?.body !== undefined) headers["Content-Type"] = "application/json";
-  const token = resolveBridgeToken();
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30_000);
-  try {
-    return await net.fetch(`${origin()}${path}`, {
-      method: init?.method || "GET",
-      headers,
-      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function claimTask(): Promise<ConsoleTask | null> {
-  const response = await bridgeFetch("/api/desktop-tasks?claim=1");
-  if (response.status === 204) return null;
-  if (!response.ok) return null;
-  const raw = await response.text();
-  if (Buffer.byteLength(raw, "utf8") > MAX_MESSAGE_BYTES) return null;
-  const payload = JSON.parse(raw) as { task?: ConsoleTask };
-  return payload.task || null;
-}
-
-interface ConsoleGuestState {
-  contents: WebContents;
-  url: string;
-  title: string;
-  loggedIn: boolean;
-}
-
-function parseUrl(raw: string): URL | null {
-  try {
-    return new URL(raw);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 登录态判定的通用规则。
- *
- * 之前这里写死了腾讯云的两个域名，阿里云无论如何都匹配不到，于是每次 attach
- * 都落到 AWAITING_OPERATOR——不管用户其实已经在控制台里登录了。
- *
- * 现在按**任务自己的控制台地址**推导，不认厂商：
- *   - 同一站点：标签页域名等于控制台域名，或落在同一个主域下（xxx.aliyun.com）
- *   - 未登录：域名/路径出现 signin / login / passport 这类登录入口
- * 这样新增一朵云不需要改这段代码，只要描述符里的 console.home 是对的。
- */
-const LOGIN_URL_HINTS = ["login", "signin", "passport", "sso"];
-
-function baseDomain(hostname: string): string {
-  const parts = hostname.split(".");
-  return parts.length >= 2 ? parts.slice(-2).join(".") : hostname;
-}
-
-function looksLikeLoginUrl(url: URL): boolean {
-  const host = url.hostname.toLowerCase();
-  const path = url.pathname.toLowerCase();
-  return LOGIN_URL_HINTS.some((hint) => host.startsWith(`${hint}.`) || host === hint) ||
-    LOGIN_URL_HINTS.some((hint) => path.includes(hint));
-}
-
-interface ConsoleSiteMatcher {
-  /** 控制台自身域名。 */
-  host: string;
-  /** 主域（aliyun.com / tencent.com），用于认同一站点的其它子域。 */
-  domain: string;
-}
-
-function consoleSiteMatcher(consoleURL: string): ConsoleSiteMatcher | null {
-  const url = parseUrl(consoleURL);
-  if (!url) return null;
-  return { host: url.hostname.toLowerCase(), domain: baseDomain(url.hostname.toLowerCase()) };
-}
-
-function matchesConsoleSite(raw: string, site: ConsoleSiteMatcher): boolean {
-  const url = parseUrl(raw);
-  if (!url) return false;
-  const host = url.hostname.toLowerCase();
-  return host === site.host || host.endsWith(`.${site.domain}`) || host === site.domain;
-}
-
-function isLoggedInConsoleUrl(raw: string, site: ConsoleSiteMatcher): boolean {
-  const url = parseUrl(raw);
-  if (!url) return false;
-  if (!matchesConsoleSite(raw, site)) return false;
-  return !looksLikeLoginUrl(url);
-}
-
-/**
- * 读内置浏览器里属于这次任务的标签页。
- *
- * 优先返回已登录的那一个：用户可能还留着上一次的登录页，而另一个标签已经进了
- * 控制台，不能因为先遍历到登录页就再弹一次登录确认。
- */
-function readConsoleGuestState(consoleURL: string): ConsoleGuestState | null {
-  const site = consoleSiteMatcher(consoleURL);
-  // 控制台地址不可解析时退回到"任意标签页"：宁可多认，也不要直接判成未登录。
-  let loginCandidate: ConsoleGuestState | null = null;
-  for (const contents of webContents.getAllWebContents()) {
-    if (contents.isDestroyed()) continue;
-    if (contents.getType() !== "webview") continue;
-    const url = contents.getURL();
-    if (site && !matchesConsoleSite(url, site)) continue;
-    if (!site && !parseUrl(url)) continue;
-    const loggedIn = site ? isLoggedInConsoleUrl(url, site) : !looksLikeLoginUrl(new URL(url));
-    if (loggedIn) {
-      return { contents, url, title: contents.getTitle(), loggedIn: true };
-    }
-    loginCandidate ??= { contents, url, title: contents.getTitle(), loggedIn: false };
-  }
-  return loginCandidate;
-}
-
-async function waitForConsoleGuestState(consoleURL: string): Promise<ConsoleGuestState | null> {
-  const deadline = Date.now() + CONSOLE_READY_TIMEOUT_MS;
-  let loginCandidate: ConsoleGuestState | null = null;
-  let loginSeenAt = 0;
-  while (Date.now() < deadline) {
-    const state = readConsoleGuestState(consoleURL);
-    if (state?.loggedIn) return state;
-    if (state) {
-      loginCandidate = state;
-      loginSeenAt ||= Date.now();
-      // 登录页停留超过宽限期仍没回到 console，才认定确实需要人登录。
-      if (Date.now() - loginSeenAt >= LOGIN_REDIRECT_GRACE_MS) return loginCandidate;
-    }
-    await delay(CONSOLE_READY_POLL_MS);
-  }
-  return loginCandidate;
-}
-
-async function runTask(task: ConsoleTask): Promise<void> {
-  const url = task.console_url?.trim() ?? "";
-  // 第二次领取（Advance 之后）：用户已经确认完成，这里只收尾，不再动浏览器。
-  if (task.current_step > 0) {
-    await report(task.id, { ok: true, current_url: url, title: task.title });
-    return;
-  }
-
-  if (!url) {
-    await report(task.id, {
-      ok: false,
-      error: "任务没有控制台地址：厂商描述符里的 console.home 为空",
-    });
-    return;
-  }
-
-  const opened = openInBrowserPanel({
-    task_id: task.id,
-    vendor_id: task.vendor_id,
-    url,
-    title: task.title,
-  });
-  if (!opened) {
-    await report(task.id, {
-      ok: false,
-      error: "无法打开内置浏览器面板：没有可用窗口",
-    });
-    return;
-  }
-
-  // 登录态由页面事实决定，不由「有没有调用过 attach」决定。
-  // 用户已经登录过时，控制台会直接落在 console.cloud.tencent.com 首页；
-  // 此时再把任务报成 AWAITING_OPERATOR，模型就会无脑弹一次登录确认。
-  const state = await waitForConsoleGuestState(url);
-  if (state?.loggedIn) {
-    await report(task.id, {
-      ok: true,
-      current_url: state.url,
-      title: state.title,
-      artifacts: { console_state: "LOGGED_IN" },
-    });
-    return;
-  }
-
-  await report(task.id, {
-    ok: false,
-    error:
-      "AWAITING_OPERATOR: 已在右侧「浏览器」面板打开控制台。请完成登录与授权，然后在对话里点「已完成授权」，或回 RexynOps 点「我已完成」",
-    current_url: state?.url ?? url,
-    title: state?.title ?? task.title,
-  });
-}
-
-/**
- * 把控制台交给渲染层的内置浏览器面板。
- *
- * 选窗口时优先可见窗口：桌面上可能还有开发工具或隐藏窗口，往第一个窗口发等于
- * 把页面开到一个用户看不见的地方。
- */
-function openInBrowserPanel(payload: RexynConsoleOpenPayload): boolean {
-  const windows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
-  if (windows.length === 0) return false;
-  const target = windows.find((win) => win.isVisible()) ?? windows[0];
-  if (!target) return false;
-  pendingConsoleOpens.set(payload.task_id, payload);
+function open(
+  ex: Executor,
+  payload: RexynConsoleOpenPayload,
+  reviewOnly = false,
+): BrowserWindow | undefined {
+  const focused = BrowserWindow.getFocusedWindow();
+  const current =
+    focused && !focused.isDestroyed() && ex.main(focused.webContents.id) ? focused : undefined;
+  const target =
+    current ??
+    (!reviewOnly
+      ? BrowserWindow.getAllWindows().find(
+          (win) => !win.isDestroyed() && win.isVisible() && ex.main(win.webContents.id),
+        )
+      : undefined);
+  if (!target || target.isDestroyed() || !target.isVisible()) return;
+  pending.set(payload.task_id, { owner: target.webContents.id, payload });
   const send = () => {
-    if (target.isDestroyed()) return;
+    if (target.isDestroyed() || pending.get(payload.task_id)?.payload !== payload) return;
     target.webContents.send(REXYN_CONSOLE_OPEN_CHANNEL, payload);
   };
-  if (target.webContents.isLoadingMainFrame()) {
-    target.webContents.once("did-finish-load", send);
-  } else {
-    send();
-  }
-  if (target.isMinimized()) target.restore();
-  target.show();
-  target.focus();
-  return true;
+  if (target.webContents.isLoadingMainFrame()) target.webContents.once("did-finish-load", send);
+  else send();
+  return target;
 }
 
-async function report(
-  taskId: string,
-  payload: {
-    ok: boolean;
-    error?: string;
-    current_url?: string;
-    title?: string;
-    artifacts?: Record<string, string>;
-  },
-): Promise<void> {
+async function waitForGuest(
+  ex: Executor,
+  win: BrowserWindow,
+  url: string,
+  session?: string,
+): Promise<WebContents | undefined> {
+  const deadline = Date.now() + 8000;
+  while (
+    !stopping &&
+    Date.now() < deadline &&
+    !win.isDestroyed() &&
+    win.isFocused() &&
+    ex.main(win.webContents.id)
+  ) {
+    const found = webContents
+      .getAllWebContents()
+      .filter(
+        (guest) =>
+          guestIsVisible(win, guest) &&
+          !guest.isLoadingMainFrame() &&
+          ex.manager.isActiveLocalGuest(guest.id, win.id, session) &&
+          consoleLocation(url, guest.getURL()) !== "other" &&
+          (!session || guest.getURL() === url || consoleLocation(url, guest.getURL()) === "login"),
+      );
+    if (found.length > 1) return;
+    if (found.length === 1) return found[0];
+    await delay(150);
+  }
+}
+
+async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void> {
+  const live = () =>
+    !stopping && ex.supervisor.status().pid === pid && ex.supervisor.status().running;
+  if (!live()) return;
+  const path = "/api/v2/access/workspace/console/";
+  const ref = {
+    job: t.job,
+    id: t.id,
+    step: t.step,
+    digest: t.digest,
+    version: t.version,
+    window: 0,
+    guest: 0,
+  };
   try {
-    await bridgeFetch("/api/desktop-tasks/report", {
-      method: "POST",
-      body: {
-        task_id: taskId,
-        result: {
-          ok: payload.ok,
-          error: payload.error,
-          current_url: payload.current_url,
-          title: payload.title,
-          artifacts: payload.artifacts,
-          finished_at: new Date().toISOString(),
+    const win = t.session
+      ? open(ex, { task_id: t.id, vendor_id: t.vendor, url: t.start, title: t.label }, true)
+      : undefined;
+    const guest = win ? await waitForGuest(ex, win, t.start, t.session) : undefined;
+    let result: ReviewReport = { result: "operator_required", browser: 0, computer: 0 };
+    if (win && guest && live()) {
+      result = await executeManagedReview(
+        t,
+        win,
+        guest,
+        ex.manager,
+        async (window, guestId) => {
+          const next = (await bridge(
+            path + "begin",
+            { ...ref, window, guest: guestId },
+            ex.supervisor,
+          )) as { version: number } | undefined;
+          if (!next || !Number.isSafeInteger(next.version) || next.version !== t.version + 1)
+            return false;
+          Object.assign(ref, { window, guest: guestId, version: next.version });
+          return true;
         },
-      },
-    });
-  } catch {
-    // If the report fails the task expires on the Bridge side; the operator can
-    // retry from the UI. Retrying here would double-run a playbook.
+        () => live() && !win.isDestroyed() && ex.main(win.webContents.id),
+      );
+    }
+    if (live()) await bridge(path + "report", { ...ref, ...result }, ex.supervisor);
+  } finally {
+    pending.delete(t.id);
   }
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+// 旧接管只负责打开并观察网页。原实现沿用整个主域下的任意页，Advance 后还跳过复核。
+// 现在每次都核对可见页，不把标题、登录参数或浏览器地址中的临时令牌带进回执。
+async function runTask(ex: Executor, task: ConsoleTask): Promise<void> {
+  const start = task.console_url?.trim() ?? "";
+  let ready = false;
+  const valid = consoleLocation(start, start) !== "other";
+  try {
+    const win = valid
+      ? open(ex, { task_id: task.id, vendor_id: task.vendor_id, url: start, title: task.title })
+      : undefined;
+    const guest = win ? await waitForGuest(ex, win, start) : undefined;
+    if (win && guest && consoleLocation(start, guest.getURL()) === "same") {
+      const current = guest.getURL();
+      const state = await guest.executeJavaScriptInIsolatedWorld(1800, [
+        {
+          code: `(()=>{
+        if(document.visibilityState!=="visible"||!document.body?.innerText.trim())return false;
+        return ![...document.querySelectorAll("input[type=password],input[autocomplete=one-time-code]")].some(e=>e.checkVisibility());
+      })()`,
+        },
+      ]);
+      ready =
+        state === true &&
+        guestIsVisible(win, guest) &&
+        ex.manager.isActiveLocalGuest(guest.id, win.id) &&
+        guest.getURL() === current;
+    }
+  } catch {
+    ready = false;
+  } finally {
+    pending.delete(task.id);
+  }
+  await bridge("/api/desktop-tasks/report", {
+    task_id: task.id,
+    result: {
+      ok: ready,
+      error: ready
+        ? undefined
+        : valid
+          ? "AWAITING_OPERATOR: 请在原窗口的内置浏览器完成登录与本人验证，再确认继续。"
+          : "控制台地址未登记或不受信任",
+      current_url: valid ? new URL(start).origin : undefined,
+      artifacts: ready ? { console_state: "CONSOLE_READY" } : undefined,
+      finished_at: new Date().toISOString(),
+    },
+  });
 }

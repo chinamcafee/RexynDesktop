@@ -1,5 +1,5 @@
 /**
- * 控制台接管时的通道选择：Browser Use 优先，失败就切 Computer Use 兜底。
+ * 控制台接管时的通道选择：Browser Use 优先，只有被授权的只读控件可在输入前申请图形交接。
  *
  * 为什么要把这件事写成纯函数而不是交给模型临场判断：
  * 1. 模型会"再试一次"，而控制台的风控最恨重复尝试（连点会锁定、重复提交会触发风控）；
@@ -25,13 +25,14 @@ export type ConsoleAction =
 
 /**
  * 失败原因，按"换通道有没有用"分类：
- * - 换通道可能有用：没找到、不可交互、被遮挡、超时、快照过期
+ * - 换通道可能有用：未发送且目标可复核的只读导航
  * - 换通道没用：权限不足（要人）、需要人验证（要人）、参数错（要改参数）
  */
 export type ConsoleFailure =
   | "not-found"
   | "not-interactable"
   | "obscured"
+  | "outcome-unknown"
   | "timeout"
   | "stale-snapshot"
   | "permission-denied"
@@ -44,34 +45,35 @@ export interface Attempt {
   failure?: ConsoleFailure;
 }
 
-/** 每个动作最多尝试多少次。风控敏感的动作（提交、发码）只允许一次。 */
+/** 每个动作最多尝试多少次。本人验证无自动输入额度。 */
 const ATTEMPT_LIMITS: Record<ConsoleAction, number> = {
-  navigate: 3,
+  navigate: 1,
   click: 2,
-  fill: 2,
-  select: 2,
+  fill: 1,
+  select: 1,
   submit: 1,
-  read: 2,
-  "captcha-image": 2,
-  "captcha-text": 2,
-  "sms-send": 1,
-  "sms-fill": 1,
+  read: 1,
+  "captcha-image": 0,
+  "captcha-text": 0,
+  "sms-send": 0,
+  "sms-fill": 0,
 };
 
 const FAILURES_FIXED_BY_SWITCHING: ReadonlySet<ConsoleFailure> = new Set<ConsoleFailure>([
   "not-found",
   "not-interactable",
-  "obscured",
-  "timeout",
-  "stale-snapshot",
 ]);
 
 /**
- * 短信验证码永远需要人：Agent 点「发送验证码」之后，只能等用户把收到的码交回来。
- * 这不是能力不足，是短信不在机器手里。
+ * 本人验证的全部操作留在可信窗口，验证码不进入对话。
  */
 export function actionNeedsHumanCode(action: ConsoleAction): boolean {
-  return action === "sms-fill";
+  return (
+    action === "sms-send" ||
+    action === "sms-fill" ||
+    action === "captcha-image" ||
+    action === "captcha-text"
+  );
 }
 
 /**
@@ -92,7 +94,7 @@ export function nextChannel(action: ConsoleAction, attempts: readonly Attempt[])
 
   const last = forAction[forAction.length - 1];
   if (!last) return "browser"; // 首轮先从 browser 开始
-  if (!last.failure) return "browser"; // 上次成功，继续用同一通道
+  if (!last.failure || action !== "click") return "human";
 
   if (!FAILURES_FIXED_BY_SWITCHING.has(last.failure)) {
     // 权限不足/需要人/参数错：换通道不可能变好，直接交给人。

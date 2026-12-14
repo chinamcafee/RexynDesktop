@@ -1,4 +1,9 @@
-import { runConsoleStep, type BrowserStepDriver, type ComputerStepDriver, type ConsoleStep } from "./consoleStepRunner.js";
+import {
+  runConsoleStep,
+  type BrowserStepDriver,
+  type ComputerStepDriver,
+  type ConsoleStep,
+} from "./consoleStepRunner.js";
 import type { IdentityWorkflow, WorkflowStep } from "./consoleWorkflows.js";
 import type { Attempt } from "./consoleTakeoverPolicy.js";
 
@@ -29,6 +34,7 @@ export type StepResolver = (step: WorkflowStep) => Promise<StepElement | undefin
 
 export interface WorkflowRunOptions {
   workflow: IdentityWorkflow;
+  confirmReadOnlyPoint?: (step: ConsoleStep) => Promise<boolean>;
   browser?: BrowserStepDriver;
   computer?: ComputerStepDriver;
   /** 把语义步骤解析成具体元素；解析不到就返回 undefined，运行器会按策略处理。 */
@@ -75,12 +81,17 @@ export async function runIdentityWorkflow(options: WorkflowRunOptions): Promise<
       value: element.value,
     };
 
-    const outcome = await runConsoleStep(consoleStep, {
-      browser: options.browser,
-      computer: options.computer,
-    }, {
-      onAttempt: (attempt) => options.onAttempt?.(attempt, step),
-    });
+    const outcome = await runConsoleStep(
+      consoleStep,
+      {
+        browser: options.browser,
+        computer: options.computer,
+      },
+      {
+        confirmReadOnlyPoint: options.confirmReadOnlyPoint,
+        onAttempt: (attempt) => options.onAttempt?.(attempt, step),
+      },
+    );
 
     completed.push({ id: step.id, ok: outcome.ok, attempts: outcome.attempts });
 
@@ -96,4 +107,92 @@ export async function runIdentityWorkflow(options: WorkflowRunOptions): Promise<
   }
 
   return { ok: true, stoppedAt: steps.at(-1)?.id, steps: completed };
+}
+
+export interface ReviewSurface {
+  /** Session, webContents, document and tab generation. Never a screen coordinate supplied by the model. */
+  binding: string;
+  page: "start" | "login" | "other" | "target";
+  focused: boolean;
+  account: boolean;
+  subject: boolean;
+  point?: { x: number; y: number };
+  graphical: boolean;
+}
+interface ReviewPorts {
+  active(): boolean;
+  inspect(): Promise<ReviewSurface>;
+  navigate(): Promise<boolean>;
+  capture(): Promise<boolean>;
+  click(point: { x: number; y: number }): Promise<void>;
+}
+export type ReviewOutcome =
+  | "reviewed"
+  | "login_required"
+  | "window_changed"
+  | "subject_unverified"
+  | "control_unavailable"
+  | "outcome_unknown"
+  | "operator_required";
+export interface ReviewReport {
+  result: ReviewOutcome;
+  browser: number;
+  computer: number;
+}
+
+/**
+ * One read-only transition on one owned surface. Never retry after sending
+ * input. Return control to the browser before reporting an observed result.
+ */
+export async function runBoundReview(ports: ReviewPorts): Promise<ReviewReport> {
+  let browser = 0;
+  let computer = 0;
+  let dispatched = false;
+  const report = (result: ReviewOutcome): ReviewReport => ({ result, browser, computer });
+  try {
+    if (!ports.active()) return report("window_changed");
+    const initial = await ports.inspect();
+    if (!ports.active() || !initial.focused || !initial.binding) return report("window_changed");
+    browser = 1;
+    if (initial.page === "login") return report("login_required");
+    if (initial.page === "other") return report("window_changed");
+    if (!initial.account) return report("subject_unverified");
+    if (initial.page === "target")
+      return report(initial.subject ? "reviewed" : "subject_unverified");
+    if (!initial.point) return report("control_unavailable");
+    if (initial.graphical) {
+      // The semantic driver explicitly declined this control before any
+      // input was sent. Both a fresh capture and an exact hit are required.
+      const started = performance.now();
+      if (!(await ports.capture())) return report("control_unavailable");
+      const current = await ports.inspect();
+      if (
+        !ports.active() ||
+        performance.now() - started > 1500 ||
+        initial.binding !== current.binding ||
+        !current.focused ||
+        !current.account ||
+        current.page !== "start" ||
+        !current.graphical ||
+        !current.point ||
+        current.point.x !== initial.point.x ||
+        current.point.y !== initial.point.y
+      )
+        return report("window_changed");
+      computer = 1;
+      dispatched = true;
+      await ports.click(current.point);
+    } else {
+      dispatched = true;
+      if (!(await ports.navigate())) return report("outcome_unknown");
+    }
+    const after = await ports.inspect();
+    if (!ports.active() || !after.focused || after.binding !== initial.binding)
+      return report("window_changed");
+    if (after.page === "login") return report("login_required");
+    if (after.page !== "target") return report("outcome_unknown");
+    return report(after.account && after.subject ? "reviewed" : "subject_unverified");
+  } catch {
+    return report(dispatched ? "outcome_unknown" : "window_changed");
+  }
 }

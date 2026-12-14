@@ -1,0 +1,170 @@
+// Real Electron guest, isolated profile, in-memory HTTPS fixture. No cloud credentials or network.
+import { build } from "esbuild";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import assert from "node:assert/strict";
+const require = createRequire(import.meta.url);
+const dir = await mkdtemp(join(tmpdir(), "rexyn-review-"));
+const main = join(dir, "review.cjs");
+try {
+  await build({
+    bundle: true,
+    platform: "node",
+    target: "node22",
+    outfile: main,
+    external: ["electron", "@napi-rs/keyring", "better-sqlite3"],
+    define: {
+      "import.meta.dirname": JSON.stringify(import.meta.dirname),
+      "import.meta.url": JSON.stringify(import.meta.url),
+    },
+    format: "cjs",
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: "ts",
+      contents: `
+import assert from "node:assert/strict";
+import {app,BrowserWindow,session} from "electron";
+import {createServer} from "node:http";
+import {once} from "node:events";
+import {randomBytes} from "node:crypto";
+import {startRexynConsoleExecutor} from "./packages/desktop/src/main/rexynConsoleExecutor.ts";
+import {signAccessRequest} from "./packages/desktop/src/main/rexynBridgeSupervisor.ts";
+import {BrowserGuestManager} from "./packages/desktop/src/main/browserView/browserGuestManager.ts";
+import {executeManagedReview} from "./packages/desktop/src/main/rexyn-console-takeover/review.ts";
+app.setPath("userData",__dirname+"/profile");
+app.commandLine.appendSwitch("disable-background-networking");
+const base="https://control.fixture.invalid";
+const ticket={job:"delivery-fixture",id:"assist-a",version:6,digest:"1".repeat(64),vendor:"fourth",identity:"fourth:id",step:"roles",region:"one",session:"sess_1",start:base+"/identity",target:base+"/identity/roles",label:"Roles",account:"100001",subject:"project-role"};
+app.whenReady().then(async()=>{
+ let scenario="plain",targets=0;
+ await session.defaultSession.protocol.handle("https",req=>{
+   const u=new URL(req.url);
+   if(u.origin!==base)return new Response("",{status:403});
+   const reached=u.pathname==="/identity/roles";
+   if(reached)targets++;
+   const art=scenario==="graphical"||scenario==="covered";
+   const id=scenario==="wrong-account"?"1100001":"100001";
+   const subject=scenario==="wrong-role"?"project-role-copy":"project-role";
+   return new Response('<!doctype html><html><body><header>Account <strong>'+id+'</strong></header>'+
+     (reached?'<table><tr><td>'+subject+'</td></tr></table>':
+        scenario==="login"?'<input type=password>':
+        '<a style="display:block;width:100px;height:50px;background:#369;color:white" href="/identity/roles" aria-label="Roles">'+(art?'<svg height="40" width="40"><circle r="12" cx="20" cy="20" fill="white"/></svg>':"Roles")+'</a>')+
+     (scenario==="covered"?'<div style="position:absolute;left:0;top:30px;width:150px;height:80px"></div>':"")+
+     '</body></html>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+ });
+ const win=new BrowserWindow({width:560,height:340,show:true,title:"Rexyn • isolated guest",webPreferences:{webviewTag:true}});
+ const mgr=new BrowserGuestManager();
+ const attached= new Promise(resolve=>win.webContents.once("did-attach-webview",(_event,w)=>resolve(w)));
+ await win.loadURL("data:text/html,"+encodeURIComponent('<body style="margin:0"><webview style="width:100vw;height:100vh" src="'+ticket.start+'"></webview></body>'));
+ const guest=await attached;
+ assert(mgr.attachGuest("tab",guest.id,{active:true,windowId:win.id,workspaceKey:"test",sessionId:ticket.session}).ok);
+ win.show();win.focus();
+ for(let i=0;i<40&&!win.isFocused();i++)await new Promise(r=>setTimeout(r,50));
+ let fixture=win;
+ if(!win.isFocused()){
+   const locked=await executeManagedReview({...ticket,expiresAt:new Date(Date.now()+60000).toISOString()},win,guest,mgr,async()=>assert.fail("unfocused guest claimed"),()=>true);
+   assert.equal(locked.result,"window_changed");
+   // Only this fixture simulates a foreground window on a locked/CI Mac.
+   // Keep the actual guest, navigation, CDP, hit testing and ownership checks.
+   fixture={id:win.id,webContents:win.webContents,isDestroyed:()=>win.isDestroyed(),isVisible:()=>win.isVisible(),isMinimized:()=>win.isMinimized(),isFocused:()=>true,on:win.on.bind(win),off:win.off.bind(win)};
+   console.log("review unfocused rejected, foreground simulated in fixture only");
+ }else console.log("review native foreground");
+
+ for(const [name,expected,visits] of [
+   ["plain","reviewed",1],["graphical","reviewed",1],["covered","control_unavailable",0],
+   ["wrong-account","subject_unverified",0],["wrong-role","subject_unverified",1],["login","login_required",0],
+   ["session","window_changed",0],["stale","window_changed",0],["drift","window_changed",0]
+ ]){
+  scenario=name;
+  await guest.loadURL(ticket.start);
+  await win.webContents.executeJavaScript("document.querySelector('webview').focus()");
+  guest.focus();
+  if(fixture!==win){
+   if(!guest.debugger.isAttached())guest.debugger.attach("1.3");
+   await guest.debugger.sendCommand("Emulation.setFocusEmulationEnabled",{enabled:true});
+  }
+  const before=targets;
+  let begins=0;
+  const result=await executeManagedReview({...ticket,session:name==="session"?"other":ticket.session,expiresAt:new Date(Date.now()+60000).toISOString()},fixture,guest,mgr,async (w,g)=>{
+    begins++;
+    assert.equal(w,win.id);assert.equal(g,guest.id);
+    assert(!mgr.reserveConsoleGuest(g,w,ticket.session,()=>true));
+    const command=await mgr.execute({...mgr.getTabOwner("tab"),requestId:"test",...{browserId:"legacy-iab"}},{method:"snapshot",tabId:"tab"});
+    assert.equal(command.error?.sideEffect,"none");
+    if(name==="drift") await guest.loadURL(base+"/untrusted");
+    return name!=="stale";
+  },()=>true);
+  assert.equal(result.result,expected,name+" got "+JSON.stringify(result));
+  assert.equal(targets-before,visits);
+  assert.equal(result.computer,name==="graphical"?1:0);
+  assert.equal(begins,name==="session"?0:1);
+  assert.deepEqual(Object.keys(result).sort(),["browser","computer","result"]);
+  console.log("review",name,result.result,"navigations",targets-before);
+ }
+ // Real loopback fetch + signature bytes, while using a disposable local Bridge fixture.
+ scenario="plain";
+ await guest.loadURL(ticket.start);
+ const token=randomBytes(24).toString("hex");
+ const signingKey=randomBytes(32).toString("hex");
+ const marks=new Map();
+ const paths=[];
+ const complete=Promise.withResolvers();
+ const server=createServer(async(req,res)=>{
+  try{
+    const phase=req.url.split("/").at(-1);
+    if(!["claim","begin","report"].includes(phase)||paths.includes("report")){res.writeHead(204);res.end();return;}
+    assert.equal(req.headers.authorization,"Bearer "+token);
+    let raw="";for await(const part of req)raw+=part;
+    const proof=req.headers["x-rexyn-access"];
+    assert.equal(marks.get(proof),[req.method,req.url,raw].join("|"));
+    marks.delete(proof);
+    const body=JSON.parse(raw);
+    paths.push(phase);
+    if(phase==="claim"){
+      assert.deepEqual(body,{});
+      res.end(JSON.stringify({...ticket,expiresAt:new Date(Date.now()+60000).toISOString()}));
+    }else if(phase==="begin"){
+      assert.equal(body.window,win.id);assert.equal(body.guest,guest.id);assert.equal(body.version,ticket.version);
+      res.end(JSON.stringify({version:ticket.version+1}));
+    }else{
+      assert.equal(body.job,ticket.job);assert.equal(body.digest,ticket.digest);
+      assert(!raw.includes(ticket.start));assert(!raw.includes(ticket.account));
+      if(fixture===win){assert.equal(body.version,ticket.version+1);assert.equal(body.result,"reviewed");}
+      else {assert.equal(body.window,0); assert.equal(body.result,"operator_required");}
+      res.end(JSON.stringify({state:body.result}));complete.resolve(body.result);
+    }
+  }catch(e){complete.reject(e);res.writeHead(500);res.end();}
+ });
+ server.listen(0,"127.0.0.1");await once(server,"listening");
+ process.env.REXYN_BRIDGE_PORT=String(server.address().port);
+ process.env.REXYN_BRIDGE_TOKEN=token;
+ startRexynConsoleExecutor({manager:mgr,main:id=>id===win.webContents.id,supervisor:{
+    status:()=>({mode:"managed",running:true,pid:process.pid}),
+    sign:(method,path,raw)=>{const proof=signAccessRequest(signingKey,method,path,raw);marks.set(proof,[method,path,raw].join("|"));return proof;}
+ }});
+ const result=await Promise.race([complete.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error("signed report timeout "+paths)),15000))]);
+ assert.deepEqual(paths,fixture===win?["claim","begin","report"]:["claim","report"]);
+ console.log("review signed",paths.join("/"),result);
+ server.close();
+ win.destroy();
+ app.exit(0);
+}).catch(e=>{console.error(e);app.exit(1)});
+`,
+    },
+  });
+  const child = spawn(require("electron"), [main], {
+    env: { HOME: dir, PATH: process.env.PATH, TMPDIR: dir, LANG: "en_US.UTF-8" },
+    stdio: "inherit",
+    timeout: 60000,
+  });
+  const code = await new Promise((resolve, reject) => {
+    child.once("exit", resolve);
+    child.once("error", reject);
+  });
+  assert.equal(code, 0);
+} finally {
+  await rm(dir, { recursive: true, force: true });
+}

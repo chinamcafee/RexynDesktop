@@ -69,12 +69,12 @@ const SHARED_STEPS: WorkflowStep[] = [
   {
     id: "fill-bootstrap-key",
     action: "sms-fill",
-    title: "回填用户提供的验证码，完成密钥创建",
+    title: "等待本人在控制台完成验证",
   },
   {
     id: "restrict-bootstrap",
     action: "click",
-    title: "确认引导用户除 AssumeRole 外没有任何权限（发现多余权限就删）",
+    title: "确认引导用户只保留换票权限，额外权限须单独核准后处理",
     verify: "bootstrap-restricted",
   },
   {
@@ -85,28 +85,141 @@ const SHARED_STEPS: WorkflowStep[] = [
   },
 ];
 
-export const aliyunIdentityWorkflow: IdentityWorkflow = {
-  vendorId: "aliyun",
-  identityVocabulary: {
-    role: "RAM 角色",
-    user: "RAM 用户",
-    assumeEntry: "sts:AssumeRole",
-  },
-  steps: SHARED_STEPS,
-};
+/** Vocabulary is supplied by the registered capability, never by vendor-name branches here. */
+export function workflowFor(
+  vendorId: string,
+  vocabulary: Readonly<Record<string, IdentityWorkflow["identityVocabulary"]>>,
+): IdentityWorkflow | undefined {
+  if (!Object.hasOwn(vocabulary, vendorId)) return;
+  const value = vocabulary[vendorId];
+  if (!value?.role || !value.user || !value.assumeEntry) return;
+  return {
+    vendorId,
+    identityVocabulary: { ...value },
+    steps: SHARED_STEPS.map((step) => ({ ...step })),
+  };
+}
 
-export const tencentIdentityWorkflow: IdentityWorkflow = {
-  vendorId: "tencent",
-  identityVocabulary: {
-    role: "CAM 角色",
-    user: "CAM 子用户",
-    assumeEntry: "sts:AssumeRole",
-  },
-  steps: SHARED_STEPS,
-};
+export interface ReviewTicket {
+  job: string;
+  version: number;
+  digest: string;
+  id: string;
+  step: string;
+  expiresAt: string;
+  vendor: string;
+  identity: string;
+  region: string;
+  session: string;
+  start: string;
+  target: string;
+  label: string;
+  account: string;
+  subject: string;
+}
 
-export function workflowFor(vendorId: string): IdentityWorkflow | undefined {
-  if (vendorId === "aliyun") return aliyunIdentityWorkflow;
-  if (vendorId === "tencent") return tencentIdentityWorkflow;
-  return undefined;
+function trustedURL(raw: string): URL | undefined {
+  try {
+    const u = new URL(raw);
+    if (
+      u.protocol !== "https:" ||
+      u.port ||
+      u.username ||
+      u.password ||
+      u.search ||
+      u.hash ||
+      u.href !== raw
+    )
+      return;
+    return u;
+  } catch {
+    return;
+  }
+}
+export function parseReviewTicket(input: unknown): ReviewTicket | undefined {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return;
+  const v = input as Record<string, unknown>;
+  const components = [
+    "id",
+    "job",
+    "step",
+    "vendor",
+    "identity",
+    "region",
+    "account",
+    "subject",
+  ] as const;
+  for (const key of components) {
+    const value = v[key];
+    if (typeof value !== "string" || !/^[\w:@.-]{1,128}$/.test(value)) return;
+  }
+  if (
+    Object.keys(v).length !== 15 ||
+    !Number.isSafeInteger(v.version) ||
+    Number(v.version) <= 0 ||
+    typeof v.session !== "string" ||
+    !/^[\w:@.-]{0,180}$/.test(v.session) ||
+    typeof v.digest !== "string" ||
+    !/^[\da-f]{64}$/.test(v.digest) ||
+    typeof v.label !== "string" ||
+    v.label.length > 80 ||
+    !v.label.trim() ||
+    typeof v.start !== "string" ||
+    typeof v.target !== "string" ||
+    typeof v.expiresAt !== "string"
+  )
+    return;
+  const ttl = Date.parse(v.expiresAt) - Date.now();
+  const start = trustedURL(v.start);
+  const target = trustedURL(v.target);
+  if (
+    !start ||
+    !target ||
+    target.origin !== start.origin ||
+    start.href === target.href ||
+    !(ttl > 0 && ttl <= 75000)
+  )
+    return;
+  return input as ReviewTicket;
+}
+
+// 站点相同只能作为屏幕就绪线索，身份及权限仍由 Bridge 验证。
+export function consoleLocation(start: string, raw: string): "same" | "login" | "other" {
+  try {
+    const base = new URL(start);
+    const u = new URL(raw);
+    if (
+      base.protocol !== "https:" ||
+      base.port ||
+      base.username ||
+      base.password ||
+      u.protocol !== "https:" ||
+      u.origin !== base.origin ||
+      u.username ||
+      u.password
+    )
+      return "other";
+    const path = decodeURIComponent(u.pathname + u.hash);
+    return /(?:^|[/#._-])(?:login|sign[-_]?in|passport|sso|mfa)(?:$|[/?._-])/i.test(path)
+      ? "login"
+      : "same";
+  } catch {
+    return "other";
+  }
+}
+
+// 主进程持有的通道不可经渲染层签名。先拒绝非规范路径，避免两端解析差异。
+export function mainProcessOnly(path: string): boolean {
+  const raw = path.split("?")[0] ?? "";
+  try {
+    const route = decodeURIComponent(raw);
+    return (
+      route.startsWith("/api/v2/access/power") ||
+      route.startsWith("/api/v2/access/workspace/console") ||
+      /(?:^|\/)\.{1,2}(?:\/|$)|[\\?#%]|\/\//u.test(route) ||
+      [...route].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+    );
+  } catch {
+    return true;
+  }
 }

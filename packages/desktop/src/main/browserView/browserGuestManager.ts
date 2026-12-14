@@ -947,45 +947,107 @@ export class BrowserGuestManager {
     return null;
   }
 
-  /**
-   * 按 URL 前缀找受控视图，用于"接管某个控制台标签页"。
-   *
-   * 为什么要专门的入口：tabs 是私有的，而接管流程需要"按域名认领登录态"，
-   * 让调用方自己遍历标签既拿不到 guest，也绕过了生命周期校验。
-   * 这里复用的正是录制/翻页那条路径的视图构造与失效断言，不新造视图语义。
-   */
-  findControlledViewByUrlPrefix(
-    prefix: string,
-  ): { tabId: string; url: string; view: ControlledView } | null {
-    const normalized = prefix.trim().toLowerCase();
-    if (!normalized) return null;
+  isActiveLocalGuest(id: number, windowId: number, sessionId?: string): boolean {
+    const owner = this.getTabOwnerByWebContentsId(id);
+    if (
+      !owner ||
+      owner.remoteSessionId ||
+      owner.windowId !== windowId ||
+      owner.clientMode !== "desktop-continuous" ||
+      (sessionId && owner.sessionId !== sessionId)
+    )
+      return false;
+    const tab = this.tabs.get(owner.tabId);
+    return (
+      !!tab &&
+      tab.active &&
+      tab.currentTask !== false &&
+      tab.lifecycle === "active" &&
+      tab.guestLifecycle === "attached"
+    );
+  }
 
-    for (const tab of this.tabs.values()) {
-      if (tab.lifecycle === "closed" || tab.guestLifecycle === "detaching") continue;
-      const guest = tab.guest;
-      if (!guest || safeBool(() => guest.isDestroyed(), true)) continue;
+  private consoleWindow?: number;
 
-      const url = safeStr(() => guest.getURL(), tab.cachedUrl ?? "");
-      if (!url.toLowerCase().startsWith(normalized)) continue;
-
-      const guestGeneration = tab.guestGeneration;
-      const assertCurrentGuest = (): void => {
-        if (tab.guestLifecycle === "detaching") throw new Error("browser guest is detaching");
-        if (tab.guest !== guest || tab.guestGeneration !== guestGeneration || safeBool(() => guest.isDestroyed(), true)) {
-          throw new Error("browser guest changed before dispatch");
-        }
-      };
-      const view = this.toControlledView(
-        guest,
-        true,
-        undefined,
-        assertCurrentGuest,
-        (method, params, sessionId) =>
-          this.sendGuestCdpCommand(tab, guest, method, params, sessionId, assertCurrentGuest),
-      );
-      return { tabId: tab.tabId, url, view };
-    }
-    return null;
+  // 曾按地址前缀取第一个 tab，同源的另一个项目也可能被操作。
+  // 只为当前窗口和原会话在本机持有的可见 guest 发短时独占权。
+  reserveConsoleGuest(id: number, windowId: number, sessionId: string, foreground: () => boolean) {
+    const candidates = [...this.tabs.values()].filter(
+      (tab) => tab.guest?.id === id && tab.lifecycle !== "closed",
+    );
+    const tab = candidates[0];
+    const guest = tab?.guest;
+    if (
+      candidates.length !== 1 ||
+      !tab ||
+      !guest ||
+      !sessionId ||
+      sessionId === BROWSER_VIEW_DRAFT_SESSION_ID ||
+      this.consoleWindow !== undefined ||
+      [...this.runningRequests.values()].some((r) => r.context.windowId === windowId) ||
+      [...this.recordings.values()].some(
+        (r) => r.context.windowId === windowId && r.status === "running",
+      ) ||
+      tab.pendingCdpCommands ||
+      tab.viewportMutation ||
+      tab.guestTeardownFlight
+    )
+      return;
+    const { owner, guestGeneration } = tab;
+    let released = false;
+    const current = () =>
+      !released &&
+      this.tabs.get(tab.tabId) === tab &&
+      tab.active &&
+      tab.currentTask !== false &&
+      tab.guest === guest &&
+      tab.guestLifecycle === "attached" &&
+      tab.lifecycle === "active" &&
+      tab.guestGeneration === guestGeneration &&
+      !guest.isDestroyed() &&
+      tab.owner === owner &&
+      !owner.remoteSessionId &&
+      owner.clientMode === "desktop-continuous" &&
+      owner.windowId === windowId &&
+      owner.sessionId === sessionId &&
+      (!owner.controlScopeId || this.controlScopes.get(owner.controlScopeId)?.closed === false) &&
+      foreground();
+    if (!current()) return;
+    this.consoleWindow = windowId;
+    const assertCurrent = () => {
+      if (!current()) throw new Error("console_guest_changed");
+    };
+    const view = this.toControlledView(
+      guest,
+      true,
+      async () => {
+        assertCurrent();
+        const png = (await guest.capturePage()).toPNG();
+        assertCurrent();
+        return png.length ? png.toString("base64") : undefined;
+      },
+      assertCurrent,
+      (method, params, subsession) =>
+        this.sendGuestCdpCommand(tab, guest, method, params, subsession, assertCurrent),
+    );
+    return {
+      current,
+      view,
+      binding: JSON.stringify([
+        windowId,
+        id,
+        guestGeneration,
+        owner.browserId,
+        owner.browserGeneration,
+        sessionId,
+        tab.tabId,
+      ]),
+      release: () => {
+        if (released) return;
+        released = true;
+        this.consoleWindow = undefined;
+      },
+    };
   }
 
   async reportResidency(
@@ -1245,6 +1307,21 @@ export class BrowserGuestManager {
             sideEffect: "none",
           },
         };
+    }
+
+    if (
+      this.consoleWindow === context.windowId &&
+      !["cancelRequest", "turnEnded", "closeSession"].includes(command.method)
+    ) {
+      return {
+        ok: false,
+        elapsedMs: 0,
+        error: {
+          code: "backend_unavailable",
+          message: "Console review holds this window",
+          sideEffect: "none",
+        },
+      };
     }
 
     if (this.runningRequests.has(context.requestId)) {

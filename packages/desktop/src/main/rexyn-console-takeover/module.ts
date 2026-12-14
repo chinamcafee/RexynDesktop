@@ -6,5 +6,6 @@ export const rexynConsoleTakeoverModule = {
   publicEntrypoints: [
     "packages/desktop/src/main/consoleTakeoverPolicy.ts",
     "packages/desktop/src/main/rexyn-console-takeover/contract.ts",
+    "packages/desktop/src/main/rexyn-console-takeover/review.ts",
   ],
 } as const;
