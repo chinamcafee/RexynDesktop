@@ -40,7 +40,6 @@ import {
 } from "./localMediaPreviewProtocol.js";
 import { createDesktopBrowserScreenshotSurfaceCoordinator } from "./browserView/browserScreenshotSurfaceCoordinatorWiring.js";
 import { EMBEDDED_BROWSER_PARTITION } from "./browserDataManager.js";
-import { installEmbeddedBrowserCookiePersistence } from "./embeddedBrowserCookiePersistence.js";
 import { EmbeddedBrowserJavaScriptDialogController } from "./embeddedBrowserJavaScriptDialog.js";
 import {
   browserOperationResetsResizeBaseline,
@@ -384,8 +383,7 @@ if (!app.isPackaged && process.env.ZCODE_DISABLE_FIXED_REMOTE_DEBUGGING_PORT !==
 
 // 内置浏览器要能打开真实的第三方控制台（云厂商、支付、企业后台），这些站点会用 UA
 // 判断"是不是普通浏览器"。Electron 默认 UA 形如 "…Chrome/140 Electron/44 ZCode/1.0"，
-// 阿里云的安全验证组件在这种 UA 下**静默不渲染**（弹窗空白，没有滑块也没有验证码），
-// 结果就是接管流程卡死。这里统一成对应平台的正常 Chrome UA。
+// 这里统一成对应平台的正常 Chrome UA。
 // 用 Electron 自带的 Chromium 主版本，避免"UA 版本高于实际引擎"引发特性误判。
 const embeddedBrowserChromeVersion = process.versions.chrome?.split(".")[0] ?? "140";
 app.userAgentFallback = [
@@ -2437,12 +2435,6 @@ app.whenReady().then(async () => {
   installBrowserRestoreBootstrapProtocol(
     session.fromPartition(EMBEDDED_BROWSER_PARTITION).protocol,
   );
-  // 云控制台的登录票据多为会话 Cookie，Chromium 退出即丢，导致"每次重开都要重登"。
-  // 只对控制台域名做持久化，其它站点保持默认行为。
-  installEmbeddedBrowserCookiePersistence(EMBEDDED_BROWSER_PARTITION, {
-    info: (message) => logger.info(message),
-    warn: (message, meta) => logger.warn(message, meta),
-  });
   // Bootstrap: 从设置文件读取自定义数据目录，在所有 host 进程启动前生效
   let loadedBootstrapLocale = false;
   let bootstrapSettings: AppSettings | undefined;

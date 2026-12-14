@@ -23,6 +23,9 @@ try {
     "http://127.0.0.1:44000/?token=" + marker,
   ];
   for (const source of secrets) assert(!redactSecretsInText(source).includes(marker), "sensitive marker retained");
+  const identifierMarkers = ["AKLT", "AKTP", "AKID", "LTAI", "AKIA"].map(prefix => prefix + "SENTINELONLY1234567890");
+  for (const id of identifierMarkers) assert(!redactSecretsInText(id).includes(id));
+  secrets.push(...identifierMarkers);
   const sessionId = "sess_isolated";
   const rawPath = join(root, "runtime", "agents", sessionId, "agent_access");
   await mkdir(rawPath, { recursive: true });
@@ -59,7 +62,7 @@ try {
   const events = await readFile(join(output, "events.jsonl"), "utf8");
   for (const row of events.trim().split("\n")) JSON.parse(row);
   for (const s of [events, await readFile(join(output, "transcript.md"), "utf8")])
-    assert(!s.includes(marker), "sensitive marker on disk");
+    assert(!s.includes(marker) && !identifierMarkers.some(id=>s.includes(id)), "sensitive marker on disk");
   console.log("access redaction OK: CLI + renderer, no raw payload or attachments");
 } finally {
   logger.stop();

@@ -1,0 +1,7 @@
+[
+  { "prefix": "LTAI", "label": "ALIYUN_AK" },
+  { "prefix": "AKID", "label": "TENCENT_AK" },
+  { "prefix": "AKLT", "label": "VOLCENGINE_AK" },
+  { "prefix": "AKTP", "label": "VOLCENGINE_AK" },
+  { "prefix": "AKIA", "label": "AWS_AK" }
+]

@@ -33,6 +33,7 @@ import {randomBytes} from "node:crypto";
 import {startRexynConsoleExecutor} from "./packages/desktop/src/main/rexynConsoleExecutor.ts";
 import {resolveBridgeBinary,signAccessRequest} from "./packages/desktop/src/main/rexynBridgeSupervisor.ts";
 import {BrowserGuestManager} from "./packages/desktop/src/main/browserView/browserGuestManager.ts";
+import {applyEmbeddedBrowserPermissionPolicy} from "./packages/desktop/src/main/embeddedBrowserPermissionPolicy.ts";
 import {executeManagedReview} from "./packages/desktop/src/main/rexyn-console-takeover/review.ts";
 app.setPath("userData",__dirname+"/profile");
 assert.equal(resolveBridgeBinary({resourcesDir:__dirname,env:{REXYN_BRIDGE_BIN:process.execPath}}),null);
@@ -41,6 +42,29 @@ app.commandLine.appendSwitch("disable-background-networking");
 const base="https://control.fixture.invalid";
 const ticket={job:"delivery-fixture",id:"assist-a",version:6,digest:"1".repeat(64),vendor:"fourth",identity:"fourth:id",step:"roles",region:"one",session:"sess_1",start:base+"/identity",target:base+"/identity/roles",label:"Roles",account:"100001",subject:"project-role"};
 app.whenReady().then(async()=>{
+ // Never touch the real clipboard. Exercise the installed handlers with
+ // synthetic permission requests and an isolated store.
+ let read,check,prompts=0;
+ const control="https://console.cloud.tencent.com";
+ await applyEmbeddedBrowserPermissionPolicy({
+   setPermissionRequestHandler(fn){read=fn},setPermissionCheckHandler(fn){check=fn},
+   setDisplayMediaRequestHandler(){},setDevicePermissionHandler(){},on(){}
+ },{
+   store:{async load(){return {}},async persist(){assert.fail("unexpected persistence")}},
+   logger:{info(){},warn(){}},
+   async prompt(q){prompts++;assert.equal(q.permission,"clipboard-read");return q.origin===base?"allow-session":"dismiss"}
+ });
+ const ask=u=>new Promise(resolve=>read({id:12},"clipboard-read",resolve,{requestingUrl:u}));
+ assert.equal(await ask(control+"/home"),false);
+ assert.equal(await ask("https://sub.console.cloud.tencent.com/"),false);
+ assert.equal(await ask("data:text/plain,synthetic"),false);
+ assert.equal(await ask(base+"/view"),true);
+ assert.equal(check(null,"clipboard-read",base),true);
+ assert.equal(check(null,"clipboard-read",control),false);
+ assert.equal(await ask(base+"/next"),true);
+ assert.equal(await ask(base+":8080/"),false);
+ assert.equal(prompts,4);
+ console.log("clipboard: no implicit grant, origin isolation OK");
  let scenario="plain",targets=0;
  await session.defaultSession.protocol.handle("https",req=>{
    const u=new URL(req.url);
@@ -57,14 +81,20 @@ app.whenReady().then(async()=>{
      (scenario==="covered"?'<div style="position:absolute;left:0;top:30px;width:150px;height:80px"></div>':"")+
      '</body></html>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
  });
- const win=new BrowserWindow({width:560,height:340,show:true,title:"Rexyn • isolated guest",webPreferences:{webviewTag:true}});
+ const background=process.env.REXYN_TEST_REVIEW_BACKGROUND==="1";
+ const win=new BrowserWindow({width:560,height:340,show:!background,focusable:!background,title:"Rexyn • isolated guest",webPreferences:{webviewTag:true}});
  const mgr=new BrowserGuestManager();
  const attached= new Promise(resolve=>win.webContents.once("did-attach-webview",(_event,w)=>resolve(w)));
  await win.loadURL("data:text/html,"+encodeURIComponent('<body style="margin:0"><webview style="width:100vw;height:100vh" src="'+ticket.start+'"></webview></body>'));
  const guest=await attached;
  assert(mgr.attachGuest("tab",guest.id,{active:true,windowId:win.id,workspaceKey:"test",sessionId:ticket.session}).ok);
- win.show();win.focus();
- for(let i=0;i<40&&!win.isFocused();i++)await new Promise(r=>setTimeout(r,50));
+ if(background){
+   win.showInactive();
+   assert(!win.isFocused());
+ }else{
+   win.show();win.focus();
+   for(let i=0;i<40&&!win.isFocused();i++)await new Promise(r=>setTimeout(r,50));
+ }
  let fixture=win;
  if(!win.isFocused()){
    const locked=await executeManagedReview({...ticket,expiresAt:new Date(Date.now()+60000).toISOString()},win,guest,mgr,async()=>assert.fail("unfocused guest claimed"),()=>true);
@@ -89,6 +119,12 @@ app.whenReady().then(async()=>{
    await guest.debugger.sendCommand("Emulation.setFocusEmulationEnabled",{enabled:true});
   }
   const before=targets;
+  // Chromium can finish navigation before giving the new renderer focus.
+  // Wait only for the initial fixture, never reacquire after begin/dispatch.
+  const ready=()=>guest.executeJavaScript("document.readyState==='complete'&&document.hasFocus()&&document.visibilityState==='visible'");
+  for(let i=0;i<30&&!(await ready());i++)await new Promise(resolve=>setTimeout(resolve,50));
+  assert(await ready(),"guest not ready: "+name);
+  assert(fixture.isFocused(),"foreground lost before "+name);
   let begins=0;
   const result=await executeManagedReview({...ticket,session:name==="session"?"other":ticket.session,expiresAt:new Date(Date.now()+60000).toISOString()},fixture,guest,mgr,async (w,g)=>{
     begins++;
@@ -99,6 +135,7 @@ app.whenReady().then(async()=>{
     if(name==="drift") await guest.loadURL(base+"/untrusted");
     return name!=="stale";
   },()=>true);
+  if(result.result!==expected)console.log("fixture state",name,"begins",begins,"window",fixture.isFocused(),"guest",await ready());
   assert.equal(result.result,expected,name+" got "+JSON.stringify(result));
   assert.equal(targets-before,visits);
   assert.equal(result.computer,name==="graphical"?1:0);
@@ -158,7 +195,13 @@ app.whenReady().then(async()=>{
     },
   });
   const child = spawn(require("electron"), [main], {
-    env: { HOME: dir, PATH: process.env.PATH, TMPDIR: dir, LANG: "en_US.UTF-8" },
+    env: {
+      HOME: dir,
+      PATH: process.env.PATH,
+      TMPDIR: dir,
+      LANG: "en_US.UTF-8",
+      REXYN_TEST_REVIEW_BACKGROUND: process.env.REXYN_TEST_REVIEW_BACKGROUND === "1" ? "1" : "0",
+    },
     stdio: "inherit",
     timeout: 60000,
   });

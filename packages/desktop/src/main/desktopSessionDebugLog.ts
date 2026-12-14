@@ -17,6 +17,7 @@ import { createReadStream } from "node:fs";
 import { appendFile, copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import keyFormats from "./rexyn-cloud-adapters/key-formats.json" with { type: "json" };
 import { basename, dirname, extname, join } from "node:path";
 
 const POLL_INTERVAL_MS = 3000;
@@ -474,10 +475,10 @@ function safeEventLine(raw: string): string {
 }
 
 const SECRET_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
-  // 阿里云 AccessKey ID / 腾讯云 SecretId / AWS 风格 AK
-  { pattern: /LTAI[A-Za-z0-9]{8,}/gu, label: "ALIYUN_AK" },
-  { pattern: /AKID[A-Za-z0-9]{8,}/gu, label: "TENCENT_AK" },
-  { pattern: /AKIA[A-Z0-9]{12,}/gu, label: "AWS_AK" },
+  ...keyFormats.map(({ prefix, label }) => ({
+    pattern: new RegExp(RegExp.escape(prefix) + "[A-Za-z0-9]{8,}", "gu"),
+    label,
+  })),
   // 显式字段：secret_key / secretkey / secret_access_key / access_key_secret ...
   {
     pattern:

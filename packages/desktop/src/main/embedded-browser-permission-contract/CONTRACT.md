@@ -9,3 +9,7 @@ Electron request/check → 标准 origin → 同一授权记录 → 允许 / 拒
 ```
 
 设备选项与持久化通过已有 desktop 模块完成。本模块不改变权限清理、主窗口路由或跨进程协议。现行 E2E 入口为 `packages/desktop/test/e2e/browser/permissions/browser-permission-prompt.test.ts`。原 App 单测已退役，其独立 policy 边界断言不再计入覆盖。
+
+## 受管网页
+
+云控制台与一般网页共用标准来源。网页读取剪贴板必须经过已有授权或站点确认，缺少可识别的 HTTP(S) 来源时拒绝。网页复核、设备接管和费用确认均不能代授此权限。会话 Cookie 由站点管理时效，桌面不擅自延长。原有显式选择与已有持久状态保留。
