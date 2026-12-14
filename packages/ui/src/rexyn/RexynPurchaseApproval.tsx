@@ -1,3 +1,4 @@
+import { hourlyAmount } from "./delivery/useDelivery.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, LoaderCircle, ShieldCheck, X } from "lucide-react";
 import {
@@ -43,6 +44,8 @@ interface PurchaseApprovalRequest {
     compared: number;
     excluded: number;
     hourlyLimitCents: number;
+    periodMonths?: number;
+    monthlyLimitCents?: number;
     comparedAt: string;
   };
   currency: string;
@@ -59,7 +62,9 @@ const NOTICE_TTL_MS = 6_000;
 
 function formatCost(cents: number, currency: string): string {
   const amount = (cents / 100).toFixed(2);
-  return currency === "CNY" || !currency ? `¥${amount}` : `${amount} ${currency}`;
+  return currency === "CNY" || !currency
+    ? `¥${amount}`
+    : `${amount} ${currency}`;
 }
 
 export function RexynPurchaseApproval() {
@@ -74,7 +79,8 @@ export function RexynPurchaseApproval() {
   const polling = useRef(false);
 
   const load = useCallback(async () => {
-    if (!window.rexyn || polling.current || Date.now() < snoozedUntil.current) return;
+    if (!window.rexyn || polling.current || Date.now() < snoozedUntil.current)
+      return;
     polling.current = true;
     try {
       const payload = await bridge<{ requests?: PurchaseApprovalRequest[] }>(
@@ -109,7 +115,9 @@ export function RexynPurchaseApproval() {
         });
         setNotice(
           intl.formatMessage({
-            id: approved ? "rexyn.approval.approved" : "rexyn.approval.rejected",
+            id: approved
+              ? "rexyn.approval.approved"
+              : "rexyn.approval.rejected",
           }),
         );
         setRequest(null);
@@ -147,7 +155,10 @@ export function RexynPurchaseApproval() {
         className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4"
       >
         <div className="pointer-events-auto flex max-w-[min(92vw,32rem)] items-center gap-2 rounded-full border border-emerald-500/30 bg-surface px-3 py-1.5 text-ui-sm text-foreground shadow-lg">
-          <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+          <CheckCircle2
+            className="size-4 shrink-0 text-emerald-600"
+            aria-hidden="true"
+          />
           <span className="min-w-0 truncate">{notice}</span>
           <button
             type="button"
@@ -165,17 +176,30 @@ export function RexynPurchaseApproval() {
   const vendor = getCloudProvider(providers, request.vendor_id).label;
   const coverage = request.comparison;
   const hours = request.projection_hours;
+  const months = coverage?.periodMonths ?? 0;
+  const monthCap = coverage?.monthlyLimitCents ?? 0;
+  const prepaid =
+    months > 0 &&
+    Number.isSafeInteger(months) &&
+    monthCap > 0 &&
+    Number.isSafeInteger(monthCap) &&
+    !hours &&
+    !coverage?.hourlyLimitCents;
   const feeValid =
     Number.isSafeInteger(request.cost_cents) &&
     request.cost_cents > 0 &&
     !!request.currency &&
     (!coverage ||
-      (!!hours &&
-        hours > 0 &&
-        coverage.compared > 0 &&
+      (coverage.compared > 0 &&
         coverage.excluded >= 0 &&
         coverage.eligible === coverage.compared + coverage.excluded &&
-        request.cost_cents <= hours * coverage.hourlyLimitCents &&
+        (prepaid
+          ? request.cost_cents <= months * monthCap
+          : !months &&
+            !monthCap &&
+            !!hours &&
+            hours > 0 &&
+            request.cost_cents <= hours * coverage.hourlyLimitCents) &&
         Number.isFinite(Date.parse(coverage.comparedAt))));
   return (
     <AlertDialog open>
@@ -185,7 +209,10 @@ export function RexynPurchaseApproval() {
       >
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="size-4 text-foreground" aria-hidden="true" />
+            <ShieldCheck
+              className="size-4 text-foreground"
+              aria-hidden="true"
+            />
             {intl.formatMessage({ id: "rexyn.approval.title" })}
           </AlertDialogTitle>
           <AlertDialogDescription>
@@ -197,21 +224,41 @@ export function RexynPurchaseApproval() {
           <div className="rounded-lg border border-border bg-muted/40 px-3 py-2">
             <div className="flex items-baseline justify-between gap-3">
               <span className="text-ui-sm text-foreground-subtle">
-                {hours
-                  ? intl.formatMessage({ id: "rexyn.approval.projection" }, { hours })
-                  : intl.formatMessage({ id: "rexyn.approval.cost" })}
+                {prepaid
+                  ? t("totalTerm", { months })
+                  : hours
+                    ? intl.formatMessage(
+                        { id: "rexyn.approval.projection" },
+                        { hours },
+                      )
+                    : intl.formatMessage({ id: "rexyn.approval.cost" })}
               </span>
               <span className="text-lg font-semibold tabular-nums">
                 {formatCost(request.cost_cents, request.currency)}
               </span>
             </div>
+            {prepaid ? (
+              <p className="text-ui-sm font-medium tabular-nums">
+                {t("driver.monthly", {
+                  amount: hourlyAmount(request.cost_cents, months),
+                  currency: request.currency,
+                })}{" "}
+                ·{" "}
+                {t("term", {
+                  months,
+                  amount: ((monthCap * months) / 100).toFixed(2),
+                  currency: request.currency,
+                })}
+              </p>
+            ) : null}
             {hours ? (
               <p className="text-ui-sm font-medium tabular-nums">
                 {intl.formatMessage(
                   { id: "rexyn.approval.hourly" },
                   {
-                    amount: (request.cost_cents / (100 * hours)).toFixed(4),
-                    currency: request.currency,
+                    amount: hourlyAmount(request.cost_cents, hours),
+                    currency:
+                      request.currency === "CNY" ? t("yuan") : request.currency,
                   },
                 )}
               </p>
@@ -226,8 +273,10 @@ export function RexynPurchaseApproval() {
                   })}
                 </span>
                 <span>
-                  {t("price", {
-                    amount: (coverage.hourlyLimitCents / 100).toFixed(2),
+                  {t(prepaid ? "monthlyPrice" : "price", {
+                    amount: (
+                      (prepaid ? monthCap : coverage.hourlyLimitCents) / 100
+                    ).toFixed(2),
                     currency: request.currency,
                   })}
                 </span>
@@ -235,7 +284,8 @@ export function RexynPurchaseApproval() {
               </div>
             ) : null}
             <p className="mt-1 text-[11px] text-foreground-subtle [overflow-wrap:anywhere]">
-              {intl.formatMessage({ id: "rexyn.approval.plan" })} · {request.plan_id}
+              {intl.formatMessage({ id: "rexyn.approval.plan" })} ·{" "}
+              {request.plan_id}
             </p>
           </div>
 
@@ -255,7 +305,11 @@ export function RexynPurchaseApproval() {
           <p className="text-[11px] leading-relaxed text-foreground-subtle">
             {intl.formatMessage(
               { id: "rexyn.approval.expires" },
-              { time: new Date(request.expires_at).toLocaleTimeString("zh-CN", { hour12: false }) },
+              {
+                time: new Date(request.expires_at).toLocaleTimeString("zh-CN", {
+                  hour12: false,
+                }),
+              },
             )}
             {" · "}
             {intl.formatMessage({ id: "rexyn.approval.audit" })}
@@ -277,7 +331,12 @@ export function RexynPurchaseApproval() {
         ) : null}
 
         <AlertDialogFooter>
-          <Button type="button" variant="ghost" disabled={deciding} onClick={snooze}>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={deciding}
+            onClick={snooze}
+          >
             {intl.formatMessage({ id: "rexyn.approval.snooze" })}
           </Button>
           <Button
@@ -288,8 +347,17 @@ export function RexynPurchaseApproval() {
           >
             {intl.formatMessage({ id: "rexyn.approval.reject" })}
           </Button>
-          <Button type="button" disabled={deciding || !feeValid} onClick={() => void decide(true)}>
-            {deciding ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : null}
+          <Button
+            type="button"
+            disabled={deciding || !feeValid}
+            onClick={() => void decide(true)}
+          >
+            {deciding ? (
+              <LoaderCircle
+                className="size-4 animate-spin"
+                aria-hidden="true"
+              />
+            ) : null}
             {intl.formatMessage({ id: "rexyn.approval.approve" })}
           </Button>
         </AlertDialogFooter>

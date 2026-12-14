@@ -30,7 +30,7 @@ import {app,BrowserWindow,session} from "electron";
 import {createServer} from "node:http";
 import {once} from "node:events";
 import {randomBytes} from "node:crypto";
-import {startRexynConsoleExecutor} from "./packages/desktop/src/main/rexynConsoleExecutor.ts";
+import {startRexynConsoleExecutor,drainPendingConsoleOpens} from "./packages/desktop/src/main/rexynConsoleExecutor.ts";
 import {resolveBridgeBinary,signAccessRequest} from "./packages/desktop/src/main/rexynBridgeSupervisor.ts";
 import {BrowserGuestManager} from "./packages/desktop/src/main/browserView/browserGuestManager.ts";
 import {applyEmbeddedBrowserPermissionPolicy} from "./packages/desktop/src/main/embeddedBrowserPermissionPolicy.ts";
@@ -151,6 +151,20 @@ app.whenReady().then(async()=>{
  const marks=new Map();
  const paths=[];
  const complete=Promise.withResolvers();
+ const opened=[];
+ const send=win.webContents.send.bind(win.webContents);
+ win.webContents.send=(channel,payload,...rest)=>{
+   if(channel==="rexyn:console:open"){
+     assert.equal(payload.session_id,ticket.session);
+     assert.equal(payload.url,ticket.start);
+     assert.equal(payload.task_id,ticket.id);
+     opened.push(payload.task_id);
+   }
+   return send(channel,payload,...rest);
+ };
+ drainPendingConsoleOpens(win.webContents.id,"other-session");
+ setTimeout(()=>drainPendingConsoleOpens(win.webContents.id,ticket.session),160);
+ const navigationCount=targets;
  const server=createServer(async(req,res)=>{
   try{
     const phase=req.url.split("/").at(-1);
@@ -172,7 +186,7 @@ app.whenReady().then(async()=>{
       assert.equal(body.job,ticket.job);assert.equal(body.digest,ticket.digest);
       assert(!raw.includes(ticket.start));assert(!raw.includes(ticket.account));
       if(fixture===win){assert.equal(body.version,ticket.version+1);assert.equal(body.result,"reviewed");}
-      else {assert.equal(body.window,0); assert.equal(body.result,"operator_required");}
+      else {assert.equal(body.window,0); assert.equal(body.result,"window_inactive");assert.equal(body.browser,0);assert.equal(targets,navigationCount);}
       res.end(JSON.stringify({state:body.result}));complete.resolve(body.result);
     }
   }catch(e){complete.reject(e);res.writeHead(500);res.end();}
@@ -186,7 +200,7 @@ app.whenReady().then(async()=>{
  }});
  const result=await Promise.race([complete.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error("signed report timeout "+paths)),15000))]);
  assert.deepEqual(paths,fixture===win?["claim","begin","report"]:["claim","report"]);
- console.log("review signed",paths.join("/"),result);
+ assert.deepEqual(opened,[ticket.id]);console.log("review signed",paths.join("/"),result,"session opens",opened.length);
  server.close();
  win.destroy();
  app.exit(0);

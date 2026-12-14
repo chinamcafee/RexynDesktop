@@ -15,7 +15,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 ## 受管交付分支
 
-模板或工作台请求受管交付时，本节优先。先使用 `rexyn_delivery_preflight` 核对版本、镜像、仓库清单与原资源。已有安装、未完成订单、可见性未知和确认缺失四种情况不得混用。保留旧记录，禁止用 Shell 查找密钥、手工加载 ssh-agent 或重建副本。使用 `rexyn_delivery_start` 的工作台项目与环境编号。默认 `mode=all`，仅明确选了独立阶段才用 install、initialize 或 access。新购计算参数来自发现和已确认的意图，指定云身份，费用以分/小时交给 Bridge，机器密钥和私有桶由适配器生成。已有目标不传 compute，安装编号取自制品源回执的 installationId。不得用来源编号、机器名或地址代替安装编号。
+模板或工作台请求受管交付时，本节优先。先使用 `rexyn_delivery_preflight` 核对版本、镜像、仓库清单与原资源。已有安装、未完成订单、可见性未知和确认缺失四种情况不得混用。保留旧记录，禁止用 Shell 查找密钥、手工加载 ssh-agent 或重建副本。使用 `rexyn_delivery_start` 的工作台项目与环境编号。默认 `mode=all`，仅明确选了独立阶段才用 install、initialize 或 access。新购计算参数来自发现和已确认的意图，指定云身份，新购第一题用 AskUserQuestion 单选计费方式（按量付费或包年包月），不代选。按量付费用元/小时，包年包月先选期限再用元/月问单台上限，最多两位小数。私有桶按获准范围由适配器处理。已有目标不传 compute，安装编号取自制品源回执的 installationId。不得用来源编号、机器名或地址代替安装编号。
 
 同一任务执行云端网络、按量采购、主机信任、仓库配置与受管访问。用 `rexyn_delivery_status` 读取原任务。在 review、running 和 waiting 时继续长轮询，不另发采购命令，不做独立网络变更。确认是外部权限缺口后，限原身份、原范围按下文专用存储或云授权流程操作。补权须用 `rexyn_cloud_grant` 传当前 `delivery_id`、`identity_id` 和厂商，按返回的范围逐条核对。只使用原任务的 `rexyn_delivery_resume`。若控制台要求本人登录或验证但未明确通过，必须暂停。无人回答、超时和拒绝都不允许选择其它通道、另建策略或修改权限绕过。手工隧道与旧服务标签不能作为成功证据。
 
@@ -35,9 +35,9 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 1. 项目创建之前，先读 `rexyn_workspace_list`、`rexyn_delivery_preflight`、`rexyn_cloud_vendors`。按返回的 `cloudTools` 检查当前应用的交付能力。已有项目用工作台两个编号再做一次预检。不要把只有盘点能力的厂商当成可全自动采购。缺完整性证明时在「账号与设备 → 云账号」核对安装包，不改用 PATH、别的厂商或私有配置。
 2. `follow_job` 只跟踪 `latest.id`，`review_original` 按原任务处理，`reconcile_order`、`review_orphan`、`verify_machine` 和 `verify_installation` 须查清旧记录。已有机器或已有安装不能再传 `compute`。`select_target` 只问一次目标。`plan_new` 时合并询问尚缺的项目、环境、云、地域、可用区和预算，沿用已选模板。确认来源和身份环境相符。
-3. 新购传 `region`、`compute.zone`、`compute.hourly_limit_cents`。用户未指定的 `image_id`、`network`、`subnet`、CIDR 和 `instance_type` 省略。默认按可用库存和配方筛选、同口径比价、推荐独立私网和子网。明确指定的网络或镜像必须原样验证。不要自行决定接受涨价。网络、密钥、角色、存储和访问范围以桌面计划为准。一次 `rexyn_delivery_start` 提交所有阶段，禁止并行调用独立采购、建网和初始化。
+3. 新购在建项前通过 AskUserQuestion 的「SSH 登录方式」单选卡取得明确决定，和环境、地域、预算一起前置。按预检 sshOptions 提供本机新建密钥对、由所选厂商创建密钥对、本机已有密钥对（仅 localKeys 非空时）、密码（自动生成入保险箱，首登配置受管公钥）。映射到 `compute.ssh_method` 的 `local_new`、`cloud_new`、`local_existing`、`password`。已有密钥传 `local_key_id`，多把时按公钥指纹再选，禁止传私钥、文件路径或密码。不得代选或跳过。新购传 `region`、`compute.zone`。按量付费选 `compute.billing=POSTPAID` 和 `compute.hourly_limit_yuan`（如 0.50 元/小时）。包年包月选 `compute.billing=PREPAID`，仅按 billingOptions 中支持的月份选择 `period_months`，再问 `monthly_limit_yuan`（如 100.00 元/月），展示月均费用、整期应付、到期不自动续费。禁止混传两种限额。用户未指定的 `image_id`、`network`、`subnet`、CIDR 和 `instance_type` 省略。默认按可用库存和配方筛选、同口径比价、推荐独立私网和子网。明确指定的网络或镜像必须原样验证。不要自行决定接受涨价。网络、密钥、角色、存储和访问范围以桌面计划为准。一次 `rexyn_delivery_start` 提交所有阶段，禁止并行调用独立采购、建网和初始化。
 4. 主机、存储权限和专用私有桶、清单配置和验证、发布与受管访问由 Bridge 连续推进。`rexyn_delivery_status` 接受原任务 id，长轮询期间无需另发聊天。`console.state` 为 `queued/claimed/inspecting` 时只查状态。`reviewed` 仅代表已核对页面。原身份未复验前不能宣布授权成功。`outcome_unknown` 时先核对结果，禁止补点、重建或换入口。`pendingWrite` 等待原身份对账。拒绝后停止。
-5. 只按 `job.state`、`job.facts`、`job.proof` 汇报。比价显示可选、核实、排除及时间、单位。完整交付要求 `complete`、主机与制品源登记、SSH 复验、全部清单和内容验证、只读凭据验证、发布、有效访问租约和本机端口。访问已过期时明确区分历史验证，按需在原安装上选择 `mode=access`。不手建转发、不读取私钥、不代人审核。不把 CLI 准备记录当云端写入凭证。
+5. 交接返回 panel_unavailable 或历史 operator_required 时只提示原会话「打开控制台」，window_inactive 时先切回。仅 login_required 表示已显示登录页。未见页面不得请求确认已验证。只按 `job.state`、`job.facts`、`job.proof` 汇报。比价显示可选、核实、排除及时间、单位。完整交付要求 `complete`、主机与制品源登记、SSH 复验、全部清单和内容验证、只读凭据验证、发布、有效访问租约和本机端口。访问已过期时明确区分历史验证，按需在原安装上选择 `mode=access`。不手建转发、不读取私钥、不代人审核。不把 CLI 准备记录当云端写入凭证。
 
 ## 云身份接管和增权
 

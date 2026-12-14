@@ -21,6 +21,8 @@ export interface RexynBridgeResponse {
 
 /** 主进程要求打开的控制台页面；标签页由渲染层开进右侧浏览器面板。 */
 export interface RexynConsoleOpenRequest {
+  session_id?: string;
+  expires_at?: string;
   task_id: string;
   vendor_id: string;
   url: string;
@@ -35,7 +37,7 @@ declare global {
       onOpenOps?: (callback: () => void) => () => void;
       onConsoleOpen?: (callback: (payload: RexynConsoleOpenRequest) => void) => () => void;
       /** 渲染层挂载后补取启动期间错过的打开请求。 */
-      drainConsoleOpens?: () => Promise<RexynConsoleOpenRequest[]>;
+      drainConsoleOpens?: (localSession?: string) => Promise<RexynConsoleOpenRequest[]>;
       /** 预打包技能：被用户移除的条目。 */
       getPrepackagedSkillsStatus?: () => Promise<{ installed: string[]; removed: string[] }>;
       /** 预打包技能：恢复被移除的条目。 */

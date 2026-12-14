@@ -37,7 +37,7 @@ export function registerRexynBridgeIpc(
   supervisor: RexynBridgeSupervisor,
   isMainApplicationWindow: (id: number) => boolean,
   rendererFile: string,
-  drainPendingConsoleOpens: (owner: number) => RexynConsoleOpenPayload[],
+  drainPendingConsoleOpens: (owner: number, sessionId?: unknown) => RexynConsoleOpenPayload[],
 ): void {
   if (registeredWindow) return;
   // Use the same lifecycle registry and load target as the actual workspace.
@@ -47,11 +47,11 @@ export function registerRexynBridgeIpc(
     isMainApplicationWindow(id) && isMainWindowURL(url, rendererFile, devServer);
   registeredWindow = trusted;
   // 渲染层挂载后主动取一次：窗口刚起时广播可能早于 React 的监听。
-  ipcMain.handle("rexyn:console:drain", (event) =>
+  ipcMain.handle("rexyn:console:drain", (event, sessionId: unknown) =>
     event.senderFrame === event.sender.mainFrame &&
     event.sender.session === session.defaultSession &&
     trusted(event.sender.id, event.sender.getURL())
-      ? drainPendingConsoleOpens(event.sender.id)
+      ? drainPendingConsoleOpens(event.sender.id, sessionId)
       : [],
   );
   ipcMain.handle(CONSOLE_CHANNEL, async (event, raw: unknown) => {

@@ -56,11 +56,12 @@ try {
  import {buildTakeoverPrompt} from "@/rexyn/takeoverPrompt";
  import {RexynWorkbenchPage} from "@/rexyn/workbench/RexynWorkbenchPage";
  import {RexynPurchaseApproval} from "@/rexyn/RexynPurchaseApproval";
+ import {ElicitationDialog} from "@/ElicitationDialog";
  import {RexynDeliveryInbox} from "@/rexyn/delivery/RexynDeliveryInbox";
  import {REXYN_KKREPO_DEPLOY_VIBE_PROMPT} from "@/rexyn/creationPrompt";
  const root=createRoot(document.getElementById("root"));
  const scope={projectId:"project-a",environmentId:"env-a",sourceDeploymentId:"source-a"};
- const intent={...scope,projectName:"Package Hub",stageName:"dev",application:"kkrepo",vendor:"Example Cloud",region:"example-region",identityId:"example:deploy",pricing:{currency:"CNY",projectionHours:730},requirements:{os:"linux",architecture:"amd64",cpu:2,memoryMiB:3072,diskGiB:20},execution:"e2".repeat(32),mode:"all",ttl:900,manifestHash:"72fa036d00be".repeat(5),imageHash:"43f2eeed".repeat(8),image:"kkrepo-image-amd64.tar",storage:{bucket:"artifacts-77-example",prefix:"artifacts/",role:"runtime-example"},compute:{zone:"zone-a",user:"ubuntu",network:"vpc-example",subnetCidr:"10.44.2.0/24",sshCidr:"192.0.2.3/32",hourlyLimitCents:100,diskGB:50,bandwidthMbps:5,imageId:"img-test"}};
+ const intent={...scope,projectName:"Package Hub",stageName:"dev",application:"kkrepo",vendor:"Example Cloud",region:"example-region",identityId:"example:deploy",pricing:{currency:"CNY",projectionHours:730},requirements:{os:"linux",architecture:"amd64",cpu:2,memoryMiB:3072,diskGiB:20},execution:"e2".repeat(32),mode:"all",ttl:900,manifestHash:"72fa036d00be".repeat(5),imageHash:"43f2eeed".repeat(8),image:"kkrepo-image-amd64.tar",storage:{bucket:"artifacts-77-example",prefix:"artifacts/",role:"runtime-example"},compute:{billing:"POSTPAID",sshMethod:"local_new",zone:"zone-a",user:"ubuntu",network:"vpc-example",subnetCidr:"10.44.2.0/24",sshCidr:"192.0.2.3/32",hourlyLimitCents:100,diskGB:50,bandwidthMbps:5,imageId:"img-test"}};
  const stages={install:["offers","network","purchase","ssh_login","install","receipt"],initialize:["verify_installation","storage_grant","storage_bucket","storage_runtime","storage_probe","repositories","reader","pull_verify","publish"],access:["access_identity","access_binding","access_lease"]};
  window.scenario="empty";window.decisions=[];window.proposals=[];window.vibe="";window.openings=0;window.promptText=REXYN_KKREPO_DEPLOY_VIBE_PROMPT;
  function makeView(){
@@ -80,6 +81,7 @@ try {
  window.apiCalls=[];
  window.rexyn={request:async q=>{
   window.apiCalls.push(q);
+  if(q.path==="/api/v2/workspace/ssh-options")return reply({profiles:[{label:"第四云",methods:["local_new","cloud_new",...(window.withKey?["local_existing"]:[]),"password"]}]});
   if(q.path==="/api/cloud/vendors"){
     return reply({vendors:["fourth","read"].map((id,k)=>({
        vendor_id:id,display_name:k?"Inventory":"第四云",status:"READY",api:"READY",console:"ATTACHED",capabilities:[{capability:"compute.list",available:true,channel:"API"}],
@@ -123,6 +125,7 @@ try {
     if(q.method==="POST"){window.proposals.push(q.body);window.scenario="review";return reply(makeView(),202)}
     if(window.scenario==="error")return reply({error:{message:"交付服务不可用",details:"private-marker"}},503);
     if(window.retirementFrozen)return reply({retirementFrozen:true,deliveries:[]});
+    if(q.path.includes("sessionId=sess_test")&&window.needsPanel)return reply({deliveries:[{...makeView(),consolePanel:{session:"sess_test",url:"https://cloud.example.invalid/identity",state:"panel_unavailable"}}]});
     return reply({deliveries:window.scenario==="empty"||q.path.includes("active=1")&&window.scenario!=="review"?[]:[makeView()]});
   }
   return reply({});
@@ -138,14 +141,27 @@ try {
  window.showDrivers=()=>{
   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="p-4 min-h-screen bg-background text-foreground"><CloudToolsPanel/></div></ZCodeIntlProvider>);
  };
+ window.showInput=(type,key=false)=>{
+  window.withKey=key;
+  const budget=type==="budget";
+  const question=type==="billing"?"计费方式选哪一种？":type==="monthly"?"包年包月单台预算上限（元/月）":budget?"每小时按量预算上限设为多少？（单位：分/小时）":"请选择 SSH 登录方式";
+  const options=(type==="billing"?["按量付费","包年包月"]:type==="monthly"?["10.00 元/月","20.00 元/月"]:budget?["50 分/小时（¥0.50/h）","100 分/小时（¥1.00/h）"]:["本机密钥","使用密码"]).map(value=>({value,label:value}));
+  const request={requestId:type+"-"+key,questions:[{header:type==="billing"?"计费方式":type==="monthly"?"月预算":budget?"预算/小时":"SSH 登录方式",question,options}]};
+  root.render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="min-h-screen p-6 bg-background text-foreground"><ElicitationDialog request={request} onRespond={(_id,_action,body)=>{window.answer=body}} /></div></ZCodeIntlProvider>);
+ };
+ window.showWaiting=()=>{
+   window.needsPanel=true;window.scenario="blocked";
+   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><RexynDeliveryInbox sessionId="sess_test" openPanel={url=>window.openedReview=url}/></ZCodeIntlProvider>);
+ };
  window.showEnv=()=>{
    window.fourthPrompt=buildTakeoverPrompt({id:"fourth",name:"第四云"});
    root.render(<ZCodeIntlProvider initialLocale="zh-CN"><CreateEnvironmentDialog open projectName="Fixture" busy={false} onClose={()=>{}} onConfirm={v=>{window.env=v}} /></ZCodeIntlProvider>);
  };
- window.showFees=()=>{
+ window.showFees=(monthly=false)=>{
   const details=[["部署项目","project-example-1234567890abcdef1234567890abcdef"],["环境","dev"],["云身份","example:deploy"],["地域","example-region"],["可用区","zone-a"],["规格","Standard 2C4G"],["镜像","Ubuntu Server LTS"],["计费","按量计费"],["数量","1 台"],["系统盘","50 GB"],["公网带宽","5 Mbps"],["公网地址","true"],["网络","vpc-example"],["子网","subnet-example"],["安全组","[group-example]"],["公钥","[key-example]"],["登录用户","ubuntu"]];
   window.fees={id:"example-fee",plan_id:"plan-example",vendor_id:"Example Cloud",cost_cents:22630,projection_hours:730,comparison:{eligible:5,compared:4,excluded:1,hourlyLimitCents:100,comparedAt:"2026-12-14T00:20:00Z"},currency:"CNY",expires_at:new Date(Date.now()+900000).toISOString(),details:details.map(([label,value])=>({label,value}))};
-  root.render(<ZCodeIntlProvider initialLocale="zh-CN"><RexynPurchaseApproval/></ZCodeIntlProvider>);
+  if(monthly){window.fees={...window.fees,id:"prepaid",cost_cents:11999,projection_hours:undefined,comparison:{...window.fees.comparison,hourlyLimitCents:0,monthlyLimitCents:1000,periodMonths:12},details:[{label:"计费",value:"包年包月"},{label:"时长",value:"12 个月"}]};}
+  root.render(<ZCodeIntlProvider initialLocale="zh-CN"><RexynPurchaseApproval key={window.fees.id}/></ZCodeIntlProvider>);
  };
  window.showSidebar=async()=>{
   const {RexynProjectSections}=await import("@/rexyn/RexynProjectSections");
@@ -243,6 +259,7 @@ try {
     );
     await button("单独初始化").click();
     await wait("确认交付范围");
+    assert.match(await page.locator("body").innerText(),/元\/小时/);
     assert.equal(await page.evaluate(() => window.proposals[0].mode), "initialize");
     await shot("D02-scope");
     await button("稍后处理").click();
@@ -358,7 +375,7 @@ try {
     await wait("批准并购买");
     await wait("730 小时估算");
     await wait("报价 4 / 5 · 排除 1");
-    await wait("约 0.3100 CNY/小时 · 公网流量另计");
+    await wait("约 0.31 元/小时 · 公网流量另计");
     const approval = page.getByTestId("rexyn-purchase-approval");
     await approval.evaluate(async (el) => {
       await Promise.all(el.getAnimations().map((a) => a.finished));
@@ -419,6 +436,40 @@ try {
     await button("复核云工具").click();
     await wait("工具清单不可用");
     await shot("D19-no-tools");
+    await page.setViewportSize({width:940,height:720});
+    await page.evaluate(()=>window.showInput("billing"));
+    await wait("按量付费");await wait("包年包月");await shot("K05-billing");
+    await page.evaluate(()=>window.showInput("monthly"));
+    await wait("10.00 元/月");await shot("K06-monthly");
+    await page.locator("textarea").first().fill("99.99");
+    await button("提交").click();
+    await page.waitForFunction(()=>window.answer?.answer_0==="99.99 元/月");
+    await page.evaluate(()=>window.showFees(true));
+    await page.getByText(/月均 9.9992 元/).first().waitFor();
+    assert.doesNotMatch(await page.locator("body").innerText(),/小时|按量付费/);
+    await shot("K07-term");
+    await page.evaluate(()=>window.showInput("budget"));
+    await wait("0.50 元/小时");
+    assert(!(await page.locator("body").innerText()).includes("分/小时"));
+    await shot("K02-budget");
+    await page.locator("textarea").first().fill("0.29");
+    await button("提交").click();
+    await page.waitForFunction(()=>window.answer?.answer_0==="0.29 元/小时");
+    await page.evaluate(()=>window.showInput("login"));
+    await wait("第四云创建密钥对");
+    await wait("本机新建密钥对");
+    assert.equal(await text("使用本机已有密钥对").count(),0);
+    await shot("K03-ssh-three");
+    await page.evaluate(()=>window.showInput("login",true));
+    await wait("使用本机已有密钥对");
+    await wait("使用密码");
+    await shot("K04-ssh-four");
+    await page.evaluate(() => window.showWaiting());
+    await button("打开控制台").waitFor();
+    await shot("K01-missing-console");
+    await button("打开控制台").click();
+    assert.equal(await page.evaluate(()=>window.openedReview),"https://cloud.example.invalid/identity");
+    await page.evaluate(()=>{window.needsPanel=false;window.scenario="empty";});
     await page.evaluate(() => {
       window.toolsError = false;
       window.showEnv();

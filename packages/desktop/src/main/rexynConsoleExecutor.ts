@@ -1,9 +1,25 @@
-import { BrowserWindow, app, net, webContents, type WebContents } from "electron";
+import {
+  BrowserWindow,
+  app,
+  net,
+  webContents,
+  type WebContents,
+} from "electron";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
-import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
+import {
+  resolveBridgeOrigin,
+  type RexynBridgeSupervisor,
+} from "./rexynBridgeSupervisor.js";
 import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
-import { executeManagedReview, guestIsVisible } from "./rexyn-console-takeover/review.js";
-import { consoleLocation, parseReviewTicket, type ReviewTicket } from "./consoleWorkflows.js";
+import {
+  executeManagedReview,
+  guestIsVisible,
+} from "./rexyn-console-takeover/review.js";
+import {
+  consoleLocation,
+  parseReviewTicket,
+  type ReviewTicket,
+} from "./consoleWorkflows.js";
 import type { ReviewReport } from "./consoleWiring.js";
 
 const POLL_INTERVAL_MS = 3000;
@@ -15,6 +31,8 @@ interface Executor {
   main(id: number): boolean;
 }
 export interface RexynConsoleOpenPayload {
+  session_id?: string;
+  expires_at?: string;
   task_id: string;
   vendor_id: string;
   url: string;
@@ -29,15 +47,31 @@ interface ConsoleTask {
 }
 let started = false;
 let stopping = false;
-const pending = new Map<string, { owner: number; payload: RexynConsoleOpenPayload }>();
+const localSessions = new Map<number, string>();
+const pending = new Map<
+  string,
+  { owner: number; payload: RexynConsoleOpenPayload }
+>();
 
 // 渲染层尚未挂载时只允许原窗口补取自己的开页通知。
-export function drainPendingConsoleOpens(id: number): RexynConsoleOpenPayload[] {
+export function drainPendingConsoleOpens(
+  id: number,
+  session?: unknown,
+): RexynConsoleOpenPayload[] {
+  // 焦点可能仍在别的应用。只登记已验证主窗口内的本机会话，不以焦点替代会话归属。
+  if (typeof session === "string" && /^[\w:@.-]{1,180}$/.test(session))
+    localSessions.set(id, session);
+  else localSessions.delete(id);
   const items: RexynConsoleOpenPayload[] = [];
   for (const [key, entry] of pending) {
     if (entry.owner !== id) continue;
     pending.delete(key);
-    items.push(entry.payload);
+    if (
+      !entry.payload.session_id ||
+      (entry.payload.session_id === session &&
+        Date.parse(entry.payload.expires_at ?? "") > Date.now())
+    )
+      items.push(entry.payload);
   }
   return items;
 }
@@ -48,10 +82,12 @@ export function startRexynConsoleExecutor(executor: Executor): void {
   app.once("before-quit", () => {
     stopping = true;
     pending.clear();
+    localSessions.clear();
   });
   void pollLoop(executor);
 }
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const delay = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function bridge(
   path: string,
@@ -94,7 +130,11 @@ async function pollLoop(ex: Executor): Promise<void> {
       const status = ex.supervisor.status();
       if (status.mode === "managed" && status.running && status.pid) {
         const ticket = parseReviewTicket(
-          await bridge("/api/v2/access/workspace/console/claim", {}, ex.supervisor),
+          await bridge(
+            "/api/v2/access/workspace/console/claim",
+            {},
+            ex.supervisor,
+          ),
         );
         if (ticket) {
           await review(ex, ticket, status.pid);
@@ -118,27 +158,76 @@ async function pollLoop(ex: Executor): Promise<void> {
 function open(
   ex: Executor,
   payload: RexynConsoleOpenPayload,
-  reviewOnly = false,
+  owner?: BrowserWindow,
 ): BrowserWindow | undefined {
   const focused = BrowserWindow.getFocusedWindow();
   const current =
-    focused && !focused.isDestroyed() && ex.main(focused.webContents.id) ? focused : undefined;
+    focused && !focused.isDestroyed() && ex.main(focused.webContents.id)
+      ? focused
+      : undefined;
   const target =
+    owner ??
     current ??
-    (!reviewOnly
-      ? BrowserWindow.getAllWindows().find(
-          (win) => !win.isDestroyed() && win.isVisible() && ex.main(win.webContents.id),
-        )
-      : undefined);
+    BrowserWindow.getAllWindows().find(
+      (win) =>
+        !win.isDestroyed() && win.isVisible() && ex.main(win.webContents.id),
+    );
   if (!target || target.isDestroyed() || !target.isVisible()) return;
+  if (
+    payload.session_id &&
+    (!owner || localSessions.get(target.webContents.id) !== payload.session_id)
+  )
+    return;
   pending.set(payload.task_id, { owner: target.webContents.id, payload });
   const send = () => {
-    if (target.isDestroyed() || pending.get(payload.task_id)?.payload !== payload) return;
+    if (
+      target.isDestroyed() ||
+      pending.get(payload.task_id)?.payload !== payload
+    )
+      return;
+    if (
+      payload.session_id &&
+      (localSessions.get(target.webContents.id) !== payload.session_id ||
+        Date.parse(payload.expires_at ?? "") <= Date.now())
+    )
+      return;
     target.webContents.send(REXYN_CONSOLE_OPEN_CHANNEL, payload);
   };
-  if (target.webContents.isLoadingMainFrame()) target.webContents.once("did-finish-load", send);
+  if (target.webContents.isLoadingMainFrame())
+    target.webContents.once("did-finish-load", send);
   else send();
   return target;
+}
+
+async function openReview(ex: Executor, t: ReviewTicket, live: () => boolean) {
+  if (!t.session) return;
+  // 先在原会话展示，不抢系统焦点。没有唯一匹配窗口时绝不投给其它主窗口。
+  const deadline = Math.min(Date.parse(t.expiresAt), Date.now() + 7000);
+  while (live() && Date.now() < deadline) {
+    const windows = BrowserWindow.getAllWindows().filter(
+      (w) =>
+        !w.isDestroyed() &&
+        w.isVisible() &&
+        !w.isMinimized() &&
+        ex.main(w.webContents.id) &&
+        localSessions.get(w.webContents.id) === t.session,
+    );
+    if (windows.length === 1) {
+      return open(
+        ex,
+        {
+          task_id: t.id,
+          vendor_id: t.vendor,
+          url: t.start,
+          title: t.label,
+          session_id: t.session,
+          expires_at: t.expiresAt,
+        },
+        windows[0],
+      );
+    }
+    await delay(120);
+  }
 }
 
 async function waitForGuest(
@@ -146,24 +235,38 @@ async function waitForGuest(
   win: BrowserWindow,
   url: string,
   session?: string,
+  expires?: string,
 ): Promise<WebContents | undefined> {
-  const deadline = Date.now() + 8000;
+  const deadline = expires
+    ? Math.min(Date.parse(expires), Date.now() + 15000)
+    : Date.now() + 8000;
   while (
     !stopping &&
     Date.now() < deadline &&
     !win.isDestroyed() &&
-    win.isFocused() &&
+    (session
+      ? localSessions.get(win.webContents.id) === session
+      : win.isFocused()) &&
     ex.main(win.webContents.id)
   ) {
     const found = webContents
       .getAllWebContents()
       .filter(
         (guest) =>
-          guestIsVisible(win, guest) &&
+          (guestIsVisible(win, guest) ||
+            (session &&
+              !win.isFocused() &&
+              win.isVisible() &&
+              !win.isMinimized() &&
+              !guest.isDestroyed() &&
+              guest.getType() === "webview" &&
+              guest.hostWebContents === win.webContents)) &&
           !guest.isLoadingMainFrame() &&
           ex.manager.isActiveLocalGuest(guest.id, win.id, session) &&
           consoleLocation(url, guest.getURL()) !== "other" &&
-          (!session || guest.getURL() === url || consoleLocation(url, guest.getURL()) === "login"),
+          (!session ||
+            guest.getURL() === url ||
+            consoleLocation(url, guest.getURL()) === "login"),
       );
     if (found.length > 1) return;
     if (found.length === 1) return found[0];
@@ -171,9 +274,15 @@ async function waitForGuest(
   }
 }
 
-async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void> {
+async function review(
+  ex: Executor,
+  t: ReviewTicket,
+  pid: number,
+): Promise<void> {
   const live = () =>
-    !stopping && ex.supervisor.status().pid === pid && ex.supervisor.status().running;
+    !stopping &&
+    ex.supervisor.status().pid === pid &&
+    ex.supervisor.status().running;
   if (!live()) return;
   const path = "/api/v2/access/workspace/console/";
   const ref = {
@@ -186,12 +295,26 @@ async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void>
     guest: 0,
   };
   try {
-    const win = t.session
-      ? open(ex, { task_id: t.id, vendor_id: t.vendor, url: t.start, title: t.label }, true)
+    const win = await openReview(ex, t, live);
+    const guest = win
+      ? await waitForGuest(ex, win, t.start, t.session, t.expiresAt)
       : undefined;
-    const guest = win ? await waitForGuest(ex, win, t.start, t.session) : undefined;
-    let result: ReviewReport = { result: "operator_required", browser: 0, computer: 0 };
-    if (win && guest && live()) {
+    let result: ReviewReport = {
+      result: "panel_unavailable",
+      browser: 0,
+      computer: 0,
+    };
+    // 失焦只允许把页面送到原面板，不取得网页控制权。
+    if (win && guest && !win.isDestroyed() && !win.isFocused())
+      result.result = "window_inactive";
+    else if (
+      win &&
+      guest &&
+      live() &&
+      !win.isDestroyed() &&
+      guestIsVisible(win, guest) &&
+      localSessions.get(win.webContents.id) === t.session
+    ) {
       result = await executeManagedReview(
         t,
         win,
@@ -203,15 +326,24 @@ async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void>
             { ...ref, window, guest: guestId },
             ex.supervisor,
           )) as { version: number } | undefined;
-          if (!next || !Number.isSafeInteger(next.version) || next.version !== t.version + 1)
+          if (
+            !next ||
+            !Number.isSafeInteger(next.version) ||
+            next.version !== t.version + 1
+          )
             return false;
           Object.assign(ref, { window, guest: guestId, version: next.version });
           return true;
         },
-        () => live() && !win.isDestroyed() && ex.main(win.webContents.id),
+        () =>
+          live() &&
+          !win.isDestroyed() &&
+          ex.main(win.webContents.id) &&
+          localSessions.get(win.webContents.id) === t.session,
       );
     }
-    if (live()) await bridge(path + "report", { ...ref, ...result }, ex.supervisor);
+    if (live())
+      await bridge(path + "report", { ...ref, ...result }, ex.supervisor);
   } finally {
     pending.delete(t.id);
   }
@@ -225,7 +357,12 @@ async function runTask(ex: Executor, task: ConsoleTask): Promise<void> {
   const valid = consoleLocation(start, start) !== "other";
   try {
     const win = valid
-      ? open(ex, { task_id: task.id, vendor_id: task.vendor_id, url: start, title: task.title })
+      ? open(ex, {
+          task_id: task.id,
+          vendor_id: task.vendor_id,
+          url: start,
+          title: task.title,
+        })
       : undefined;
     const guest = win ? await waitForGuest(ex, win, start) : undefined;
     if (win && guest && consoleLocation(start, guest.getURL()) === "same") {

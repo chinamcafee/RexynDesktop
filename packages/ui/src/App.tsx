@@ -1234,12 +1234,15 @@ export function App({
     },
     [handleDeployRexynKkRepo, handleStartRexynVibe],
   );
+  const localConsoleSession =
+    isDesktop && supportsEmbeddedBrowser && !workspaceRemoteSessionId && !workspaceReadOnly &&
+    activeSessionId && activeSessionId===sidePaneOwnerId ? activeSessionId : undefined;
   const handleOpenRexynConsole = useCallback(
     (url: string) => {
       // The Browser side pane is owned by the chat/workbench view; switch there
       // before opening so the embedded browser is actually visible.
       setWorkspaceMainView("chat");
-      handleOpenBrowserUrl(url);
+      handleOpenBrowserUrl({url,disposition:"foreground-tab",reuseExistingTab:true});
     },
     [handleOpenBrowserUrl],
   );
@@ -1251,28 +1254,31 @@ export function App({
    * 所以挂载后再 drain 一次待取队列。
    */
   useEffect(() => {
-    const api = (window as Window & {
-      rexyn?: {
-        onConsoleOpen?: (callback: (payload: RexynConsoleOpenRequest) => void) => () => void;
-        drainConsoleOpens?: () => Promise<RexynConsoleOpenRequest[]>;
-      };
-    }).rexyn;
+    const api = window.rexyn;
     if (!api?.onConsoleOpen) return;
+    let live=true;
     const open = (payload: RexynConsoleOpenRequest) => {
-      if (!payload?.url) return;
+      if (!live || !payload?.url) return;
+      // 迟到的通知不可在新会话或远程窗口展示，过期的登录请求不自动恢复。
+      if (payload.session_id && (payload.session_id !== localConsoleSession || !(Date.parse(payload.expires_at ?? "") > Date.now()))) return;
       setWorkspaceMainView("chat");
       // 同一个控制台会被 attach 再要一次（任务复活、重复点接管），按 URL 复用标签，
       // 不要开出一排一模一样的登录页。
       handleOpenBrowserUrl({
         url: payload.url,
+        ...(payload.session_id ? {sessionId:payload.session_id} : {}),
         disposition: "foreground-tab",
         reuseExistingTab: true,
       });
     };
     const off = api.onConsoleOpen(open);
-    void api.drainConsoleOpens?.().then((pending) => pending.forEach(open)).catch(() => {});
-    return off;
-  }, [handleOpenBrowserUrl]);
+    void api.drainConsoleOpens?.(localConsoleSession).then((pending) => pending.forEach(open)).catch(() => {});
+    return () => {
+      live=false;
+      off();
+      void api.drainConsoleOpens?.("").catch(() => {});
+    };
+  }, [handleOpenBrowserUrl, localConsoleSession]);
   /**
    * 切换部署项目 = 开新会话。
    *
@@ -1740,7 +1746,7 @@ export function App({
       {/* 采购审批必须覆盖在任何视图之上：Agent 提交报价后，用户在当前会话里
           就能批准，不必切到 RexynOps 页面。 */}
       <RexynPurchaseApproval />
-      {isDesktop ? <RexynDeliveryInbox /> : null}
+      {isDesktop ? <RexynDeliveryInbox sessionId={localConsoleSession} openPanel={handleOpenRexynConsole} /> : null}
       <AccessInbox />
       {/* 启动期系统权限自检：只看 Rexyn 实际使用的 cua-driver 运行时；非模态、
           可稍后处理，拒绝后保留「设置 → 基础设置 → 电脑控制」的直达入口。 */}

@@ -51,6 +51,11 @@ type Intent = Scope & {
     controlRole?: string;
   };
   compute?: {
+    billing?: "POSTPAID" | "PREPAID";
+    periodMonths?: number;
+    monthlyLimitCents?: number;
+    sshMethod?: "local_new" | "cloud_new" | "local_existing" | "password";
+    localKeyId?: string;
     zone: string;
     user: string;
     network: string;
@@ -76,6 +81,7 @@ export interface DeliveryProof {
   drivers?: Record<string, number>;
 }
 export interface Delivery {
+  consolePanel?: { session: string; url: string; state: string };
   proof?: DeliveryProof;
   canRequestConsole?: boolean;
   job: {
@@ -84,7 +90,13 @@ export interface Delivery {
     version: number;
     state: StageState;
     intent: Intent;
-    console?: { step: string; state: string; expiresAt: string; browser: number; computer: number };
+    console?: {
+      step: string;
+      state: string;
+      expiresAt: string;
+      browser: number;
+      computer: number;
+    };
     tasks: {
       key: string;
       phase: Phase;
@@ -149,7 +161,9 @@ export interface Delivery {
 }
 export function currentReview(job: Delivery["job"] | undefined) {
   const c = job?.console;
-  return c && c.step === job?.current && job.state === "blocked" ? c : undefined;
+  return c && c.step === job?.current && job.state === "blocked"
+    ? c
+    : undefined;
 }
 export function heldReview(job: Delivery["job"] | undefined) {
   const state = currentReview(job)?.state;
@@ -158,27 +172,42 @@ export function heldReview(job: Delivery["job"] | undefined) {
 export function pendingReconciliation(row?: Delivery) {
   return (
     row?.proof?.pendingWrite === true ||
-    ["purchase_unknown", "review_original_order", "cloud_readback_required"].includes(
-      row?.job.code ?? "",
-    ) ||
+    [
+      "purchase_unknown",
+      "review_original_order",
+      "cloud_readback_required",
+    ].includes(row?.job.code ?? "") ||
     !!row?.job.tasks.some((t) => t.pendingWrite)
   );
 }
 const endpoint = "/api/v2/access/workspace/deliveries";
+export function hourlyAmount(cents: number, hours: number) {
+  return (cents / (100 * hours)).toFixed(4).replace(/(\.\d{2})00$/, "$1");
+}
 export function useDeliveryText() {
   const { intl } = useZCodeIntl();
   return useCallback(
     (key: string, args?: Record<string, string | number>) =>
-      intl.formatMessage({ id: "rexyn.delivery." + key }, args),
+      intl.formatMessage(
+        { id: "rexyn.delivery." + key },
+        args?.currency === "CNY"
+          ? {
+              ...args,
+              currency: intl.formatMessage({ id: "rexyn.delivery.yuan" }),
+            }
+          : args,
+      ),
     [intl],
   );
 }
 
 // 本地只保存弹窗选择和刷新编号。任务进度、审批与结果由 Bridge 持有。
-const useDeliverySelection = create<{ active: string; revision: number }>(() => ({
-  active: "",
-  revision: 0,
-}));
+const useDeliverySelection = create<{ active: string; revision: number }>(
+  () => ({
+    active: "",
+    revision: 0,
+  }),
+);
 export function focusDelivery(id: string) {
   useDeliverySelection.setState(({ revision }) => ({
     active: id,
@@ -200,9 +229,10 @@ function useDeliveryList(query: string | undefined) {
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const data = await bridge<{ deliveries?: Delivery[]; retirementFrozen?: boolean }>(
-          endpoint + query,
-        );
+        const data = await bridge<{
+          deliveries?: Delivery[];
+          retirementFrozen?: boolean;
+        }>(endpoint + query);
         if (!alive) return;
         const rows = (data.deliveries ?? []).filter(({ job }) =>
           Boolean(
@@ -214,7 +244,11 @@ function useDeliveryList(query: string | undefined) {
             Array.isArray(job.tasks),
           ),
         );
-        setResult({ query, rows, retirementFrozen: data.retirementFrozen === true });
+        setResult({
+          query,
+          rows,
+          retirementFrozen: data.retirementFrozen === true,
+        });
       } catch (cause) {
         if (!alive) return;
         setResult({ query, rows: [], error: errorText(cause) });
@@ -236,26 +270,42 @@ function useDeliveryList(query: string | undefined) {
     refresh: () => setRefresh((id) => id + 1),
   };
 }
-export function useDeliveryApprovals() {
+export function useDeliveryApprovals(sessionId?: string) {
   const active = useDeliverySelection((s) => s.active);
   const { rows, error, loading } = useDeliveryList(
-    active ? "?id=" + encodeURIComponent(active) : "?active=1",
+    active
+      ? "?id=" + encodeURIComponent(active)
+      : sessionId
+        ? "?active=1&sessionId=" + encodeURIComponent(sessionId)
+        : "?active=1",
   );
   const [deferred, setDeferred] = useState<string[]>([]);
   const selection = rows.find(({ job }) =>
     active
       ? job.id === active && ["review", "blocked", "failed"].includes(job.state)
-      : job.state === "review" && !deferred.includes(job.id + "-" + job.version),
+      : job.state === "review" &&
+        !deferred.includes(job.id + "-" + job.version),
   );
   useEffect(() => {
     if (active && !selection && !loading && !error) focusDelivery("");
   }, [active, selection, loading, error]);
   return {
     selection,
+    panel: sessionId
+      ? rows.find(
+          (item) =>
+            item.consolePanel?.session === sessionId &&
+            item.job.state === "blocked" &&
+            !pendingReconciliation(item),
+        )
+      : undefined,
     error: active ? error : undefined,
     dismiss: () => {
       if (selection)
-        setDeferred((ids) => [...ids.slice(-48), selection.job.id + "-" + selection.job.version]);
+        setDeferred((ids) => [
+          ...ids.slice(-48),
+          selection.job.id + "-" + selection.job.version,
+        ]);
       focusDelivery("");
     },
   };
@@ -264,13 +314,20 @@ export function useDeliveryAction() {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const submit = async (path: string, body: Record<string, unknown>, review: boolean) => {
+  const submit = async (
+    path: string,
+    body: Record<string, unknown>,
+    review: boolean,
+  ) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     setError("");
     try {
-      const url = path === "/console" ? "/api/v2/workspace/deliveries/console" : endpoint + path;
+      const url =
+        path === "/console"
+          ? "/api/v2/workspace/deliveries/console"
+          : endpoint + path;
       const result = await bridge<{ job?: Delivery["job"] }>(url, "POST", body);
       focusDelivery(review && result.job ? result.job.id : "");
     } catch (cause) {
@@ -315,7 +372,9 @@ export function useDeliveryAction() {
 }
 export function useProjectDelivery(projectId: string, environmentId?: string) {
   const results = useDeliveryList(
-    environmentId ? "?" + new URLSearchParams({ projectId, environmentId }) : undefined,
+    environmentId
+      ? "?" + new URLSearchParams({ projectId, environmentId })
+      : undefined,
   );
   return {
     ...results,

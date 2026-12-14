@@ -1,3 +1,4 @@
+import { hourlyAmount } from "./useDelivery.js";
 import { CircleAlert, MonitorCheck, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
@@ -23,7 +24,10 @@ export function DeliveryTool({
 }) {
   const t = useDeliveryText();
   return (
-    <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-xs" role="status">
+    <div
+      className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-xs"
+      role="status"
+    >
       {loading ? (
         <span className="text-foreground-subtle">{t("driver.checking")}</span>
       ) : error ? (
@@ -31,7 +35,9 @@ export function DeliveryTool({
           {error}
         </span>
       ) : !tool ? (
-        <span className="text-warning-surface-foreground">{t("driver.unknown")}</span>
+        <span className="text-warning-surface-foreground">
+          {t("driver.unknown")}
+        </span>
       ) : (
         <>
           <span className="font-medium">{tool.label}</span>
@@ -64,11 +70,15 @@ export function DeliveryEvidence({ item }: { item: Delivery }) {
     job: { facts, intent },
     proof,
   } = item;
-  const hours = intent.pricing?.projectionHours;
+  const months =
+    intent.compute?.billing === "PREPAID"
+      ? intent.compute.periodMonths
+      : undefined;
+  const hours = months ?? intent.pricing?.projectionHours;
   const unit = intent.pricing?.currency;
-  const receipts = (["registered", "sshVerified", "readerVerified", "published"] as const).filter(
-    (k) => proof?.[k],
-  );
+  const receipts = (
+    ["registered", "sshVerified", "readerVerified", "published"] as const
+  ).filter((k) => proof?.[k]);
   const port = facts.localPort;
   const live = !!(
     proof?.liveAccess &&
@@ -81,7 +91,8 @@ export function DeliveryEvidence({ item }: { item: Delivery }) {
   );
   const channels = channelKeys.filter((k) => (proof?.drivers?.[k] ?? 0) > 0);
   const quote = !!(facts.eligible && facts.eligible > 0);
-  if (!quote && !receipts.length && !facts.leaseId && !channels.length) return null;
+  if (!quote && !receipts.length && !facts.leaseId && !channels.length)
+    return null;
   return (
     <section
       aria-label={t("driver.evidence")}
@@ -96,11 +107,13 @@ export function DeliveryEvidence({ item }: { item: Delivery }) {
               excluded: facts.excluded ?? 0,
             })}
           </span>
-          {facts.instanceType ? <span className="break-all">{facts.instanceType}</span> : null}
+          {facts.instanceType ? (
+            <span className="break-all">{facts.instanceType}</span>
+          ) : null}
           {facts.projectedCents && hours && hours > 0 && unit ? (
             <span>
-              {t("driver.rate", {
-                amount: (facts.projectedCents / (hours * 100)).toFixed(4),
+              {t(months ? "driver.monthly" : "driver.rate", {
+                amount: hourlyAmount(facts.projectedCents, hours),
                 currency: unit,
               })}
             </span>
@@ -117,7 +130,8 @@ export function DeliveryEvidence({ item }: { item: Delivery }) {
           <span className="text-foreground-subtle">{t("driver.evidence")}</span>
           {channels.map((key) => (
             <span key={key} className="inline-flex gap-1.5">
-              {t("driver." + key)} <span className="font-mono">{proof?.drivers?.[key]}</span>
+              {t("driver." + key)}{" "}
+              <span className="font-mono">{proof?.drivers?.[key]}</span>
             </span>
           ))}
           <span className="ml-auto text-xs text-foreground-subtle">
@@ -178,13 +192,18 @@ export function ReviewStatus({
       ? "held"
       : review?.state === "reviewed"
         ? "reviewed"
-        : review?.state === "login_required"
-          ? "login"
-          : review?.state === "outcome_unknown"
-            ? "unknownOutcome"
-            : review
-              ? "operator"
-              : "check";
+        : review?.state === "panel_unavailable" ||
+            review?.state === "operator_required"
+          ? "noPanel"
+          : review?.state === "window_inactive"
+            ? "windowInactive"
+            : review?.state === "login_required"
+              ? "login"
+              : review?.state === "outcome_unknown"
+                ? "unknownOutcome"
+                : review
+                  ? "operator"
+                  : "check";
   return (
     <div
       role="status"
@@ -193,7 +212,10 @@ export function ReviewStatus({
       {state === "reviewed" ? (
         <MonitorCheck aria-hidden="true" className="size-4" />
       ) : (
-        <CircleAlert aria-hidden="true" className="size-4 text-foreground-subtle" />
+        <CircleAlert
+          aria-hidden="true"
+          className="size-4 text-foreground-subtle"
+        />
       )}
       <span>{t("driver." + state)}</span>
       {item.canRequestConsole && onRequest && !pending && !review ? (

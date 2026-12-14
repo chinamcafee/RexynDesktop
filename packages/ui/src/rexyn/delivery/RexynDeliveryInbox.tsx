@@ -1,5 +1,5 @@
 import { ShieldCheck } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -23,18 +23,36 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid min-w-0 gap-1 border-b border-border py-2 text-ui-sm last:border-0 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:gap-3">
       <dt className="text-foreground-subtle">{label}</dt>
-      <dd className="min-w-0 space-y-0.5 break-words [overflow-wrap:anywhere]">{children}</dd>
+      <dd className="min-w-0 space-y-0.5 break-words [overflow-wrap:anywhere]">
+        {children}
+      </dd>
     </div>
   );
 }
 
-function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void }) {
+function ScopeDialog({
+  item,
+  dismiss,
+}: {
+  item: Delivery;
+  dismiss: () => void;
+}) {
   const { job, providerPlan } = item;
   const { intent: i, facts } = job;
   const c = i.compute;
   const t = useDeliveryText();
   const { busy, error, decide } = useDeliveryAction();
   const pricing = c && !facts.machineId;
+  const monthly = c?.billing === "PREPAID";
+  const limit = monthly ? c.monthlyLimitCents : c?.hourlyLimitCents;
+  const months = c?.periodMonths ?? 0;
+  const validBilling =
+    !!limit &&
+    Number.isSafeInteger(limit) &&
+    limit > 0 &&
+    (monthly
+      ? Number.isSafeInteger(months) && months > 0 && !c.hourlyLimitCents
+      : c?.billing === "POSTPAID" && !months && !c.monthlyLimitCents);
   const locked = heldReview(job);
   const uncertain = pendingReconciliation(item);
   const names = providerPlan?.resources;
@@ -59,26 +77,37 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
           </AlertDialogTitle>
           <AlertDialogDescription>
             {i.projectName} · {i.stageName.toUpperCase()} ·{" "}
-            {i.application === "kkrepo" ? "kkRepo" : i.application} · {t(modes[i.mode])}
+            {i.application === "kkrepo" ? "kkRepo" : i.application} ·{" "}
+            {t(modes[i.mode])}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="min-h-0 space-y-3 overflow-y-auto pr-1">
           {job.code ? (
             <p className="rounded-lg bg-warning-surface p-2 text-ui-sm text-warning-surface-foreground">
-              {job.current ? t("step." + job.current) : t("blocked")} · {job.code}
+              {job.current ? t("step." + job.current) : t("blocked")} ·{" "}
+              {job.code}
             </p>
           ) : null}
-          {job.state === "blocked" ? <ReviewStatus item={item} busy={busy} /> : null}
+          {job.state === "blocked" ? (
+            <ReviewStatus item={item} busy={busy} />
+          ) : null}
           {pricing ? (
             <div className="rounded-xl border border-border bg-surface px-3 py-2.5">
               <div className="text-sm font-semibold">
-                {t("price", {
-                  amount: (c.hourlyLimitCents / 100).toFixed(2),
+                {t(monthly ? "monthlyPrice" : "price", {
+                  amount: ((limit ?? 0) / 100).toFixed(2),
                   currency: i.pricing?.currency ?? "—",
                 })}
               </div>
               <div className="mt-1 text-ui-sm text-foreground-subtle">
-                {t("hostCount", { size: c.diskGB, rate: c.bandwidthMbps })} · {t("charge")}
+                {t("hostCount", { size: c.diskGB, rate: c.bandwidthMbps })} ·{" "}
+                {monthly
+                  ? t("term", {
+                      months,
+                      amount: ((months * (limit ?? 0)) / 100).toFixed(2),
+                      currency: i.pricing?.currency ?? "—",
+                    })
+                  : t("charge")}
               </div>
             </div>
           ) : null}
@@ -123,10 +152,20 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
               {pricing ? (
                 <>
                   <div>
-                    {c.sshCidr} · {providerPlan?.sshPort ? "TCP " + providerPlan.sshPort : "SSH"} ·{" "}
-                    {c.user}
+                    {c.sshCidr} ·{" "}
+                    {providerPlan?.sshPort
+                      ? "TCP " + providerPlan.sshPort
+                      : "SSH"}{" "}
+                    · {c.user}
                   </div>
-                  <div>{t("freshKey")}</div>
+                  <div>
+                    {t(c.sshMethod ? "ssh." + c.sshMethod : "ssh.missing")}
+                    {c.localKeyId ? (
+                      <span className="ml-1 break-all font-mono text-ui-caption">
+                        {c.localKeyId}
+                      </span>
+                    ) : null}
+                  </div>
                   <div>{t("firstPin")}</div>
                 </>
               ) : (
@@ -156,7 +195,9 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
                     </div>
                   ) : null}
                   <div>{i.storage.role}</div>
-                  <div className="text-foreground-subtle">{t("runtimeInfo")}</div>
+                  <div className="text-foreground-subtle">
+                    {t("runtimeInfo")}
+                  </div>
                 </Field>
               </>
             ) : null}
@@ -171,7 +212,9 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
             ) : null}
           </dl>
           <details className="rounded-lg border border-border px-3 py-2">
-            <summary className="cursor-pointer text-ui-sm font-medium">{t("policy")}</summary>
+            <summary className="cursor-pointer text-ui-sm font-medium">
+              {t("policy")}
+            </summary>
             <dl>
               <Field label={t("audit")}>{job.id}</Field>
               <Field label={t("source")}>{i.sourceDeploymentId}</Field>
@@ -216,7 +259,13 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
           </p>
         ) : null}
         <AlertDialogFooter className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="ghost" onClick={dismiss} disabled={busy}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={dismiss}
+            disabled={busy}
+          >
             {t("later")}
           </Button>
           <Button
@@ -233,9 +282,20 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
               type="button"
               size="sm"
               onClick={() => void decide(job, "approve")}
-              disabled={busy || locked || (pricing && !i.pricing?.currency)}
+              disabled={
+                busy ||
+                locked ||
+                (pricing &&
+                  (!i.pricing?.currency || !c.sshMethod || !validBilling))
+              }
             >
-              {t(busy ? "processing" : uncertain ? "driver.reconcile" : "approve")}
+              {t(
+                busy
+                  ? "processing"
+                  : uncertain
+                    ? "driver.reconcile"
+                    : "approve",
+              )}
             </Button>
           ) : null}
         </AlertDialogFooter>
@@ -244,9 +304,54 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
   );
 }
 
-export function RexynDeliveryInbox() {
-  const { selection, dismiss, error } = useDeliveryApprovals();
+export function RexynDeliveryInbox({
+  sessionId,
+  openPanel,
+}: { sessionId?: string; openPanel?: (url: string) => void } = {}) {
+  const { selection, dismiss, error, panel } = useDeliveryApprovals(sessionId);
+  const [hidden, setHidden] = useState("");
   const t = useDeliveryText();
+  const handoff = panel?.consolePanel;
+  const notice = panel ? panel.job.id + "-" + panel.job.version : "";
+  if (
+    !selection &&
+    handoff &&
+    openPanel &&
+    notice !== hidden &&
+    handoff.session === sessionId &&
+    /^https:\/\/[a-z0-9.-]+\/[a-zA-Z0-9/_.-]+$/.test(handoff.url)
+  ) {
+    return (
+      <div
+        role="status"
+        className="fixed inset-x-5 top-10 z-50 mx-auto flex w-fit max-w-[90vw] flex-wrap items-center gap-2 rounded-xl border border-border bg-popover px-3 py-2 text-ui-sm text-popover-foreground shadow-md"
+      >
+        <span>
+          {t(
+            handoff.state === "login_required"
+              ? "driver.login"
+              : handoff.state === "window_inactive"
+                ? "driver.windowInactive"
+                : handoff.state === "panel_unavailable"
+                  ? "driver.noPanel"
+                  : "driver.inspectIdentity",
+          )}
+        </span>
+        <Button
+          size="sm"
+          onClick={() => {
+            openPanel(handoff.url);
+            setHidden(notice);
+          }}
+        >
+          {t("driver.openPanel")}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setHidden(notice)}>
+          {t("later")}
+        </Button>
+      </div>
+    );
+  }
   if (error)
     return (
       <div

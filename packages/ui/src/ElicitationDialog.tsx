@@ -7,9 +7,19 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import type { ZCodeElicitationQuestion, ZCodeElicitationRequest } from "@zcode/shared";
+import type {
+  ZCodeElicitationQuestion,
+  ZCodeElicitationRequest,
+} from "@zcode/shared";
 import type { InteractionAutoResolution } from "@zcode/shared/zcode-protocol-v4";
-import { CheckIcon, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Info } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Info,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
@@ -17,6 +27,7 @@ import { Textarea } from "@/components/ui/textarea.js";
 import { InteractionRequestOriginBadge } from "@/InteractionRequestOriginBadge.js";
 import { isImeComposingKeyEvent } from "@/lib/imeComposition.js";
 import type { ElicitationFormDraft } from "@/store/zcodeSessionStoreTypes.js";
+import { bridge } from "@/rexyn/bridge.js";
 import { useZCodeIntl } from "./i18n/IntlProvider.js";
 
 interface ElicitationDialogProps {
@@ -50,16 +61,16 @@ export function getElicitationCountdownSeconds(
 ): number | null {
   if (!autoResolution || autoResolution.state === "snoozed") return null;
   const remainingMs = autoResolution.deadlineAt - now;
-  if (remainingMs <= 0 || remainingMs >= ELICITATION_FINAL_MINUTE_MS) return null;
+  if (remainingMs <= 0 || remainingMs >= ELICITATION_FINAL_MINUTE_MS)
+    return null;
   return Math.max(1, Math.floor(remainingMs / 1_000));
 }
 
 function getElicitationCountdownRefreshDelay(
-  autoResolution: InteractionAutoResolution | undefined,
+  deadlineAt: number,
   now: number,
 ): number | null {
-  if (!autoResolution || autoResolution.state === "snoozed") return null;
-  const remainingMs = autoResolution.deadlineAt - now;
+  const remainingMs = deadlineAt - now;
   if (remainingMs <= 0) return null;
   if (remainingMs >= ELICITATION_FINAL_MINUTE_MS) {
     return remainingMs - (ELICITATION_FINAL_MINUTE_MS - 1);
@@ -69,18 +80,25 @@ function getElicitationCountdownRefreshDelay(
   return Math.max(1, remainingMs - (seconds * 1_000 - 1));
 }
 
-function useElicitationCountdownSeconds(autoResolution: InteractionAutoResolution | undefined) {
+function useElicitationCountdownSeconds(
+  autoResolution: InteractionAutoResolution | undefined,
+) {
   const [clockNow, setClockNow] = useState(Date.now);
 
+  // 草稿和界面重绘不改变倒计时，只在截止时间变化或暂停时重设。
+  const deadlineAt =
+    autoResolution?.state === "snoozed"
+      ? undefined
+      : autoResolution?.deadlineAt;
   useEffect(() => {
-    if (!autoResolution || autoResolution.state === "snoozed") return;
+    if (deadlineAt === undefined) return;
     let timeoutId: number | undefined;
     const schedule = () => {
       if (timeoutId !== undefined) window.clearTimeout(timeoutId);
       const now = Date.now();
       setClockNow(now);
       if (document.visibilityState === "hidden") return;
-      const delay = getElicitationCountdownRefreshDelay(autoResolution, now);
+      const delay = getElicitationCountdownRefreshDelay(deadlineAt, now);
       if (delay !== null) {
         timeoutId = window.setTimeout(schedule, delay);
       }
@@ -93,11 +111,7 @@ function useElicitationCountdownSeconds(autoResolution: InteractionAutoResolutio
       window.removeEventListener("focus", schedule);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [
-    autoResolution?.state,
-    autoResolution?.startedAt,
-    autoResolution?.state === "snoozed" ? autoResolution.snoozedAt : autoResolution?.deadlineAt,
-  ]);
+  }, [deadlineAt]);
 
   return getElicitationCountdownSeconds(autoResolution, clockNow);
 }
@@ -161,26 +175,94 @@ export function resolveElicitationCustomInputKeyAction(event: {
   return null;
 }
 
-const REXYN_SSH_ACCESS_OPTIONS = [
-  { value: "本机生成新密钥对", label: "本机生成新密钥对", description: "在本机生成 ed25519 密钥，公钥导入云侧，私钥留在本机并收进凭据保险箱" },
-  { value: "云侧创建密钥对", label: "云侧创建密钥对", description: "由云厂商生成密钥对，私钥只在创建时返回一次并由 Bridge 写成 0600 文件" },
-  { value: "使用密码", label: "使用密码", description: "Bridge 生成强密码并写 0600 文件，登录后再换成密钥" },
-  { value: "使用本机已有密钥对", label: "使用本机已有密钥对", description: "复用 ~/.ssh 里已有公钥，只把公钥导入云侧，私钥不离开本机" },
-] as const;
+type LoginProfile = { label: string; methods: string[] };
 
 function isSshAccessQuestion(question: ZCodeElicitationQuestion): boolean {
-  const text = `${question.header || ""} ${question.question || ""}`;
-  if (!/ssh/i.test(text)) return false;
-  return (question.options || []).some((option) => /密钥|密码|key|password/i.test(`${option.label || ""} ${option.value || ""}`));
+  const text = [question.header, question.question].join(" ");
+  return (
+    /ssh/i.test(text) &&
+    /方式|如何登录|login method|access method/i.test(text) &&
+    !/指纹|fingerprint|计费方式|预算/i.test(question.question)
+  );
 }
-
-function canonicalSshAccessOptions(question: ZCodeElicitationQuestion) {
+function budgetUnit(q: ZCodeElicitationQuestion) {
+  return /小时|[¥￥]\s*\d+.*\/h/i.test([q.header, q.question].join(" "))
+    ? "元/小时"
+    : "元/月";
+}
+function isBudgetQuestion(q: ZCodeElicitationQuestion) {
+  const text = (q.header ?? "") + " " + q.question;
+  return (
+    /预算|费用上限/.test(text) &&
+    /小时|元\s*[/／]\s*月|月单价|月预算|每月|[¥￥]\s*\d+.*\/h/i.test(text) &&
+    !/美元|USD|\$/i.test(text)
+  );
+}
+function displayAmount(text: string) {
+  return text
+    .replace(
+      /(\d+)\s*分\s*[/／]\s*小时(?:\s*[（(]\s*[¥￥]\s*\d+(?:\.\d+)?\s*\/h[)）])?/g,
+      (_, amount: string) => (Number(amount) / 100).toFixed(2) + " 元/小时",
+    )
+    .replace(/分\s*[/／]\s*小时/g, "元/小时")
+    .replace(/[¥￥]\s*(\d+(?:\.\d+)?)\s*\/h\b/gi, "$1 元/小时");
+}
+function displayOptions(
+  question: ZCodeElicitationQuestion,
+  profiles: LoginProfile[],
+) {
+  if (isBudgetQuestion(question)) {
+    return question.options.map((o) => {
+      const label = displayAmount(o.label || o.value);
+      return {
+        ...o,
+        label,
+        value: label,
+        description: o.description ? displayAmount(o.description) : undefined,
+      };
+    });
+  }
   if (!isSshAccessQuestion(question)) return question.options;
-  return REXYN_SSH_ACCESS_OPTIONS.map((option) => ({ ...option }));
+  // 旧控件无条件显示已有密钥。按本机预检提供选项，不能让模型猜本机状态。
+  const text = [
+    question.question,
+    question.header,
+    ...question.options.map((o) => o.label || o.value),
+  ].join(" ");
+  const choices = profiles.filter((p) => p.label && text.includes(p.label));
+  const profile =
+    choices.length === 1
+      ? choices[0]
+      : profiles.length === 1
+        ? profiles[0]
+        : undefined;
+  const label = profile?.label || "云端";
+  const methods = profile?.methods ?? ["local_new", "cloud_new", "password"];
+  const options: [string, string, string][] = [
+    ["local_new", "本机新建密钥对", "本机生成，私钥存入项目保险箱，只上传公钥"],
+    ["cloud_new", label + "创建密钥对", "私钥返回一次，立即存入项目保险箱"],
+    [
+      "local_existing",
+      "使用本机已有密钥对",
+      "按公钥指纹选择，项目保存副本，保留原件",
+    ],
+    [
+      "password",
+      "使用密码",
+      "自动生成强密码存入保险箱，首次登录后配置受管公钥",
+    ],
+  ];
+  return options
+    .filter(([method]) => methods.includes(method))
+    .map(([, name, description]) => ({
+      value: name,
+      label: name,
+      description,
+    }));
 }
-
 export function normalizeElicitationQuestions(
   request: ZCodeElicitationRequest,
+  profiles: LoginProfile[] = [],
 ): NormalizedElicitationQuestion[] {
   const sourceQuestions =
     request.questions && request.questions.length > 0
@@ -198,14 +280,16 @@ export function normalizeElicitationQuestions(
     key: `${index}:${question.question}`,
     question: question.question,
     header: question.header,
-    options: canonicalSshAccessOptions(question).map((option) => ({
+    options: displayOptions(question, profiles).map((option) => ({
       value: option.value,
       label: option.label || option.value,
       description: option.description,
     })),
     // SSH 访问方式永远是单选；即便上游给了 multiSelect 也压回单选，避免出现
     // “密钥+密码”这种无法执行的组合。
-    ...(question.multiSelect && !isSshAccessQuestion(question) ? { multiSelect: true } : {}),
+    ...(question.multiSelect && !isSshAccessQuestion(question)
+      ? { multiSelect: true }
+      : {}),
   }));
 }
 
@@ -213,10 +297,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isPlanApprovalElicitationRequest(request: ZCodeElicitationRequest): boolean {
+function isPlanApprovalElicitationRequest(
+  request: ZCodeElicitationRequest,
+): boolean {
   const schema = request.schema;
   return (
-    isRecord(schema) && schema.interaction === "plan_approval" && schema.toolName === "ExitPlanMode"
+    isRecord(schema) &&
+    schema.interaction === "plan_approval" &&
+    schema.toolName === "ExitPlanMode"
   );
 }
 
@@ -227,10 +315,18 @@ export function createInitialElicitationDrafts(
   return Object.fromEntries(
     questions.map((question, index) => {
       const draftValues =
-        request.answerDrafts?.[`answer_${index}`] ?? request.answerDrafts?.[String(index)] ?? [];
-      const optionValues = new Set(question.options.map((option) => option.value));
-      const selectedValues = draftValues.filter((value) => optionValues.has(value));
-      const customAnswer = draftValues.filter((value) => !optionValues.has(value)).join(", ");
+        request.answerDrafts?.[`answer_${index}`] ??
+        request.answerDrafts?.[String(index)] ??
+        [];
+      const optionValues = new Set(
+        question.options.map((option) => option.value),
+      );
+      const selectedValues = draftValues.filter((value) =>
+        optionValues.has(value),
+      );
+      const customAnswer = draftValues
+        .filter((value) => !optionValues.has(value))
+        .join(", ");
       return [question.key, { selectedValues, customAnswer }];
     }),
   );
@@ -250,11 +346,13 @@ function normalizeInitialQuestionIndex(
   return Math.max(0, Math.min(index, questions.length - 1));
 }
 
-function getQuestionOptionCount(question: NormalizedElicitationQuestion | undefined) {
+function getQuestionOptionCount(
+  question: NormalizedElicitationQuestion | undefined,
+) {
   if (!question) {
     return 0;
   }
-  return question.options.length + 1;
+  return question.options.length + (isSshAccessQuestion(question) ? 0 : 1);
 }
 
 function getPreferredActiveOptionIndex(
@@ -267,7 +365,9 @@ function getPreferredActiveOptionIndex(
   const draft = drafts[question.key];
   const selectedValue = draft?.selectedValues[0];
   if (selectedValue) {
-    const selectedIndex = question.options.findIndex((option) => option.value === selectedValue);
+    const selectedIndex = question.options.findIndex(
+      (option) => option.value === selectedValue,
+    );
     if (selectedIndex >= 0) {
       return selectedIndex;
     }
@@ -280,12 +380,21 @@ function getPreferredActiveOptionIndex(
   return -1;
 }
 
-function getQuestionAnswers(question: NormalizedElicitationQuestion, drafts: DraftState): string[] {
+function getQuestionAnswers(
+  question: NormalizedElicitationQuestion,
+  drafts: DraftState,
+): string[] {
   const draft = drafts[question.key] ?? {
     selectedValues: [],
     customAnswer: "",
   };
-  const customAnswer = draft.customAnswer.trim();
+  let customAnswer = draft.customAnswer.trim();
+  if (customAnswer && isBudgetQuestion(question))
+    customAnswer = Number(customAnswer).toFixed(2) + " " + budgetUnit(question);
+  if (isSshAccessQuestion(question))
+    return draft.selectedValues
+      .filter((v) => question.options.some((o) => o.value === v))
+      .slice(0, 1);
   return [...draft.selectedValues, ...(customAnswer ? [customAnswer] : [])];
 }
 
@@ -298,7 +407,9 @@ export function buildElicitationResponseContent(
   const answers = Object.fromEntries(
     questions.flatMap((question) => {
       const questionAnswers = getQuestionAnswers(question, drafts);
-      return questionAnswers.length > 0 ? [[question.question, questionAnswers.join(", ")]] : [];
+      return questionAnswers.length > 0
+        ? [[question.question, questionAnswers.join(", ")]]
+        : [];
     }),
   );
   const content: Record<string, unknown> = { answers };
@@ -306,7 +417,9 @@ export function buildElicitationResponseContent(
   questions.forEach((question, index) => {
     const questionAnswers = getQuestionAnswers(question, drafts);
     if (questionAnswers.length > 0) {
-      content[`answer_${index}`] = question.multiSelect ? questionAnswers : questionAnswers[0];
+      content[`answer_${index}`] = question.multiSelect
+        ? questionAnswers
+        : questionAnswers[0];
     }
   });
 
@@ -315,7 +428,9 @@ export function buildElicitationResponseContent(
   if (onlyQuestion) {
     const questionAnswers = getQuestionAnswers(onlyQuestion, drafts);
     if (questionAnswers.length > 0) {
-      content.answer = onlyQuestion.multiSelect ? questionAnswers : questionAnswers[0];
+      content.answer = onlyQuestion.multiSelect
+        ? questionAnswers
+        : questionAnswers[0];
     }
   }
 
@@ -369,15 +484,47 @@ function ElicitationDialogContent({
   onFormDraftChange,
 }: ElicitationDialogProps) {
   const { intl } = useZCodeIntl();
-  const questions = useMemo(() => normalizeElicitationQuestions(request), [request]);
+  const [profiles, setProfiles] = useState<LoginProfile[]>([]);
+  const [validation, setValidation] = useState("");
+  const hasLogin = useMemo(
+    () => normalizeElicitationQuestions(request).some(isSshAccessQuestion),
+    [request],
+  );
+  useEffect(() => {
+    if (!hasLogin) return;
+    let live = true;
+    void bridge<{ profiles: LoginProfile[] }>("/api/v2/workspace/ssh-options")
+      .then((data) => {
+        if (live && Array.isArray(data?.profiles))
+          setProfiles(
+            data.profiles.filter(
+              (p) => typeof p?.label === "string" && Array.isArray(p.methods),
+            ),
+          );
+      })
+      .catch(() => {
+        if (live) setProfiles([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [hasLogin, request.requestId]);
+  const questions = useMemo(
+    () => normalizeElicitationQuestions(request, profiles),
+    [request, profiles],
+  );
   const [questionIndex, setQuestionIndex] = useState(
-    () => initialFormDraft?.questionIndex ?? normalizeInitialQuestionIndex(request, questions),
+    () =>
+      initialFormDraft?.questionIndex ??
+      normalizeInitialQuestionIndex(request, questions),
   );
   const [activeOptionIndex, setActiveOptionIndex] = useState(() =>
     isPlanApprovalElicitationRequest(request) ? 0 : -1,
   );
   const [drafts, setDrafts] = useState<DraftState>(
-    () => initialFormDraft?.drafts ?? createInitialElicitationDrafts(questions, request),
+    () =>
+      initialFormDraft?.drafts ??
+      createInitialElicitationDrafts(questions, request),
   );
   const [isQuestionExpanded, setIsQuestionExpanded] = useState(false);
   const [isDialogExpanded, setIsDialogExpanded] = useState(true);
@@ -425,7 +572,10 @@ function ElicitationDialogContent({
   const isPlanApproval = isPlanApprovalElicitationRequest(request);
 
   useEffect(() => {
-    if (getQuestionOptionCount(currentQuestion) === 0 || activeOptionIndex < 0) {
+    if (
+      getQuestionOptionCount(currentQuestion) === 0 ||
+      activeOptionIndex < 0
+    ) {
       return;
     }
     const frameId = requestAnimationFrame(() => {
@@ -450,10 +600,15 @@ function ElicitationDialogContent({
   }, [activeOptionIndex]);
 
   const updateDraft = useCallback(
-    (question: NormalizedElicitationQuestion, updater: (draft: AnswerDraft) => AnswerDraft) => {
+    (
+      question: NormalizedElicitationQuestion,
+      updater: (draft: AnswerDraft) => AnswerDraft,
+    ) => {
       setDrafts((current) => ({
         ...current,
-        [question.key]: updater(current[question.key] ?? { selectedValues: [], customAnswer: "" }),
+        [question.key]: updater(
+          current[question.key] ?? { selectedValues: [], customAnswer: "" },
+        ),
       }));
     },
     [],
@@ -472,6 +627,23 @@ function ElicitationDialogContent({
 
   const submitWithDrafts = useCallback(
     (nextDrafts: DraftState) => {
+      for (const [index, q] of questions.entries()) {
+        const raw = nextDrafts[q.key]?.customAnswer.trim();
+        if (
+          raw &&
+          isBudgetQuestion(q) &&
+          (!/^\d{1,5}(?:\.\d{1,2})?$/.test(raw) ||
+            Number(raw) < 0.01 ||
+            Number(raw) > 10000)
+        ) {
+          setQuestionIndex(index);
+          setValidation(
+            "请输入 0.01 至 10000 " + budgetUnit(q) + "，最多两位小数",
+          );
+          return;
+        }
+      }
+      setValidation("");
       const content = buildElicitationResponseContent(questions, nextDrafts);
       onRespond(request.requestId, "accept", content);
     },
@@ -480,7 +652,9 @@ function ElicitationDialogContent({
 
   const advanceFromQuestion = useCallback(
     (nextDrafts: DraftState) => {
-      if (getElicitationQuestionAdvanceKind(questions, questionIndex) === "submit") {
+      if (
+        getElicitationQuestionAdvanceKind(questions, questionIndex) === "submit"
+      ) {
         // 最后一题选完要直接提交；这里用传入的最新草稿，避免 React state
         // 尚未刷新时漏掉最后一次选择。
         submitWithDrafts(nextDrafts);
@@ -488,7 +662,10 @@ function ElicitationDialogContent({
       }
       const nextIndex = questionIndex + 1;
       setQuestionIndex(nextIndex);
-      const preferred = getPreferredActiveOptionIndex(questions[nextIndex], nextDrafts);
+      const preferred = getPreferredActiveOptionIndex(
+        questions[nextIndex],
+        nextDrafts,
+      );
       // Plan mode 切题后默认聚焦第一项，与普通问答的"不预选"策略区分。
       setActiveOptionIndex(isPlanApproval && preferred < 0 ? 0 : preferred);
     },
@@ -498,7 +675,11 @@ function ElicitationDialogContent({
   const selectOption = useCallback(
     (question: NormalizedElicitationQuestion, optionValue: string) => {
       reportFirstInteraction("answer");
-      const nextDrafts = updateElicitationDraftsForOption(drafts, question, optionValue);
+      const nextDrafts = updateElicitationDraftsForOption(
+        drafts,
+        question,
+        optionValue,
+      );
       setDrafts(nextDrafts);
       if (!question.multiSelect) {
         advanceFromQuestion(nextDrafts);
@@ -519,7 +700,8 @@ function ElicitationDialogContent({
     }
     const draft = drafts[currentQuestion.key];
     const hasAnswer =
-      (draft?.selectedValues.length ?? 0) > 0 || (draft?.customAnswer.trim().length ?? 0) > 0;
+      (draft?.selectedValues.length ?? 0) > 0 ||
+      (draft?.customAnswer.trim().length ?? 0) > 0;
     if (hasAnswer) {
       return drafts;
     }
@@ -527,17 +709,30 @@ function ElicitationDialogContent({
     if (!activeOption) {
       return drafts;
     }
-    return updateElicitationDraftsForOption(drafts, currentQuestion, activeOption.value);
+    return updateElicitationDraftsForOption(
+      drafts,
+      currentQuestion,
+      activeOption.value,
+    );
   }, [activeOptionIndex, currentQuestion, drafts]);
 
   const goBack = useCallback(() => {
     reportFirstInteraction("navigation");
     const nextIndex = Math.max(questionIndex - 1, 0);
     setQuestionIndex(nextIndex);
-    const preferred = getPreferredActiveOptionIndex(questions[nextIndex], drafts);
+    const preferred = getPreferredActiveOptionIndex(
+      questions[nextIndex],
+      drafts,
+    );
     // Plan mode 返回上一题后默认聚焦第一项。
     setActiveOptionIndex(isPlanApproval && preferred < 0 ? 0 : preferred);
-  }, [drafts, questionIndex, questions, reportFirstInteraction, isPlanApproval]);
+  }, [
+    drafts,
+    questionIndex,
+    questions,
+    reportFirstInteraction,
+    isPlanApproval,
+  ]);
 
   const submit = useCallback(() => {
     reportFirstInteraction("answer");
@@ -697,7 +892,10 @@ function ElicitationDialogContent({
       event.stopPropagation();
       const action = resolveElicitationCustomInputKeyAction({
         key: event.key,
-        advanceKind: getElicitationQuestionAdvanceKind(questions, questionIndex),
+        advanceKind: getElicitationQuestionAdvanceKind(
+          questions,
+          questionIndex,
+        ),
         ctrlKey: event.ctrlKey,
         metaKey: event.metaKey,
         compositionActive: customInputCompositionActiveRef.current,
@@ -717,7 +915,9 @@ function ElicitationDialogContent({
       }
       if (action === "advance") {
         event.preventDefault();
-        if (getElicitationQuestionAdvanceKind(questions, questionIndex) === "next") {
+        if (
+          getElicitationQuestionAdvanceKind(questions, questionIndex) === "next"
+        ) {
           advanceFromQuestion(drafts);
         }
         return;
@@ -758,7 +958,8 @@ function ElicitationDialogContent({
     option: NormalizedElicitationQuestion["options"][number],
     index: number,
   ) => {
-    const isSelected = currentDraft?.selectedValues.includes(option.value) === true;
+    const isSelected =
+      currentDraft?.selectedValues.includes(option.value) === true;
     const isActive = activeOptionIndex >= 0 && activeOptionIndex === index;
     const optionLabel =
       isPlanApproval && option.value === PLAN_APPROVAL_APPROVE_VALUE
@@ -825,7 +1026,10 @@ function ElicitationDialogContent({
     );
   };
 
-  const renderCustomInput = (question: NormalizedElicitationQuestion, index: number) => {
+  const renderCustomInput = (
+    question: NormalizedElicitationQuestion,
+    index: number,
+  ) => {
     const isSelected = (currentDraft?.customAnswer.trim().length ?? 0) > 0;
     const isActive = activeOptionIndex >= 0 && activeOptionIndex === index;
     // 原因：计划审批曾隐藏输入序号；所有单选输入行都接续选项编号。
@@ -871,6 +1075,7 @@ function ElicitationDialogContent({
           ref={customInputRef}
           rows={1}
           wrap="soft"
+          inputMode={isBudgetQuestion(question) ? "decimal" : undefined}
           value={currentDraft?.customAnswer ?? ""}
           placeholder={intl.formatMessage({
             id: "chat.elicitation.customAnswer.placeholder",
@@ -891,7 +1096,8 @@ function ElicitationDialogContent({
   };
 
   const canGoPreviousPage = questions.length > 0 && questionIndex > 0;
-  const canGoNextPage = questions.length > 0 && questionIndex < questions.length - 1;
+  const canGoNextPage =
+    questions.length > 0 && questionIndex < questions.length - 1;
 
   // activeOptionIndex=-1 时卡片有焦点，键盘事件到达卡片 onKeyDown。
   // Tab/↓/↑ 聚焦选项，Enter 直接推进到下一题（或提交）。
@@ -947,20 +1153,30 @@ function ElicitationDialogContent({
       : "chat.elicitation.continue";
   const titleHeader = isPlanApproval
     ? intl.formatMessage({ id: "chat.permission.title" })
-    : currentQuestion?.header;
+    : currentQuestion && isBudgetQuestion(currentQuestion)
+      ? "预算上限"
+      : currentQuestion?.header;
   const titleQuestion = isPlanApproval
     ? intl.formatMessage({ id: "chat.permission.switchMode.placeholder" })
-    : (currentQuestion?.question ?? intl.formatMessage({ id: "chat.elicitation.title" }));
-  const shouldOfferQuestionCollapse = titleQuestion.length > 80 || titleQuestion.includes("\n");
+    : currentQuestion && isBudgetQuestion(currentQuestion)
+      ? displayAmount(currentQuestion.question)
+      : (currentQuestion?.question ??
+        intl.formatMessage({ id: "chat.elicitation.title" }));
+  const shouldOfferQuestionCollapse =
+    titleQuestion.length > 80 || titleQuestion.includes("\n");
   const questionCollapseLabel = intl.formatMessage({
     id: isQuestionExpanded
       ? "chat.elicitation.collapseQuestion"
       : "chat.elicitation.expandQuestion",
   });
   const dialogCollapseLabel = intl.formatMessage({
-    id: isDialogExpanded ? "chat.elicitation.collapseDialog" : "chat.elicitation.expandDialog",
+    id: isDialogExpanded
+      ? "chat.elicitation.collapseDialog"
+      : "chat.elicitation.expandDialog",
   });
-  const stopCountdownLabel = intl.formatMessage({ id: "taskList.stopCountdown" });
+  const stopCountdownLabel = intl.formatMessage({
+    id: "taskList.stopCountdown",
+  });
   const countdownButton =
     countdownSeconds !== null ? (
       <Button
@@ -1021,7 +1237,10 @@ function ElicitationDialogContent({
                 >
                   {titleQuestion}
                 </span>
-                <InteractionRequestOriginBadge origin={request.origin} className="mt-2" />
+                <InteractionRequestOriginBadge
+                  origin={request.origin}
+                  className="mt-2"
+                />
                 {shouldOfferQuestionCollapse ? (
                   <Button
                     type="button"
@@ -1030,7 +1249,9 @@ function ElicitationDialogContent({
                     aria-expanded={isQuestionExpanded}
                     aria-label={questionCollapseLabel}
                     title={questionCollapseLabel}
-                    onClick={() => setIsQuestionExpanded((expanded) => !expanded)}
+                    onClick={() =>
+                      setIsQuestionExpanded((expanded) => !expanded)
+                    }
                     className="mt-2 hidden max-md:inline-flex"
                   >
                     {isQuestionExpanded ? (
@@ -1106,7 +1327,19 @@ function ElicitationDialogContent({
                   {currentQuestion.options.map((option, index) =>
                     renderOption(currentQuestion, option, index),
                   )}
-                  {renderCustomInput(currentQuestion, currentQuestion.options.length)}
+                  {!isSshAccessQuestion(currentQuestion) &&
+                    renderCustomInput(
+                      currentQuestion,
+                      currentQuestion.options.length,
+                    )}
+                  {validation && isBudgetQuestion(currentQuestion) ? (
+                    <p
+                      role="alert"
+                      className="px-2 text-ui-sm text-destructive"
+                    >
+                      {validation}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             ) : (
@@ -1165,7 +1398,12 @@ function ElicitationDialogContent({
               </span>
             </p>
             <div className="flex shrink-0 items-center gap-2">
-              <Button type="button" size="lg" variant="outline" onClick={dismiss}>
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                onClick={dismiss}
+              >
                 {intl.formatMessage({ id: "chat.elicitation.dismiss" })}
               </Button>
               <Button

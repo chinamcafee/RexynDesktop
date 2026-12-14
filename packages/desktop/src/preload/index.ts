@@ -286,6 +286,8 @@ window.addEventListener("DOMContentLoaded", updateRendererProcessTitle, {
  */
 /** 与 main/rexynConsoleExecutor.ts 的 RexynConsoleOpenPayload 保持同形（preload 与 main 分开打包，不能直接 import）。 */
 interface RexynConsoleOpenPayload {
+  session_id?: string;
+  expires_at?: string;
   task_id: string;
   vendor_id: string;
   url: string;
@@ -310,8 +312,8 @@ contextBridge.exposeInMainWorld("rexyn", {
     ipcRenderer.on("rexyn:console:open", listener);
     return () => ipcRenderer.removeListener("rexyn:console:open", listener);
   },
-  drainConsoleOpens: (): Promise<RexynConsoleOpenPayload[]> =>
-    ipcRenderer.invoke("rexyn:console:drain"),
+  drainConsoleOpens: (localSession?: string): Promise<RexynConsoleOpenPayload[]> =>
+    ipcRenderer.invoke("rexyn:console:drain", localSession),
   /** 设置页：哪些预装技能被用户移除了。 */
   getPrepackagedSkillsStatus: (): Promise<{ installed: string[]; removed: string[] }> =>
     ipcRenderer.invoke("rexyn:prepackaged-skills:status"),

@@ -133,6 +133,8 @@ export type ReviewOutcome =
   | "subject_unverified"
   | "control_unavailable"
   | "outcome_unknown"
+  | "panel_unavailable"
+  | "window_inactive"
   | "operator_required";
 export interface ReviewReport {
   result: ReviewOutcome;

@@ -234,7 +234,7 @@ function DeliveryBody({
   const request = (mode: Phase | "all") => {
     if (mode === "install" || mode === "all") {
       onAsk?.(
-        `当前环境 ${environmentId}，先用 rexyn_delivery_preflight 核对现状，通过 rexyn_delivery_start 提交 kkRepo 受管交付，mode=${mode}。先核对现有任务、工作台归属和回执，已有目标不再采购。只询问必要缺项。按原任务 rexyn_delivery_status 核对终态，不另行购买、执行脚本或手开隧道。`,
+        `当前环境 ${environmentId}，先用 rexyn_delivery_preflight 核对现状，通过 rexyn_delivery_start 提交 kkRepo 受管交付，mode=${mode}。先核对现有任务、工作台归属和回执，已有目标不再采购。新购第一题询问按量付费或包年包月。按量以元/小时询问预算，包年包月先选购买时长再按元/月询问上限。前期必须单选 SSH 登录方式，按预检提供本机新建、云端新建、本机已有（有候选时）和密码。按原任务 rexyn_delivery_status 核对终态，不另行购买、执行脚本或手开隧道。`,
       );
       return;
     }
