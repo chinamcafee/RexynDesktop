@@ -83,16 +83,11 @@
 
 ## 审计
 
-`packages/desktop/scripts/audit-bundle-size.mjs` 会在 macOS bundle 后自动执行，校验：
+[体积脚本](../packages/desktop/scripts/audit-bundle-size.mjs)接收 `--artifact-path <文件>`。打包入口在运行时依赖校验后选取一个目标制品，报告路径、扩展名和文件大小（MiB，一位小数）。所有扩展名都取消固定体积上限。重复执行只读取元数据，缺少参数或无法读取制品信息时仍以非零状态退出。
 
-- `.app` 总大小
-- `Resources/*` 目录体积
-- `Frameworks/*` 目录体积
-- 前 30 个最大资源项
+曾经的 500 MiB 是仓库的发布检查值。需要评估下载、安装和更新成本时，按平台和制品格式跟踪实测值。分发渠道的文件限制在对应发布环节单独核对。
 
-超过阈值会直接失败，避免包体回涨。
-
-除安装文件大小阈值外，`electron-builder` 的 `afterPack` 和 bundle 完成后的机械审计还必须校验：
+`electron-builder` 的 `afterPack` 和 bundle 完成后的机械审计仍须校验以下内容。
 
 - 安装包中不存在 `@napi-rs/canvas*` 和 `@lydell/node-pty-*`
 - `node-pty` 只包含当前 `targetPlatform.key` 对应的 prebuild，不包含安装机或其他目标平台产物

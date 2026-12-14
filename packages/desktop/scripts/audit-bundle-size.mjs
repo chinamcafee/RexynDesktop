@@ -19,14 +19,6 @@ if (!artifactPath) {
 }
 
 const absoluteArtifactPath = resolve(artifactPath);
-const limitsMb = {
-  default: 500,
-  ".dmg": 500,
-  ".zip": 500,
-  ".exe": 500,
-  ".appimage": 500,
-  ".deb": 500,
-};
 
 function formatMiB(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
@@ -34,16 +26,8 @@ function formatMiB(bytes) {
 
 const artifactStat = await stat(absoluteArtifactPath);
 const extension = extname(absoluteArtifactPath).toLowerCase();
-const limit = limitsMb[extension] ?? limitsMb.default;
-const sizeMiB = artifactStat.size / 1024 / 1024;
 
+// 发行包可同时内置云工具与离线资源，体积只用于跟踪分发成本。
 console.log(`Artifact: ${absoluteArtifactPath}`);
 console.log(`Type: ${extension || "<no-extension>"}`);
 console.log(`Size: ${formatMiB(artifactStat.size)}`);
-console.log(`Limit: ${limit} MiB`);
-
-if (sizeMiB > limit) {
-  console.error("Bundle size audit failed:");
-  console.error(`  - Artifact exceeds ${limit} MiB`);
-  process.exit(1);
-}

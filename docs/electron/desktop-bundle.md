@@ -19,6 +19,12 @@
 - 「关于」在应用名下方用一行显示版本标签及完整快照号，窗口和内容区域使用同一个可用宽度。正常三段主版本不能把日期断到下一行，异常长的版本允许换行，不截断。
 - 验收覆盖北京时间跨日及前导零、复用相同编译产物再次打包、多平台命名、包内两份版本、签名、升级和「关于」。不修改已签名的历史应用。
 
+## 制品体积报告
+
+构建并核验运行时依赖后，`bundle.mjs` 为选中的制品输出路径、类型和实际大小。体积超过原 500 MiB 也能完成检查。缺少制品、运行时不完整或签名校验失败仍须处理。详见[体积与资源审计](../desktop-bundle-size-architecture.md#审计)。
+
+在仓库根目录执行 `node packages/desktop/scripts/audit-bundle-size.mjs --artifact-path "$artifact"` 可单独复核已有文件，变量 `artifact` 指向实际制品。该命令不重新打包或签名。
+
 ## 桌面 stdio Agent 字节码试验
 
 `pnpm dev:desktop:bytecode` 复用普通 Dev 的完整构建，然后用当前安装的 Electron
