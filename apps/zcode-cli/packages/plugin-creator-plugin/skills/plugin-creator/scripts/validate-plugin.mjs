@@ -82,7 +82,7 @@ export async function validatePlugin(path, cli = "zcode") {
     child.once("error", reject);
     child.once("close", (exitCode) => accept(exitCode ?? 1));
   });
-  if (code !== 0) throw new Error(`ZCode plugin validation failed (${code})`);
+  if (code !== 0) throw new Error(`RexynDesktop plugin validation failed (${code})`);
 }
 async function main() {
   const { values, positionals } = parseArgs({

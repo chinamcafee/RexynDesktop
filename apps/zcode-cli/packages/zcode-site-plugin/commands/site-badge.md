@@ -1,5 +1,5 @@
 ---
-description: Hide or show the ZCode badge on the linked ZCode Sites site.
+description: Hide or show the RexynDesktop badge on the linked RexynDesktop Sites site.
 argument-hint: "hide | show"
 skills: site-deploy
 ---

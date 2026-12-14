@@ -48,7 +48,7 @@ function loadEndpoint(env) {
     throw new CliError(
       "UNAUTHENTICATED",
       "Sites credentials are not available",
-      "Run zcode-site from a session that provides Sites credentials (in ZCode, the Sites plugin must be enabled); ask the user to sign in again or start a new session, then retry.",
+      "Run zcode-site from a session that provides Sites credentials (in RexynDesktop, the Sites plugin must be enabled); ask the user to sign in again or start a new session, then retry.",
       2,
     );
   }
@@ -121,14 +121,14 @@ function createClient(endpoint, fetchImpl) {
       throw new CliError(
         "NETWORK_ERROR",
         `Cannot reach the Sites API: ${err.message}`,
-        "Check the network connection to ZCode and retry.",
+        "Check the network connection to RexynDesktop and retry.",
         4,
       );
     }
     if (res.headers.get(ENDPOINT_ERROR_HEADER) === "network") {
       throw new CliError(
         "NETWORK_ERROR",
-        "ZCode cannot reach the Sites API",
+        "RexynDesktop cannot reach the Sites API",
         "Check the network connection and retry.",
         4,
       );
@@ -584,7 +584,7 @@ async function deleteCommand(ctx) {
   return { siteId: id, deleted: true, unlinked };
 }
 
-const HELP = `zcode-site: deploy and manage ZCode Sites. Run it from the project root.
+const HELP = `zcode-site: deploy and manage RexynDesktop Sites. Run it from the project root.
 
 Output
   stdout: JSON, one object per line. deploy prints progress events first; the last line is the result.
@@ -657,7 +657,7 @@ Site commands
           live version was rejected by content review gets 3612. Result: as status.
   rename [--site <id>] <name>   change the display name only; 3611 if it fails content review.
           Result: as status.
-  badge hide|show [--site <id>]   hide or show the "ZCode" badge on the site. Only paid plans can
+  badge hide|show [--site <id>]   hide or show the "RexynDesktop" badge on the site. Only paid plans can
           hide it (usage.badgeRemovable); free plans get 3608. badgeHidden is the user's choice,
           badgeVisible whether the badge actually shows. Result: as status.
   instance single|multi [--site <id>]   single (default): all requests go to one instance, so

@@ -113,6 +113,17 @@ for (const update of [
   assert(result.includes("# User ZCode\nkeep-me/"), "must preserve existing custom section");
 }
 const cli = "apps/zcode-cli/packages/";
+for (const pkg of await readdir(cli)) {
+  const commands = join(cli, pkg, "commands");
+  const files = await readdir(commands).catch((e) => {
+    if (e.code !== "ENOENT") throw e;
+    return [];
+  });
+  for (const file of files.filter((name) => name.endsWith(".md"))) {
+    const contents = await read(join(commands, file));
+    check(pkg + " command " + file, contents.match(/^description:\s*(.*)$/mu)?.[1] ?? "");
+  }
+}
 const localeRoot = "packages/ui/src/i18n/locales/";
 const locales = (await readdir(localeRoot)).filter((file) => file.endsWith(".ts"));
 for (const file of locales) {
@@ -191,6 +202,7 @@ if (process.argv[2]) {
   const packages = join(resources, "glm/packages");
   let pluginCount = 0;
   let skillCount = 0;
+  let commandCount = 0;
   for (const dir of await readdir(packages)) {
     const base = join(packages, dir);
     const file = await read(join(base, ".zcode-plugin/plugin.json")).catch((e) => {
@@ -206,6 +218,17 @@ if (process.argv[2]) {
           resolvePluginAttribution(plugin.marketplace, entry.author.name).text,
         );
     }
+    const commands = await readdir(join(base, "commands"), { withFileTypes: true }).catch((e) => {
+      if (e.code !== "ENOENT") throw e;
+      return [];
+    });
+    for (const command of commands) {
+      if (!command.isFile() || !command.name.endsWith(".md")) continue;
+      commandCount++;
+      const content = await read(join(base, "commands", command.name));
+      const description = content.match(/^description:\s*(.*)$/mu)?.[1] ?? "";
+      check(dir + " command: " + command.name, description);
+    }
     const skills = await readdir(join(base, "skills"), { withFileTypes: true }).catch((e) => {
       if (e.code !== "ENOENT") throw e;
       return [];
@@ -220,8 +243,8 @@ if (process.argv[2]) {
       check(dir + " skill", doc.match(/^description:\s*(.*)$/mu)?.[1] ?? "");
     }
   }
-  assert(pluginCount > 0 && skillCount > 0);
+  assert(pluginCount > 0 && skillCount > 0 && commandCount > 0);
   assert.equal(findings.size, 0, "unbranded bundle text: " + [...findings].join(", "));
-  console.log("Bundled manifests", pluginCount, "skills", skillCount);
+  console.log("Bundled manifests", pluginCount, "skills", skillCount, "commands", commandCount);
   console.log("Packaged display copy OK, retained product, plugin and workspace identities");
 }

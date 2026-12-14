@@ -1,5 +1,5 @@
 ---
-description: Show visit analytics of a ZCode Sites site.
+description: Show visit analytics of a RexynDesktop Sites site.
 argument-hint: "[site id] [24h|7d|30d]"
 skills: site-deploy
 ---

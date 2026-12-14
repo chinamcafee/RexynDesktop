@@ -10,7 +10,12 @@ import type {
   ZCodePluginComponentKind,
   ZCodePluginsDescribeResult,
 } from "@zcode/shared";
-import { isPluginCommand, isUserCommand, ZCODE_COMMAND_AGENT_SOURCE } from "@zcode/shared";
+import {
+  formatOfficialPluginCopy,
+  isPluginCommand,
+  isUserCommand,
+  ZCODE_COMMAND_AGENT_SOURCE,
+} from "@zcode/shared";
 import type { PluginComponentDisplayGroup } from "@/settings/PluginComponentGroups.js";
 
 export interface ResourceGroups<TLocal, TPlugin> {
@@ -33,6 +38,7 @@ const COMPONENT_KIND_ORDER: ZCodePluginComponentKind[] = [
  */
 export function describeResultToDisplayGroups(
   result: ZCodePluginsDescribeResult,
+  marketplace?: string,
 ): PluginComponentDisplayGroup[] {
   const byKind = new Map<ZCodePluginComponentKind, PluginComponentDisplayGroup>();
   for (const group of result.components) {
@@ -42,7 +48,8 @@ export function describeResultToDisplayGroups(
       count: group.items.length,
       items: group.items.map((item) => ({
         name: item.name,
-        ...(item.description ? { description: item.description } : {}),
+        // 目录和安装记录独立缓存，旧命令的说明可能仍带上游品牌。命令名必须原样保留。
+        ...(item.description ? { description: formatOfficialPluginCopy(marketplace, item.description) } : {}),
       })),
     });
   }
@@ -71,7 +78,7 @@ export function buildInstalledPluginDisplayGroups(
       count: group.items.length,
       items: group.items.map((item) => ({
         name: item.name,
-        ...(item.description ? { description: item.description } : {}),
+        ...(item.description ? { description: formatOfficialPluginCopy(plugin.marketplace, item.description) } : {}),
       })),
     });
   }

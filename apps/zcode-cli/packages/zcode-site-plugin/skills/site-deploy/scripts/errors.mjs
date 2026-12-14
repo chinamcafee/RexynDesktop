@@ -58,10 +58,10 @@ const MESSAGES = {
     "Exclude build caches, source maps and dev dependencies from the stage, then deploy again.",
   ],
   3608: [
-    "The current plan cannot hide the ZCode badge",
+    "The current plan cannot hide the RexynDesktop badge",
     "Free plans always show the badge; tell the user to upgrade to a paid plan, then run `zcode-site badge hide` again.",
   ],
-  3609: ["This ZCode version is too old for Sites", "Ask the user to update ZCode."],
+  3609: ["This RexynDesktop version is too old for Sites", "Ask the user to update RexynDesktop."],
   3610: [
     "Another deployment is in progress",
     "Wait for it to finish (`zcode-site status --site <siteId>`), then retry.",

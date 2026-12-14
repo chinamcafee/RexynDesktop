@@ -1,5 +1,5 @@
 ---
-description: Deploy this project to ZCode Sites, or redeploy the linked site.
+description: Deploy this project to RexynDesktop Sites, or redeploy the linked site.
 argument-hint: "[site id or notes]"
 skills: site-deploy
 ---

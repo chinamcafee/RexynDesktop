@@ -132,7 +132,7 @@ export function PluginStoreDetailView({
   const componentGroups: PluginComponentDisplayGroup[] = item.info
     ? buildInstalledPluginDisplayGroups(item.info)
     : describeEntry?.status === "loaded" && describeEntry.data
-      ? describeResultToDisplayGroups(describeEntry.data)
+      ? describeResultToDisplayGroups(describeEntry.data, item.marketplace)
       : [];
   const orderedGroups = SECTION_ORDER.map((kind) =>
     componentGroups.find((group) => group.kind === kind),
