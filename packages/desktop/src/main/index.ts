@@ -141,7 +141,11 @@ import {
   registerRexynDebugLogIpc,
 } from "./rexynBridgeIpc.js";
 import { RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
-import { drainPendingConsoleOpens, startRexynConsoleExecutor } from "./rexynConsoleExecutor.js";
+import {
+  drainPendingConsoleOpens,
+  startRexynConsoleExecutor,
+  stopRexynConsoleExecutor,
+} from "./rexynConsoleExecutor.js";
 import { installPrepackagedSkills, resolvePrepackagedSkillsRoot } from "./prepackagedSkills.js";
 import { createRendererActionTraceRollout } from "./rendererActionTraceRollout.js";
 import {
@@ -790,6 +794,7 @@ const forceQuitRef = { current: false };
 const explicitQuitRef = { current: false };
 let appQuitPreparationInFlight: Promise<void> | null = null;
 let hasPreparedAppQuit = false;
+let disposeRexynDelivery: (() => void) | undefined;
 const windowWorkspaceMap = new Map<number, Set<string>>();
 const windowTaskRealtimeHostIdMap = new Map<number, string>();
 const windowUnreadCountMap = new Map<number, number>();
@@ -1415,6 +1420,11 @@ async function prepareAppQuit(reason: string, kind: AppShutdownKind = "normal"):
   }
 
   markForceQuit(reason);
+  // before-quit 会通知所有监听器，即使用户已点取消。仅在确认后的统一退出流程中
+  // 停止控制台和 Bridge，否则仍显示的会话将无法继续建项或收取开页通知。
+  const stopDelivery = disposeRexynDelivery;
+  disposeRexynDelivery = undefined;
+  stopDelivery?.();
   windowsCuaOperationIndicator.dispose();
   browserScreenshotSurfaceCoordinator.dispose();
   // Bug 根因：资源样本改为 5 分钟窗口后，退出仍直接 stop 会清空未满窗口的数据。
@@ -2684,7 +2694,10 @@ app.whenReady().then(async () => {
   } catch (error) {
     logger.warn("[debug-log] IPC 注册失败，已跳过", error);
   }
-  app.once("before-quit", () => bridgeSupervisor.dispose());
+  disposeRexynDelivery = () => {
+    stopRexynConsoleExecutor();
+    bridgeSupervisor.dispose();
+  };
   void bridgeSupervisor
     .start()
     .then((status) => logger.info("[rexyn-bridge] supervisor ready", status))

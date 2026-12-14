@@ -97,7 +97,7 @@ function waitForCuaApplicationReturn({
       app.removeListener("browser-window-blur", onBlur);
       app.removeListener("browser-window-focus", onFocus);
       app.removeListener("activate", onFocus);
-      app.removeListener("before-quit", onQuit);
+      app.removeListener("will-quit", onQuit);
       signal.removeEventListener("abort", onAbort);
     };
     const finish = (error?: unknown) => {
@@ -204,7 +204,8 @@ function waitForCuaApplicationReturn({
     app.on("browser-window-blur", onBlur);
     app.on("browser-window-focus", onFocus);
     app.on("activate", onFocus);
-    app.on("before-quit", onQuit);
+    // 请求退出仍可能被取消。原窗口销毁由 signal 处理，只有实际退出才终止本次等待。
+    app.on("will-quit", onQuit);
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) {
       onAbort();

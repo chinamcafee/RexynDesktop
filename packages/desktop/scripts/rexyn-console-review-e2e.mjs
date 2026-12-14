@@ -198,6 +198,9 @@ app.whenReady().then(async()=>{
     status:()=>({mode:"managed",running:true,pid:process.pid}),
     sign:(method,path,raw)=>{const proof=signAccessRequest(signingKey,method,path,raw);marks.set(proof,[method,path,raw].join("|"));return proof;}
  }});
+ // 用户点取消后不能丢掉会话绑定。此处只回放已取消的事件，原生对话框由签名包场景验证。
+ const cancelled={defaultPrevented:true,preventDefault(){}};
+ app.emit("before-quit",cancelled);
  const result=await Promise.race([complete.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error("signed report timeout "+paths)),15000))]);
  assert.deepEqual(paths,fixture===win?["claim","begin","report"]:["claim","report"]);
  assert.deepEqual(opened,[ticket.id]);console.log("review signed",paths.join("/"),result,"session opens",opened.length);

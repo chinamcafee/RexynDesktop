@@ -1,10 +1,4 @@
-import {
-  BrowserWindow,
-  app,
-  net,
-  webContents,
-  type WebContents,
-} from "electron";
+import { BrowserWindow, net, webContents, type WebContents } from "electron";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import {
   resolveBridgeOrigin,
@@ -58,6 +52,7 @@ export function drainPendingConsoleOpens(
   id: number,
   session?: unknown,
 ): RexynConsoleOpenPayload[] {
+  if (stopping) return [];
   // 焦点可能仍在别的应用。只登记已验证主窗口内的本机会话，不以焦点替代会话归属。
   if (typeof session === "string" && /^[\w:@.-]{1,180}$/.test(session))
     localSessions.set(id, session);
@@ -79,13 +74,16 @@ export function drainPendingConsoleOpens(
 export function startRexynConsoleExecutor(executor: Executor): void {
   if (started) return;
   started = true;
-  app.once("before-quit", () => {
-    stopping = true;
-    pending.clear();
-    localSessions.clear();
-  });
   void pollLoop(executor);
 }
+
+// 退出确认被取消时继续使用同一执行器。仅由主进程在正式退出时调用。
+export function stopRexynConsoleExecutor(): void {
+  stopping = true;
+  pending.clear();
+  localSessions.clear();
+}
+
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -136,6 +134,7 @@ async function pollLoop(ex: Executor): Promise<void> {
             ex.supervisor,
           ),
         );
+        if (stopping) return;
         if (ticket) {
           await review(ex, ticket, status.pid);
           continue;
@@ -144,6 +143,7 @@ async function pollLoop(ex: Executor): Promise<void> {
       const row = (await bridge("/api/desktop-tasks?claim=1")) as
         | { task?: ConsoleTask }
         | undefined;
+      if (stopping) return;
       if (row?.task) {
         await runTask(ex, row.task);
         continue;
