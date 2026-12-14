@@ -194,7 +194,7 @@ export function RexynKnowledgePanel(props: {
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-foreground-subtle" />
             <Input
               className="pl-8"
-              placeholder="例如：NodePort 不通 / 镜像 404 / CAM 权限"
+              placeholder="例如：NodePort 不通 / 镜像 404 / 身份权限"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

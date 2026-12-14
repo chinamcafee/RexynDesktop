@@ -2,7 +2,7 @@ import { useEffect, type ReactElement } from "react";
 import { PencilLine, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
-import { getCloudProvider } from "@/rexyn/providers.js";
+import { getCloudProvider, useCloudProviders } from "@/rexyn/providers.js";
 import { FactSheet } from "@/rexyn/workbench/cards.js";
 
 /**
@@ -29,7 +29,8 @@ export function RexynProjectDialog({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const provider = getCloudProvider(project.provider ?? "");
+  const { providers } = useCloudProviders();
+  const provider = getCloudProvider(providers,project.provider);
 
   return (
     <div

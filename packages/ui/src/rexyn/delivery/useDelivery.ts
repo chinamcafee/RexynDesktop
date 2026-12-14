@@ -32,6 +32,15 @@ type Intent = Scope & {
   port?: number;
   image?: string;
   imageHash?: string;
+  pricing?: { currency: string; projectionHours: number };
+  execution?: string;
+  requirements?: {
+    os: string;
+    architecture: string;
+    cpu: number;
+    memoryMiB: number;
+    diskGiB: number;
+  };
   manifestHash?: string;
   storage?: {
     account: string;
@@ -56,19 +65,43 @@ type Intent = Scope & {
     hourlyLimitCents: number;
   };
 };
+export interface DeliveryProof {
+  registered?: boolean;
+  sshVerified?: boolean;
+  readerVerified?: boolean;
+  published?: boolean;
+  liveAccess?: boolean;
+  pendingWrite?: boolean;
+  requests?: number;
+  drivers?: Record<string, number>;
+}
 export interface Delivery {
+  proof?: DeliveryProof;
+  canRequestConsole?: boolean;
   job: {
     id: string;
     digest: string;
     version: number;
     state: StageState;
     intent: Intent;
+    console?: { step: string; state: string; expiresAt: string; browser: number; computer: number };
     tasks: {
       key: string;
       phase: Phase;
       state: StageState;
       code?: string;
       tries: number;
+      cloudAction?: string;
+      evidence?: {
+        driver: string;
+        action: string;
+        result: string;
+        count: number;
+        requests?: number;
+        digest?: string;
+        requestId?: string;
+      }[];
+      pendingWrite?: { action: string };
     }[];
     code?: string;
     current?: string;
@@ -82,6 +115,12 @@ export interface Delivery {
       total: number;
       checks?: string[];
       hourlyCents?: number;
+      eligible?: number;
+      compared?: number;
+      excluded?: number;
+      comparedAt?: string;
+      projectedCents?: number;
+      quoteSet?: string;
       serviceId?: string;
       entryId?: string;
       leaseId?: string;
@@ -91,6 +130,7 @@ export interface Delivery {
   };
   providerPlan?: {
     mirror?: string;
+    sshPort?: number;
     resources?: {
       Machine: string;
       Group: string;
@@ -106,6 +146,23 @@ export interface Delivery {
       trust: string;
     };
   };
+}
+export function currentReview(job: Delivery["job"] | undefined) {
+  const c = job?.console;
+  return c && c.step === job?.current && job.state === "blocked" ? c : undefined;
+}
+export function heldReview(job: Delivery["job"] | undefined) {
+  const state = currentReview(job)?.state;
+  return !!state && ["queued", "claimed", "inspecting"].includes(state);
+}
+export function pendingReconciliation(row?: Delivery) {
+  return (
+    row?.proof?.pendingWrite === true ||
+    ["purchase_unknown", "review_original_order", "cloud_readback_required"].includes(
+      row?.job.code ?? "",
+    ) ||
+    !!row?.job.tasks.some((t) => t.pendingWrite)
+  );
 }
 const endpoint = "/api/v2/access/workspace/deliveries";
 export function useDeliveryText() {
@@ -209,7 +266,8 @@ export function useDeliveryAction() {
     setBusy(true);
     setError("");
     try {
-      const result = await bridge<{ job?: Delivery["job"] }>(endpoint + path, "POST", body);
+      const url = path === "/console" ? "/api/v2/workspace/deliveries/console" : endpoint + path;
+      const result = await bridge<{ job?: Delivery["job"] }>(url, "POST", body);
       focusDelivery(review && result.job ? result.job.id : "");
     } catch (cause) {
       setError(errorText(cause));
@@ -221,6 +279,18 @@ export function useDeliveryAction() {
   return {
     busy,
     error,
+    reviewConsole: (job: Delivery["job"]) =>
+      submit(
+        "/console",
+        {
+          id: job.id,
+          version: job.version,
+          digest: job.digest,
+          projectId: job.intent.projectId,
+          environmentId: job.intent.environmentId,
+        },
+        false,
+      ),
     request: (scope: Scope, mode: Phase) =>
       submit("", { ...scope, mode, application: "kkrepo" }, true),
     decide: (job: Delivery["job"], action: "approve" | "reject" | "pause") =>

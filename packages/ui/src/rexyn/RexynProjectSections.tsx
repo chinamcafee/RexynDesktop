@@ -31,7 +31,7 @@ import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { ProjectTaskRow } from "@/project-sidebar/ProjectTaskRows.js";
 import type { ProjectSidebarProps } from "@/project-sidebar/contract.js";
 import type { ProjectTask } from "@/project-sidebar/contract.js";
-import { getCloudProvider } from "@/rexyn/providers.js";
+import { getCloudProvider, useCloudProviders } from "@/rexyn/providers.js";
 import { RexynProjectDialog } from "@/rexyn/RexynProjectDialog.js";
 import type {
   DeploymentApplication,
@@ -107,6 +107,7 @@ function DeploymentRemovalDialog({
   close: () => void;
   removed: () => void;
 }) {
+  const {providers}=useCloudProviders();
   const [target, setTarget] = useState<DeploymentTarget>();
   const [failure, setFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -207,7 +208,7 @@ function DeploymentRemovalDialog({
           <DialogTitle>删除部署项目</DialogTitle>
           <DialogDescription className="break-words">
             {project.name} · {project.environment.toUpperCase()} ·{" "}
-            {getCloudProvider(project.provider ?? "").label}
+            {getCloudProvider(providers,project.provider ?? "").label}
           </DialogDescription>
         </DialogHeader>
         {failure ? (
@@ -294,6 +295,7 @@ export function RexynProjectSections({
   onDeleted?: (project: DeploymentProject) => void;
   onReload: () => Promise<void> | void;
 }): React.ReactElement {
+  const {providers}=useCloudProviders();
   const [editProject, setEditProject] = useState<DeploymentProject | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [removeProject, setRemoveProject] = useState<DeploymentProject>();
@@ -418,7 +420,7 @@ export function RexynProjectSections({
             <div className="px-1 text-xs font-medium text-foreground">{group.name}</div>
           ) : null}
           {group.projects.map((project) => {
-            const provider = getCloudProvider(project.provider);
+            const provider = getCloudProvider(providers,project.provider);
             const resourceSummary = summarizeResources(project.resources) ||
               (project.workspaceComputeCount ? `已关联主机 × ${project.workspaceComputeCount}` : "");
             const workspaceTasks = project.workspace_path

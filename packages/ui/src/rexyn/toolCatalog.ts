@@ -24,6 +24,12 @@ export const REXYN_TOOL_CATALOG: readonly RexynToolEntry[] = [
   {name:"rexyn_access_status",group:"builtin",description:"查看访问状态"},
   {name:"rexyn_access_release",group:"builtin",description:"释放受托访问"},
   // ---- MCP：制品源与机器 ----
+  { name: "rexyn_cloud_tools", group: "mcp", description: "核验内置云工具与支持范围" },
+  { name: "rexyn_cloud_identities", group: "mcp", description: "读取已接管云身份" },
+  { name: "rexyn_cloud_identity_register", group: "mcp", description: "登记指定身份并核对角色" },
+  { name: "rexyn_cloud_discover", group: "mcp", description: "盘点可用区、机型与网络" },
+  { name: "rexyn_cloud_grant", group: "mcp", description: "在当前范围核对授权缺口" },
+  { name: "rexyn_cloud_grants_sync", group: "mcp", description: "同步实际生效的身份权限" },
   { name: "rexyn_cloud_vendors", group: "mcp", description: "查看云厂商状态、能力矩阵与下一步" },
   { name: "rexyn_cloud_save_key", group: "mcp", description: "保存 SecretId/SecretKey 并立即探活" },
   { name: "rexyn_cloud_attach_console", group: "mcp", description: "把控制台开在右侧浏览器面板，供你登录授权" },

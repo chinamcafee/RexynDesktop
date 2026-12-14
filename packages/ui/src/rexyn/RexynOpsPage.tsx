@@ -16,7 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
-import { cloudProviderStatusLabel, getCloudProvider } from "@/rexyn/providers.js";
+import { cloudProviderStatusLabel, getCloudProvider, useCloudProviders } from "@/rexyn/providers.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge } from "./bridge.js";
 import { RexynHandoffPanel } from "./RexynHandoffPanel.js";
@@ -319,7 +319,7 @@ export function RexynOpsPage({
   const [evidence, setEvidence] = useState<Evidence[]>([]);
   const [cost, setCost] = useState<CostData | null>(null);
   const [settings, setSettings] = useState<SettingsData | null>(null);
-  // 页面级快捷动作需要知道"当前在说哪朵云"：多渠道下写死腾讯云会直接错。
+  // 页面级快捷动作需要知道"当前在说哪朵云"：厂商与身份必须从当前选择获取。
   const [vendorContext, setVendorContext] = useState<CloudVendorContext | null>(null);
   // 不打开「云账号」页也知道有哪几朵云：否则快捷卡在概览页只能显示"待选择云"。
   const [vendorList, setVendorList] = useState<Array<{ id: string; name: string; status: string }>>([]);
@@ -536,10 +536,8 @@ export function RexynOpsPage({
     () => projectList.find((project) => project.id === projectId),
     [projectList, projectId],
   );
-  const selectedProvider = useMemo(
-    () => getCloudProvider(selectedProject?.provider),
-    [selectedProject],
-  );
+  const { providers } = useCloudProviders();
+  const selectedProvider = getCloudProvider(providers,selectedProject?.provider);
   const projectScoped = useCallback(
     <T extends { cluster_id: string }>(items: T[]): T[] => {
       if (!selectedProject) return items;
@@ -591,7 +589,7 @@ export function RexynOpsPage({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={selectedProvider.status !== "available"}
+                disabled={!selectedProvider.consoleUrl||selectedProvider.status==="planned"}
                 title={`打开${selectedProvider.label}控制台。${selectedProvider.note}`}
                 aria-label={`打开${selectedProvider.label}控制台`}
                 onClick={() => onOpenBrowser?.(selectedProvider.consoleUrl)}
@@ -767,7 +765,7 @@ export function RexynOpsPage({
               void vendorId;
             }}
             onAskTakeover={(prompt, vendorId) => {
-              const provider = getCloudProvider(vendorId);
+              const provider = getCloudProvider(providers,vendorId);
               startTakeover(prompt, { id: vendorId, name: provider.label });
             }}
             onOpenVendorIdentity={(vendorId, identityId) => {

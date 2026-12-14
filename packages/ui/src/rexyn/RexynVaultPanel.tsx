@@ -1624,20 +1624,9 @@ function ImportDialog(props: {
       });
       if (apply) {
         setResult(payload);
-        // 导入云密钥后立刻探活：状态直接回到 READY，不要求用户再去点一次。
-        const cloud = payload.entries.find((entry) => entry.kind.startsWith("credential.cloud."));
-        let suffix = "";
-        if (cloud) {
-          const vendor = cloud.kind.split(".")[2] || "tencent";
-          try {
-            const probe = await bridge<{ ok: boolean; error?: string }>("/api/cloud/verify", "POST", {
-              vendor_id: vendor,
-            });
-            suffix = probe.ok ? "；云账号探活通过" : `；云账号探活失败：${probe.error || "未知原因"}`;
-          } catch (cause) {
-            suffix = `；云账号探活失败：${errorText(cause)}`;
-          }
-        }
+        // 通用凭据类型无法证明账号或身份。由用户在原账号核验，不能从第一条条目猜厂商。
+        const hasCloud = payload.entries?.some((entry) => entry.kind?.startsWith("credential.cloud."));
+        const suffix = hasCloud ? "。请在「身份」中核对导入的云凭据" : "";
         props.onDone(`已导入 ${payload.applied} 条（备份在 ${payload.backupDir || "quarantine"}）${suffix}`);
       } else {
         setPlan(payload);

@@ -50,29 +50,63 @@ try {
  import "@/styles.css";
  import {createRoot} from "react-dom/client";
  import {ZCodeIntlProvider} from "@/i18n/IntlProvider";
+ import {RexynCloudPanel} from "@/rexyn/RexynCloudPanel";
+ import {CloudToolsPanel} from "@/rexyn/CloudToolsPanel";
+ import {CreateEnvironmentDialog} from "@/rexyn/workbench/WorkbenchDialogs";
+ import {buildTakeoverPrompt} from "@/rexyn/takeoverPrompt";
  import {RexynWorkbenchPage} from "@/rexyn/workbench/RexynWorkbenchPage";
  import {RexynPurchaseApproval} from "@/rexyn/RexynPurchaseApproval";
  import {RexynDeliveryInbox} from "@/rexyn/delivery/RexynDeliveryInbox";
  import {REXYN_KKREPO_DEPLOY_VIBE_PROMPT} from "@/rexyn/creationPrompt";
  const root=createRoot(document.getElementById("root"));
  const scope={projectId:"project-a",environmentId:"env-a",sourceDeploymentId:"source-a"};
- const intent={...scope,projectName:"Package Hub",stageName:"dev",application:"kkrepo",vendor:"Example Cloud",region:"example-region",identityId:"example:deploy",mode:"all",ttl:900,manifestHash:"72fa036d00be".repeat(5),imageHash:"43f2eeed".repeat(8),image:"kkrepo-image-amd64.tar",storage:{bucket:"artifacts-77-example",prefix:"artifacts/",role:"runtime-example"},compute:{zone:"zone-a",user:"ubuntu",network:"vpc-example",subnetCidr:"10.44.2.0/24",sshCidr:"192.0.2.3/32",hourlyLimitCents:100,diskGB:50,bandwidthMbps:5,imageId:"img-test"}};
+ const intent={...scope,projectName:"Package Hub",stageName:"dev",application:"kkrepo",vendor:"Example Cloud",region:"example-region",identityId:"example:deploy",pricing:{currency:"CNY",projectionHours:730},requirements:{os:"linux",architecture:"amd64",cpu:2,memoryMiB:3072,diskGiB:20},execution:"e2".repeat(32),mode:"all",ttl:900,manifestHash:"72fa036d00be".repeat(5),imageHash:"43f2eeed".repeat(8),image:"kkrepo-image-amd64.tar",storage:{bucket:"artifacts-77-example",prefix:"artifacts/",role:"runtime-example"},compute:{zone:"zone-a",user:"ubuntu",network:"vpc-example",subnetCidr:"10.44.2.0/24",sshCidr:"192.0.2.3/32",hourlyLimitCents:100,diskGB:50,bandwidthMbps:5,imageId:"img-test"}};
  const stages={install:["offers","network","purchase","ssh_login","install","receipt"],initialize:["verify_installation","storage_grant","storage_bucket","storage_runtime","storage_probe","repositories","reader","pull_verify","publish"],access:["access_identity","access_binding","access_lease"]};
  window.scenario="empty";window.decisions=[];window.proposals=[];window.vibe="";window.openings=0;window.promptText=REXYN_KKREPO_DEPLOY_VIBE_PROMPT;
  function makeView(){
   const state=window.scenario;
+  const assistance=window.assist?{state:window.assist,step:"storage_grant",browser:1,computer:1,expiresAt:"2099-01-02T04:00:00Z"}:undefined;
   const current=state==="blocked"?"storage_grant":"repositories";
   let pending=false;
   const tasks=Object.entries(stages).flatMap(([phase,keys])=>keys.map(key=>{
    const active=key===current;
    if(active)pending=true;
-   return {key,phase,state:state==="complete"?"complete":state==="review"?"pending":active?state:pending?"pending":"complete"};
+   return {key,phase,evidence:key==="offers"?[{driver:"sdk",action:"ListOffers",result:"ok",count:4,requests:4},{driver:"cli",action:"PrepareOffers",result:"ok",count:4}]:[],state:state==="complete"?"complete":state==="review"?"pending":active?state:pending?"pending":"complete"};
   }));
-  const facts={verified:state==="complete"?23:state==="blocked"?0:15,total:23,machineId:"vm-example",installationId:"dep-demo",checks:state==="complete"?["docker","helm","raw"]:[],...(state==="complete"?{localPort:18362,entryId:"entry-1",leaseId:"lease-1",serviceId:"service-1",leaseExpiresAt:"2099-01-02T04:00:00Z"}:{})};
-  return {job:{id:"job-1",version:4,digest:"snapshot1",intent,tasks,state,current:state==="complete"||state==="review"?"":current,code:state==="blocked"?"storage_grant_authorization":"",facts:state==="review"?{}:facts,updatedAt:"2026-12-14T00:24:00Z"},providerPlan:{resources:{Group:"sg-example",Key:"key-example",Machine:"vm-example"},storage:{managementPolicy:"control-example",workloadPolicy:"read-write-example",managementDocument:"approved control",workloadDocument:"approved objects",trust:"trusted service"}}};
+  const facts={instanceType:"2C4G",eligible:5,excluded:1,compared:4,hourlyCents:31,projectedCents:22630,comparedAt:"2026-12-14T00:20:00Z",verified:state==="complete"?23:state==="blocked"?0:15,total:23,machineId:"vm-example",installationId:"dep-demo",checks:state==="complete"?["docker","helm","raw"]:[],...(state==="complete"?{localPort:18362,entryId:"entry-1",leaseId:"lease-1",serviceId:"service-1",leaseExpiresAt:"2099-01-02T04:00:00Z"}:{})};
+  return {canRequestConsole:state==="blocked"&&!assistance&&!window.unknown,proof:{registered:true,sshVerified:true,readerVerified:state==="complete",published:state==="complete",pendingWrite:!!window.unknown,liveAccess:state==="complete"&&!window.expired,drivers:{cli:4,sdk:4,...(assistance?{browser:1,computer:1}:{})},requests:4},job:{console:assistance,id:"job-1",version:4,digest:"snapshot1",intent,tasks,state,current:state==="complete"||state==="review"?"":current,code:state==="blocked"?"storage_grant_authorization":"",facts:state==="review"?{}:facts,updatedAt:"2026-12-14T00:24:00Z"},providerPlan:{resources:{Group:"sg-example",Key:"key-example",Machine:"vm-example"},storage:{managementPolicy:"control-example",workloadPolicy:"read-write-example",managementDocument:"approved control",workloadDocument:"approved objects",trust:"trusted service"}}};
  }
  const reply=(data,status=200)=>({body:JSON.stringify(data),status});
+ window.apiCalls=[];
  window.rexyn={request:async q=>{
+  window.apiCalls.push(q);
+  if(q.path==="/api/cloud/vendors"){
+    return reply({vendors:["fourth","read"].map((id,k)=>({
+       vendor_id:id,display_name:k?"Inventory":"第四云",status:"READY",api:"READY",console:"ATTACHED",capabilities:[{capability:"compute.list",available:true,channel:"API"}],
+       descriptor:{id,console:{home:"https://console.example.invalid/"},regions:["one"],billing:{postpaid_label:"PAYG"},identity:{grant_playbook:{configure_identity:false}},capabilities:[{capability:"compute.list",channels:["API"]}]}
+    }))});
+  }
+  if(q.path==="/api/cloud/vendors/fourth/identities")return reply({identities:["Alpha","Beta"].map(name=>({identity:{id:"fourth:"+name.toLowerCase(),name,vendor_id:"fourth",environment:"dev",state:"ACTIVE"},grants:[],capabilities:[]}))});
+  if(q.path.startsWith("/api/cloud/regions"))return reply({regions:[{id:"one",label:"一区"}]});
+  if(q.path.startsWith("/api/cloud/instances?")){
+    const who=new URL(q.path,"http://example.invalid").searchParams.get("identity_id");
+    return reply({vendor_id:"fourth",identity_id:window.wrongUser?"fourth:alpha":who,region:"one",complete:!window.partial,instances:window.emptyInventory?[]:[{id:"vm1",region:"one",name:"Host E2E",os:"Ubuntu",status:"RUNNING",ssh_user:"ubuntu",public_ip:"192.0.2.1"}]});
+  }
+  if(q.path==="/api/cloud/verify")return reply({ok:true});
+  if(q.path==="/api/providers")return reply({providers:[
+    {id:"Example Cloud",label:"Example Cloud",status:"available",console_url:"https://cloud.example.invalid/"},
+    {id:"fourth",label:"第四云",status:"available",console_url:"https://fourth.example.invalid/"},
+    {id:"read",label:"Inventory",status:"adapting",console_url:"https://read.example.invalid/"}]});
+  if(q.path.startsWith("/api/v2/workspace/cloud-tools")){
+    if(window.toolsError)return reply({error:{message:"工具清单不可用",details:"private-marker"}},503);
+    return reply({tools:[
+      {vendor:"Example Cloud",label:"Example Cloud",state:window.tamper?"cloud_tool_integrity":"ready",digest:"1d".repeat(32),version:"3.1.2",inventory:true,actions:59,delivery:true},
+      {vendor:"fourth",label:"第四云",state:"ready",digest:"2d".repeat(32),version:"1.6",inventory:true,actions:34,delivery:false},
+      {vendor:"read",label:"Inventory",state:"cloud_tool_integrity",inventory:true,actions:0,delivery:false}]});
+  }
+  if(q.path==="/api/v2/workspace/deliveries/console"){
+    window.assist="inspecting";window.reviewRequest=q.body;return reply(makeView(),202)
+  }
   if(q.path==="/api/cloud/compute/approve")return reply({requests:window.fees?[window.fees]:[]});
   if(q.path==="/api/cloud/compute/approve/decide"){window.paymentDecision=q.body;window.fees=null;return reply({})}
   if(q.path==="/api/projects")return reply({projects:[{id:scope.sourceDeploymentId,name:"Package Hub",provider:"example",status:"DRAFT",environment:"dev"}],applications:[],workspaceComputeCounts:{[scope.sourceDeploymentId]:1}});
@@ -99,9 +133,17 @@ try {
      <RexynWorkbenchPage onOpenDevices={()=>{}} onOpenVault={()=>window.openings++} onCreateDeployment={()=>{}} onStartVibe={prompt=>window.vibe=prompt}/>
     </main></ZCodeIntlProvider>);
  };
+ window.showAccounts=()=>{root.render(<ZCodeIntlProvider initialLocale="zh-CN"><main className="bg-background p-4"><RexynCloudPanel embedded initialVendor="fourth"/></main></ZCodeIntlProvider>)};
+ window.showDrivers=()=>{
+  root.render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="p-4 min-h-screen bg-background text-foreground"><CloudToolsPanel/></div></ZCodeIntlProvider>);
+ };
+ window.showEnv=()=>{
+   window.fourthPrompt=buildTakeoverPrompt({id:"fourth",name:"第四云"});
+   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><CreateEnvironmentDialog open projectName="Fixture" busy={false} onClose={()=>{}} onConfirm={v=>{window.env=v}} /></ZCodeIntlProvider>);
+ };
  window.showFees=()=>{
   const details=[["部署项目","project-example-1234567890abcdef1234567890abcdef"],["环境","dev"],["云身份","example:deploy"],["地域","example-region"],["可用区","zone-a"],["规格","Standard 2C4G"],["镜像","Ubuntu Server LTS"],["计费","按量计费"],["数量","1 台"],["系统盘","50 GB"],["公网带宽","5 Mbps"],["公网地址","true"],["网络","vpc-example"],["子网","subnet-example"],["安全组","[group-example]"],["公钥","[key-example]"],["登录用户","ubuntu"]];
-  window.fees={id:"example-fee",plan_id:"plan-example",vendor_id:"Example Cloud",cost_cents:22630,projection_hours:730,currency:"CNY",expires_at:new Date(Date.now()+900000).toISOString(),details:details.map(([label,value])=>({label,value}))};
+  window.fees={id:"example-fee",plan_id:"plan-example",vendor_id:"Example Cloud",cost_cents:22630,projection_hours:730,comparison:{eligible:5,compared:4,excluded:1,hourlyLimitCents:100,comparedAt:"2026-12-14T00:20:00Z"},currency:"CNY",expires_at:new Date(Date.now()+900000).toISOString(),details:details.map(([label,value])=>({label,value}))};
   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><RexynPurchaseApproval/></ZCodeIntlProvider>);
  };
  window.showSidebar=async()=>{
@@ -152,6 +194,7 @@ try {
       path: join(out, name + ".png"),
       animations: "disabled",
       fullPage: true,
+      scale: "css",
     });
   };
   try {
@@ -162,7 +205,21 @@ try {
     const nav = page.getByRole("navigation", { name: "项目视图" });
     await nav.getByRole("button", { name: "交付", exact: true }).click();
     await wait("一键交付");
+    await wait("3.1.2");
     await shot("D01-empty");
+    await page.evaluate(() => {
+      window.tamper = true;
+      window.showPanel("zh-CN");
+    });
+    await page.locator("button[aria-label='刷新']").last().click();
+    await wait("签名或摘要不符");
+    assert(await button("一键交付").isDisabled());
+    await shot("D21-driver-blocked");
+    await page.evaluate(() => {
+      window.tamper = false;
+    });
+    await page.locator("button[aria-label='刷新']").last().click();
+    await wait("已核验");
     await button("一键交付").click();
     await page.waitForFunction(
       () => window.vibe.includes("rexyn_delivery_start") && window.vibe.includes("project-a"),
@@ -206,10 +263,38 @@ try {
       ),
     );
     await wait("暂停任务");
+    await wait("报价 4 / 5 · 排除 1");
     await shot("D04-progress");
     await button("暂停任务").click();
     await wait("核对后继续");
     await shot("D05-blocked");
+    await button("只读核对控制台").click();
+    await wait("正在核对控制台");
+    assert(await button("核对后继续").isDisabled());
+    assert.deepEqual(await page.evaluate(() => window.reviewRequest), {
+      projectId: "project-a",
+      environmentId: "env-a",
+      id: "job-1",
+      version: 4,
+      digest: "snapshot1",
+    });
+    await shot("D13-held");
+    await page.evaluate(() => {
+      window.assist = "reviewed";
+    });
+    await wait("已核对角色页");
+    await shot("D14-reviewed");
+    await page.evaluate(() => {
+      window.assist = null;
+      window.unknown = true;
+    });
+    await wait("限原任务对账");
+    assert(await button("一键交付").isDisabled());
+    await shot("D15-pending");
+    await page.evaluate(() => {
+      window.unknown = false;
+    });
+    await wait("只读核对控制台");
     await button("核对后继续").click();
     await wait("确认交付范围");
     await button("拒绝").click();
@@ -220,7 +305,18 @@ try {
     await button("拒绝").click();
     await page.evaluate(() => (window.scenario = "complete"));
     await wait("查看受管访问");
+    await wait("127.0.0.1:18362");
     await shot("D06-complete");
+    await page.evaluate(() => {
+      window.expired = true;
+    });
+    await wait("受管连接未生效");
+    assert(!(await page.locator("body").innerText()).includes(":18362"));
+    await shot("D16-expired");
+    await page.evaluate(() => {
+      window.expired = false;
+    });
+    await wait("127.0.0.1:18362");
     await page.evaluate(() => (document.documentElement.className = "light theme-zai-light"));
     await page.setViewportSize({ width: 420, height: 800 });
     await shot("D07-narrow");
@@ -254,6 +350,7 @@ try {
     await page.evaluate(() => window.showFees());
     await wait("批准并购买");
     await wait("730 小时估算");
+    await wait("报价 4 / 5 · 排除 1");
     await wait("约 0.3100 CNY/小时 · 公网流量另计");
     const approval = page.getByTestId("rexyn-purchase-approval");
     await approval.evaluate(async (el) => {
@@ -274,12 +371,97 @@ try {
     await text("ubuntu").scrollIntoViewIfNeeded();
     assert(await fit(), "fee decision hidden after scrolling");
     await shot("D12-fee-tail");
+    await page.evaluate(() => {
+      window.fees.comparison.compared = 2;
+    });
+    await wait("报价覆盖或费用口径不完整");
+    assert(await button("批准并购买").isDisabled());
+    await shot("D22-incomplete");
     await button("拒绝").click();
     await page.waitForFunction(
       () =>
         window.paymentDecision?.approved === false &&
         window.paymentDecision.request_id === "example-fee",
     );
+    await page.setViewportSize({ width: 960, height: 640 });
+    await page.evaluate(() => window.showDrivers());
+    await wait("第四云");
+    await wait("完整交付");
+    await wait("签名或摘要不符");
+    await shot("D17-cloud-tools");
+    await page.setViewportSize({ width: 390, height: 810 });
+    await page.evaluate(() => {
+      document.documentElement.className = "dark theme-zai-dark";
+    });
+    await shot("D18-tools-narrow");
+    await page.evaluate(() => {
+      window.toolsError = true;
+    });
+    await button("复核云工具").click();
+    await wait("工具清单不可用");
+    await shot("D19-no-tools");
+    await page.evaluate(() => {
+      window.toolsError = false;
+      window.showEnv();
+    });
+    const picker = page.getByRole("combobox", { name: "云厂商" });
+    assert(await button("创建环境").isDisabled());
+    await picker.selectOption("fourth");
+    await shot("D20-new-environment");
+    await button("创建环境").click();
+    assert.equal(await page.evaluate(() => window.env.provider), "fourth");
+    assert.match(await page.evaluate(() => window.fourthPrompt), /第四云/);
+    assert.doesNotMatch(
+      await page.evaluate(() => window.fourthPrompt),
+      /aliyun|tencent|https?:|Qcloud/i,
+    );
+    await page.setViewportSize({ width: 1000, height: 780 });
+    await page.evaluate(() => window.showAccounts());
+    const selectIdentity = button("选择子身份");
+    await selectIdentity.waitFor();
+    assert(await button("读取实例").isDisabled());
+    assert(await button("验证 API").isDisabled());
+    assert.equal(await button("在会话里购买").count(), 0);
+    await selectIdentity.click();
+    await page.getByRole("menuitem", { name: /Beta/ }).first().click();
+    await wait("Beta");
+    await wait("一区");
+    await button("验证 API").click();
+    await page.waitForFunction(() =>
+      window.apiCalls.some(
+        (q) => q.path === "/api/cloud/verify" && q.body.identity_id === "fourth:beta",
+      ),
+    );
+    await button("读取实例").click();
+    await wait("Host E2E");
+    assert.equal(await text("购买云服务器").count(), 0);
+    await text("Host E2E").click();
+    assert.equal(await page.getByRole("textbox", { name: "SSH 用户" }).inputValue(), "ubuntu");
+    assert(await button("登记选中的 1 台").isEnabled());
+    await shot("D23-inventory");
+    assert(
+      await page.evaluate(() =>
+        window.apiCalls.some(
+          (q) => q.path.includes("/regions?") && q.path.includes("identity_id=fourth%3Abeta"),
+        ),
+      ),
+    );
+    for (const flag of ["partial", "wrongUser"]) {
+      await page.evaluate((f) => (window[f] = true), flag);
+      await button("读取实例").click();
+      await page
+        .getByText(/云实例清单不完整/)
+        .first()
+        .waitFor();
+      assert.equal(await text("Host E2E").count(), 0);
+      await page.evaluate((f) => (window[f] = false), flag);
+    }
+    await page.evaluate(() => (window.emptyInventory = true));
+    await button("读取实例").click();
+    await wait("当前身份在所选地域没有实例");
+    await shot("D24-no-instances");
+    await page.setViewportSize({ width: 390, height: 790 });
+    await shot("D25-account-mobile");
     assert.deepEqual(errors, []);
     console.log(
       "delivery template, approval, stale, pause, resume, decline, scopes, access and responsive locales OK",

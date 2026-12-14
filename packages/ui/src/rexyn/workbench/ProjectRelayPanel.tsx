@@ -258,7 +258,7 @@ export function ProjectRelayPanel(props: {
           <div className="rounded-lg border border-border bg-background px-3 py-2">
             <div className="text-[10px] text-foreground-subtle">存储</div>
             <div className="mt-0.5 truncate text-xs font-medium text-foreground">
-              {settings?.bucket ? `COS · ${settings.bucket}` : "本机目录（离线可用）"}
+              {settings?.bucket ? `对象存储 · ${settings.bucket}` : "本机目录（离线可用）"}
             </div>
           </div>
         </div>

@@ -10,7 +10,9 @@ import {
 } from "@/components/ui/alert-dialog.js";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { bridge, errorText } from "@/rexyn/bridge.js";
+import { useCloudProviders, getCloudProvider } from "./providers.js";
+import { useDeliveryText } from "./delivery/useDelivery.js";
+import { bridge, errorText, formatTime } from "@/rexyn/bridge.js";
 
 /**
  * 采购审批卡片。
@@ -36,6 +38,13 @@ interface PurchaseApprovalRequest {
   details?: PurchaseApprovalLine[];
   cost_cents: number;
   projection_hours?: number;
+  comparison?: {
+    eligible: number;
+    compared: number;
+    excluded: number;
+    hourlyLimitCents: number;
+    comparedAt: string;
+  };
   currency: string;
   requested_by: string;
   expires_at: string;
@@ -47,7 +56,6 @@ const POLL_INTERVAL_MS = 2_000;
 const SNOOZE_MS = 60_000;
 /** 结果提示的生命周期：足够读完，又不会永久压在某处。 */
 const NOTICE_TTL_MS = 6_000;
-const VENDOR_LABELS: Record<string, string> = { tencent: "腾讯云" };
 
 function formatCost(cents: number, currency: string): string {
   const amount = (cents / 100).toFixed(2);
@@ -57,6 +65,8 @@ function formatCost(cents: number, currency: string): string {
 export function RexynPurchaseApproval() {
   const { intl } = useZCodeIntl();
   const [request, setRequest] = useState<PurchaseApprovalRequest | null>(null);
+  const { providers } = useCloudProviders(!!request);
+  const t = useDeliveryText();
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -152,8 +162,21 @@ export function RexynPurchaseApproval() {
     ) : null;
   }
 
-  const vendor = VENDOR_LABELS[request.vendor_id] ?? request.vendor_id;
+  const vendor = getCloudProvider(providers, request.vendor_id).label;
+  const coverage = request.comparison;
   const hours = request.projection_hours;
+  const feeValid =
+    Number.isSafeInteger(request.cost_cents) &&
+    request.cost_cents > 0 &&
+    !!request.currency &&
+    (!coverage ||
+      (!!hours &&
+        hours > 0 &&
+        coverage.compared > 0 &&
+        coverage.excluded >= 0 &&
+        coverage.eligible === coverage.compared + coverage.excluded &&
+        request.cost_cents <= hours * coverage.hourlyLimitCents &&
+        Number.isFinite(Date.parse(coverage.comparedAt))));
   return (
     <AlertDialog open>
       <AlertDialogContent
@@ -191,6 +214,29 @@ export function RexynPurchaseApproval() {
                     currency: request.currency,
                   },
                 )}
+              </p>
+            ) : null}
+            {feeValid && coverage ? (
+              <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-border pt-1.5 text-xs text-foreground-subtle">
+                <span className="font-medium text-foreground">
+                  {t("driver.coverage", {
+                    n: coverage.compared,
+                    total: coverage.eligible,
+                    excluded: coverage.excluded,
+                  })}
+                </span>
+                <span>
+                  {t("price", {
+                    amount: (coverage.hourlyLimitCents / 100).toFixed(2),
+                    currency: request.currency,
+                  })}
+                </span>
+                <span>{formatTime(coverage.comparedAt)}</span>
+              </div>
+            ) : null}
+            {!feeValid ? (
+              <p className="text-ui-sm text-destructive" role="alert">
+                {t("driver.incomplete")}
               </p>
             ) : null}
             <p className="mt-1 text-[11px] text-foreground-subtle [overflow-wrap:anywhere]">
@@ -241,7 +287,7 @@ export function RexynPurchaseApproval() {
           >
             {intl.formatMessage({ id: "rexyn.approval.reject" })}
           </Button>
-          <Button type="button" disabled={deciding} onClick={() => void decide(true)}>
+          <Button type="button" disabled={deciding || !feeValid} onClick={() => void decide(true)}>
             {deciding ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : null}
             {intl.formatMessage({ id: "rexyn.approval.approve" })}
           </Button>

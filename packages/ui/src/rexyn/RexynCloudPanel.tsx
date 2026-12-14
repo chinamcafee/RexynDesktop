@@ -40,7 +40,8 @@ import {
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText } from "./bridge.js";
 import { Empty, Notice, Stat } from "./ui.js";
-import { CLOUD_PROVIDERS, type CloudProviderStatus } from "./providers.js";
+import {CloudToolsPanel} from "./CloudToolsPanel.js";
+import { useCloudProviders, type CloudProviderStatus } from "./providers.js";
 import {
   ChoiceChips,
   CollapsibleSection,
@@ -132,6 +133,7 @@ interface VendorDescriptor {
   billing: BillingVocabulary;
   regions?: string[];
   capabilities: CapabilitySpec[];
+  identity?:{grant_playbook?:{configure_identity?:boolean}};
   notes?: string[];
 }
 
@@ -172,6 +174,7 @@ interface CloudInstance {
   private_ip?: string;
   public_ip?: string;
   os?: string;
+  ssh_user?: string;
 }
 
 const STATUS_TONE: Record<string, Tone> = {
@@ -212,23 +215,13 @@ function labelOf(status: string): string {
   return STATUS_LABEL[status] ?? status;
 }
 
-/** 从镜像名推断登录用户：这是事实推导，不是让用户选。 */
-function sshUserForImage(image: string): string {
-  const value = image.toLowerCase();
-  if (value.includes("ubuntu")) return "ubuntu";
-  if (value.includes("centos")) return "root";
-  if (value.includes("debian")) return "admin";
-  if (value.includes("rocky") || value.includes("alma")) return "root";
-  return "root";
-}
-
 /** 账号卡的一句话状态：必须区分"没有密钥""未验证""失效""不可达"。 */
 function credentialCopy(state: VendorState): string {
   if (state.status === "READY") {
-    return "密钥可用，探活通过。采购、部署与日常操作都不需要你再提供凭据。";
+    return "凭据核验通过";
   }
   if (state.status === "NEEDS_LOGIN") {
-    return "密钥已被云厂商拒绝（删除 / 禁用 / 轮换）。让 Agent 打开控制台确认子账号是否还在：存在就轮换密钥，丢失就重建子账号。";
+    return "需要核实当前身份与凭据";
   }
   if (state.status === "DEGRADED") {
     if (state.probe_error) {
@@ -236,13 +229,13 @@ function credentialCopy(state: VendorState): string {
     }
     return "密钥已保存，应用重启后还没复核过。点「验证 API」确认它是否仍然有效。";
   }
-  return "还没有可用的凭据。Agent 会在控制台创建角色、绑定最小策略，并用只允许换票的引导凭据换取临时凭证。";
+  return "尚未核验凭据";
 }
 
 function credentialPrompt(state: VendorState): string {
   const name = state.display_name;
   if (state.status === "NEEDS_LOGIN") {
-    return `我的${name} API 密钥已被云厂商拒绝。请先调用 POST /api/cloud/credentials/repair（vendor_id=${state.vendor_id}），拿到 api-repair 任务后在右侧浏览器打开控制台；我完成登录与 MFA 后，你按剧本判断子账号是否还在——存在就轮换密钥，丢失就重建子账号并补最小权限与财务策略，最后保存并探活。不要问我要选哪一种。`;
+    return `请核对${name}当前身份（vendor_id=${state.vendor_id}）的凭据、环境和换票状态。先用已登记的身份只读核验。不得未经批准轮换密钥或另建账号。`;
   }
   return buildTakeoverPrompt({ id: state.vendor_id, name, status: state.status });
 }
@@ -283,7 +276,7 @@ function CloudSummaryBar(props: {
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-border bg-surface/50 px-4 py-3">
       <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-        <Stat label="已接管" value={`${props.vendors.length}`} hint={ready ? `${ready} 朵就绪` : "尚无就绪"} />
+        <Stat label="已注册" value={`${props.vendors.length}`} hint={ready ? `${ready} 朵就绪` : "尚无就绪"} />
         <Stat
           label="需处理"
           value={`${attention}`}
@@ -472,9 +465,10 @@ function AddCloudDialog(props: {
   onClose: () => void;
   onAsk: (prompt: string) => void;
 }): ReactElement | null {
+  const catalog=useCloudProviders(props.open);
   if (!props.open) return null;
   const connected = new Set(props.vendors.map((vendor) => vendor.vendor_id));
-  const candidates = CLOUD_PROVIDERS.filter((provider) => !connected.has(provider.id));
+  const candidates = catalog.providers.filter((provider) => !connected.has(provider.id));
   const STATUS_COPY: Record<CloudProviderStatus, { label: string; tone: Tone }> = {
     available: { label: "可接管", tone: "success" },
     adapting: { label: "接入中", tone: "warning" },
@@ -490,8 +484,8 @@ function AddCloudDialog(props: {
           </DialogDescription>
         </DialogHeader>
 
-        {candidates.length === 0 ? (
-          <p className="text-xs text-foreground-subtle">目录里的厂商都已接管。</p>
+        {catalog.error?<div role="alert" className="text-xs text-destructive">{catalog.error}</div>:!catalog.loaded?<span role="status">正在读取厂商…</span>:candidates.length === 0 ? (
+          <p className="text-xs text-foreground-subtle">所有适配器已在账号列表中。</p>
         ) : (
           <ul className="grid gap-2">
             {candidates.map((provider) => {
@@ -602,12 +596,15 @@ export function RexynCloudPanel(props: {
     };
     try {
       const payload = await bridge<{ vendors: VendorState[] }>("/api/cloud/vendors");
-      const vendors = payload.vendors || [];
+      const vendors = (payload.vendors??[]).filter(item=>!!item?.descriptor&&!!item.vendor_id).map(item=>({...item,capabilities:item.capabilities??[]}));
       setVendors(vendors);
       setError("");
       setLoaded(true);
       const first = vendors[0];
-      setSelected((current) => current || initialVendorRef.current || first?.vendor_id || "");
+      setSelected(current=>{
+        const wanted=current||initialVendorRef.current;
+        return wanted?vendors.find(row=>row.vendor_id===wanted)?.vendor_id??"":first?.vendor_id??"";
+      });
       // 空列表可能只是"还没注册完"：前两次快重试，第三次起认账为空。
       if (vendors.length === 0 && attempt < 2) {
         retry(600 * (attempt + 1), attempt + 1);
@@ -638,7 +635,7 @@ export function RexynCloudPanel(props: {
           (payload.identities?.some((item) => item.identity.id === initialIdentityRef.current)
             ? initialIdentityRef.current
             : "") ||
-          payload.identities?.[0]?.identity.id ||
+          (payload.identities?.length === 1 ? payload.identities[0]?.identity.id : "") ||
           "",
       );
     } catch {
@@ -672,7 +669,9 @@ export function RexynCloudPanel(props: {
   const current = useMemo(() => vendors.find((vendor) => vendor.vendor_id === selected), [vendors, selected]);
 
   // 页面级快捷入口（接管云账号/盘点资源池）要知道"当前是哪朵云"，
-  // 否则它们的提示词只能写死腾讯云，或者退化成让 Agent 反问。
+  // 快捷动作只针对显式选定的云。
+  const allowPurchase=!!current?.descriptor.capabilities?.some(item=>item.capability==="compute.buy");
+  const canManageIdentity=current?.descriptor.identity?.grant_playbook?.configure_identity===true;
   const onVendorContext = props.onVendorContext;
   useEffect(() => {
     onVendorContext?.(
@@ -695,15 +694,15 @@ export function RexynCloudPanel(props: {
   const [liveRegions, setLiveRegions] = useState<Array<{ id: string; label: string }>>([]);
   useEffect(() => {
     const vendorID = current?.vendor_id;
-    if (!vendorID) {
-      setLiveRegions([]);
+    setLiveRegions([]);
+    if (!vendorID||!activeIdentity) {
       return;
     }
     let cancelled = false;
     void (async () => {
       try {
         const payload = await bridge<{ regions: Array<{ id: string; label: string }> }>(
-          `/api/cloud/regions?vendor_id=${encodeURIComponent(vendorID)}`,
+          `/api/cloud/regions?vendor_id=${encodeURIComponent(vendorID)}&identity_id=${encodeURIComponent(activeIdentity)}`,
         );
         if (!cancelled) setLiveRegions(payload.regions ?? []);
       } catch {
@@ -714,7 +713,7 @@ export function RexynCloudPanel(props: {
     return () => {
       cancelled = true;
     };
-  }, [current?.vendor_id, current?.status]);
+  }, [current?.vendor_id, current?.status, activeIdentity]);
 
   const regionOptions = liveRegions.length
     ? liveRegions
@@ -724,17 +723,22 @@ export function RexynCloudPanel(props: {
   // 选中身份必须随查询与收编一起提交。地域或身份切换后旧列表和迟到回包均失效。
   const instanceScope = JSON.stringify([selected, activeIdentity, activeRegion]);
   const instances = instancePage?.scope === instanceScope ? instancePage.rows : [];
+  const [login,setLogin]=useState<string>();
+  const hints=new Set(instances.filter(instance=>picked.has(instance.id)).map(instance=>instance.ssh_user??""));
+  const user=login??(hints.size===1?[...hints][0]??"":"");
   useEffect(() => {
     instanceRequest.current++;
+    setNotice("");
+    setLogin(undefined);
     setInstancePage(undefined);
     setPicked(new Set());
     setBusy((value) => value === "instances" ? "" : value);
   }, [instanceScope]);
 
-  // 控制台任务属于具体厂商：在阿里云卡片下显示腾讯云的任务是串云。
-  // 老数据没有 vendor_id 时保留（宁可多显示，也不要凭空藏掉进行中的任务）。
+  // 控制台任务属于具体厂商：禁止跨厂商展示任务。
+  // 未标明归属的历史记录无法证明属于当前账号。
   const vendorTasks = useMemo(
-    () => tasks.filter((task) => !task.vendor_id || task.vendor_id === selected),
+    () => tasks.filter((task) => task.vendor_id === selected),
     [tasks, selected],
   );
   const activeTasks = vendorTasks.filter((task) =>
@@ -760,7 +764,7 @@ export function RexynCloudPanel(props: {
       });
       setNotice(
         result.task?.status === "DONE"
-          ? "控制台已是登录状态，页面已开在右侧「浏览器」面板。"
+          ? "控制台页面已就绪，登录与权限需按原身份核验。"
           : "已打开控制台。登录与 MFA 由你完成；之后 Agent 会在同一个标签页里创建角色与临时凭证。",
       );
       await refreshTasks();
@@ -772,13 +776,16 @@ export function RexynCloudPanel(props: {
   }
 
   async function verifyKey(): Promise<void> {
+    const marker=instanceRequest.current;
+    if (identityViews.length>1&&!activeIdentity){setError("请先选择要核验的身份");return;}
     setBusy("verify");
     setError("");
     setNotice("");
     try {
       const result = await bridge<{ ok: boolean; error?: string }>("/api/cloud/verify", "POST", {
-        vendor_id: selected,
+        vendor_id: selected,identity_id:activeIdentity,
       });
+      if(instanceRequest.current!==marker)return;
       setNotice(result.ok ? "探活通过，密钥可用。" : result.error || "探活未通过，密钥可能已失效。");
       await refresh();
     } catch (cause) {
@@ -806,6 +813,8 @@ export function RexynCloudPanel(props: {
   /* ---------- 实例收编 ---------- */
 
   async function browseInstances(): Promise<void> {
+    setLogin(undefined);
+    if(!activeIdentity||!activeRegion){setError("请选择已登记身份和地域");return;}
     const ticket = ++instanceRequest.current;
     setBusy("instances");
     setError("");
@@ -813,12 +822,15 @@ export function RexynCloudPanel(props: {
     setPicked(new Set());
     try {
       const query = new URLSearchParams({ vendor_id: selected, region: activeRegion, identity_id: activeIdentity });
-      const payload = await bridge<{ instances: CloudInstance[] }>(
+      const payload = await bridge<{ instances: CloudInstance[];complete:boolean;vendor_id:string;identity_id:string;region:string }>(
         `/api/cloud/instances?${query}`,
       );
       if (ticket !== instanceRequest.current) return;
-      setInstancePage({ scope: instanceScope, rows: payload.instances || [] });
-      setNotice(payload.instances?.length ? "" : "该账号当前地域没有实例。");
+      if(!payload.complete||payload.identity_id!==activeIdentity||payload.vendor_id!==selected||payload.region!==activeRegion||!Array.isArray(payload.instances)){
+        throw new Error("云实例清单不完整或身份、地域已变化，请重新盘点");
+      }
+      setInstancePage({ scope: instanceScope, rows: payload.instances });
+      setNotice("");
     } catch (cause) {
       if (ticket === instanceRequest.current) setError(errorText(cause));
     } finally {
@@ -827,7 +839,7 @@ export function RexynCloudPanel(props: {
   }
 
   async function adopt(): Promise<void> {
-    if (!picked.size || !instances.length || ![...picked].every((id) => instances.some((item) => item.id === id))) return;
+    if (!activeIdentity || !user.trim() || !picked.size || !instances.length || ![...picked].every((id) => instances.some((item) => item.id === id))) return;
     setBusy("adopt");
     setError("");
     try {
@@ -840,7 +852,7 @@ export function RexynCloudPanel(props: {
           identity_id: activeIdentity,
           region: first?.region || activeRegion,
           instance_ids: Array.from(picked),
-          user: sshUserForImage(first?.os || ""),
+          user:user.trim(),
         },
       );
       setNotice(`已登记 ${payload.machines?.length || 0} 台机器；SSH 凭据会在部署时由项目保险箱注入。`);
@@ -854,7 +866,7 @@ export function RexynCloudPanel(props: {
   }
 
   return (
-    <div className={cn("flex flex-col", props.embedded ? "gap-4" : "gap-5")}>
+    <div className={cn("flex min-w-0 flex-col text-foreground", props.embedded ? "gap-4" : "gap-5")}>
       <PageHeader
         {...(props.embedded ? {} : { eyebrow: "接管云" })}
         title="云账号与计算资源"
@@ -878,6 +890,7 @@ export function RexynCloudPanel(props: {
         <CloudSummaryBar vendors={vendors} onAdd={() => setAddOpen(true)} />
       ) : null}
 
+      <CloudToolsPanel />
       {!current && !loaded ? (
         <div className="rounded-2xl border border-dashed border-border px-4 py-6 text-xs text-foreground-subtle">
           正在连接本机 Bridge…
@@ -957,7 +970,7 @@ export function RexynCloudPanel(props: {
                 )
               }
             >
-              <Sparkles className="size-3.5" /> 接管云账号
+              <Sparkles className="size-3.5" /> {canManageIdentity?"接管云账号":"核对云身份"}
             </Button>
             <Button
               variant="outline"
@@ -1002,7 +1015,7 @@ export function RexynCloudPanel(props: {
                 return;
               }
               const prompt =
-                `${buildTakeoverPrompt({ id: current.vendor_id as never, display_name: current.display_name, status: current.status, name: current.display_name, label: current.display_name } as never)}\n\n` +
+                `${buildTakeoverPrompt({id:current.vendor_id,name:current.display_name,status:current.status})}\n\n` +
                 `目标身份：${identity.id}（名为 ${identity.name}，已在本机登记）。` +
                 "只接管这个身份：不要复用或覆盖其它身份，保存密钥时带 identity_id=" + identity.id + "，" +
                 "结尾调用 grants/sync 写回策略。";
@@ -1014,10 +1027,10 @@ export function RexynCloudPanel(props: {
               策略/动作/缺口明细与「补齐权限」已移到「身份」页——
               权限是身份维度的属性，不是云账号卡片的附属信息。 */}
           {(() => {
-            const view = identityViews.find((item) => item.identity.id === activeIdentity) ?? identityViews[0];
-            if (!view) return null;
-            const environment = view.identity.environment;
-            const binding = view.identity.binding;
+            const view = identityViews.find((item) => item.identity.id === activeIdentity);
+            if (!identityViews.length) return null;
+            const environment = view?.identity.environment;
+            const binding = view?.identity.binding;
             return (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5">
                 <span className="text-[11px] font-medium text-foreground-subtle">子身份</span>
@@ -1029,7 +1042,7 @@ export function RexynCloudPanel(props: {
                       className="h-7 cursor-pointer gap-1 px-2 text-xs font-normal"
                       aria-label="选择子身份"
                     >
-                      {view.identity.name}
+                      {view?.identity.name??"选择身份"}
                       <ChevronDown className="size-3 text-foreground-subtle" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -1052,7 +1065,7 @@ export function RexynCloudPanel(props: {
                             {environmentLabel(item.identity.environment)}
                           </span>
                         ) : null}
-                        {item.identity.id === view.identity.id ? (
+                        {item.identity.id === view?.identity.id ? (
                           <Check className="ml-1 size-3" />
                         ) : null}
                       </DropdownMenuItem>
@@ -1073,7 +1086,7 @@ export function RexynCloudPanel(props: {
                   </span>
                 ) : null}
                 <span className="text-[11px] text-foreground-subtle">
-                  {binding ? `已绑定 ${binding.project_name || binding.project_id}` : "未绑定项目"}
+                  {view?(binding ? `已绑定 ${binding.project_name || binding.project_id}` : "未绑定项目"):""}
                 </span>
                 <Button
                   variant="ghost"
@@ -1126,7 +1139,7 @@ export function RexynCloudPanel(props: {
                     size="sm"
                     className="gap-1.5"
                     onClick={() => void verifyKey()}
-                    disabled={busy === "verify"}
+                    disabled={busy === "verify" || (identityViews.length>1&&!activeIdentity)}
                   >
                     {busy === "verify" ? (
                       <Loader2 className="size-3.5 animate-spin" />
@@ -1136,7 +1149,7 @@ export function RexynCloudPanel(props: {
                     验证 API
                   </Button>
                 ) : null}
-                {current.status === "READY" ? null : (
+                {current.status === "READY"||!canManageIdentity ? null : (
                   <Button
                     variant="default"
                     size="sm"
@@ -1155,13 +1168,13 @@ export function RexynCloudPanel(props: {
                 items={[
                   { label: "能力", value: `${current.capabilities.filter((item) => item.available).length}/${current.capabilities.length}`, hint: "可用 / 全部" },
                   { label: "控制台任务", value: String(activeTasks.length), hint: activeTasks.length ? "进行中" : "无进行中" },
-                  { label: "计费口径", value: current.descriptor.billing.postpaid_label || "按量", hint: "报价按此口径" },
+                  { label: "计费口径", value: current.descriptor.billing.postpaid_label || "—", hint: allowPurchase?"报价按此口径":"只读" },
                 ]}
               />
             </div>
           </div>
 
-          <Section
+          {allowPurchase?<Section
             title="购买云服务器"
             description="采购只在会话里发生：Agent 读实时可售清单、报价，审批卡直接弹在会话之上。"
           >
@@ -1176,22 +1189,23 @@ export function RexynCloudPanel(props: {
               <Button
                 size="sm"
                 className="gap-1.5"
+                disabled={!activeIdentity}
                 onClick={() =>
                   props.onAsk?.(
-                    "我要购买云服务器：先用 API 读取可售地域、可用区、规格与镜像并报给我，再生成报价；金额读给我确认后用审批卡让我批准，批准后再执行购买并自动登记机器。",
+                    `请在当前云 ${current.vendor_id} 和已选身份 ${activeIdentity} 下先核对项目、环境、需求与预算，读取可售资源并报价。仅在本次桌面费用审批通过后执行，不重复采购。`,
                   )
                 }
               >
                 <Sparkles className="size-3.5" /> 在会话里购买
               </Button>
             </div>
-          </Section>
+          </Section>:null}
 
           <Section
             title="接管已有实例"
             description="不购买任何东西：从账号里读取实例，登记成带归属的 SSH 目标。"
             actions={
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void browseInstances()} disabled={busy === "instances"}>
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void browseInstances()} disabled={busy === "instances" || !activeIdentity || !activeRegion}>
                 <RefreshCw className={cn("size-3.5", busy === "instances" && "animate-spin")} /> 读取实例
               </Button>
             }
@@ -1209,7 +1223,7 @@ export function RexynCloudPanel(props: {
               </div>
             ) : null}
             {instances.length === 0 ? (
-              <Empty>还没有读取实例。点右上角「读取实例」。</Empty>
+              <Empty>{!activeIdentity?"请选择当前云身份":busy==="instances"?"正在读取实例…":instancePage?.scope===instanceScope?"当前身份在所选地域没有实例":"尚未读取实例"}</Empty>
             ) : (
               <>
                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
@@ -1220,14 +1234,15 @@ export function RexynCloudPanel(props: {
                         key={instance.id}
                         type="button"
                         aria-pressed={active}
-                        onClick={() =>
+                        onClick={() => {
+                          setLogin(undefined);
                           setPicked((currentSet) => {
                             const next = new Set(currentSet);
                             if (next.has(instance.id)) next.delete(instance.id);
                             else next.add(instance.id);
                             return next;
-                          })
-                        }
+                          });
+                        }}
                         className={cn(
                           "flex min-w-0 flex-col gap-1 rounded-xl border p-3 text-left transition-all",
                           active ? "border-primary/60 bg-primary/[0.06]" : "border-border bg-background hover:-translate-y-px hover:border-primary/35",
@@ -1244,18 +1259,19 @@ export function RexynCloudPanel(props: {
                           {instance.instance_type || "—"} · {instance.zone || instance.region}
                         </div>
                         <div className="font-mono text-[10px] text-foreground-subtle">
-                          {instance.public_ip || instance.private_ip || "无地址"} · {sshUserForImage(instance.os || "")}
+                          {instance.public_ip || instance.private_ip || "无地址"} · {instance.ssh_user||"待确认 SSH 用户"}
                         </div>
                       </button>
                     );
                   })}
                 </div>
-                <div className="mt-3 flex items-center gap-2">
-                  <Button size="sm" onClick={() => void adopt()} disabled={!picked.size || busy === "adopt"}>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                 {picked.size?<label className="flex flex-wrap items-center gap-2 text-ui-sm">SSH 用户<input className="min-h-8 w-44 max-w-full rounded-lg border border-border bg-background px-2" autoCapitalize="none" autoCorrect="off" value={user} placeholder="按主机登录配置确认" onChange={event=>setLogin(event.target.value)}/></label>:null}
+                  <Button size="sm" onClick={() => void adopt()} disabled={!picked.size || !user.trim() || !activeIdentity || busy === "adopt"}>
                     {busy === "adopt" ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Boxes className="mr-1 size-3.5" />}
                     登记选中的 {picked.size || 0} 台
                   </Button>
-                  <span className="text-[10px] text-foreground-subtle">登录用户按镜像自动推导；密钥由保险箱在部署时注入。</span>
+                  <span className="text-[10px] text-foreground-subtle">登录密钥由项目保险箱提供</span>
                 </div>
               </>
             )}

@@ -5,7 +5,7 @@ import { buildTakeoverPrompt } from "./takeoverPrompt.js";
  *
  * 单独成文件是为了可被 Node 直接执行验证：这一层没有 React，只有"给定当前云，
  * 三个入口该说什么话"。多云之后最容易出错的也正是这里——把某一朵云写死进
- * 提示词，用户点了就跑到腾讯云去。
+ * 提示词，避免把错误的目标交给会话。
  */
 
 export interface OpsVendorContext {
@@ -45,10 +45,10 @@ export function buildVendorMachinePrompt(vendor: { id: string; name: string }): 
   return [
     `接入一台属于${vendor.name}的机器（vendor_id=${vendor.id}）。`,
     "",
-    `- 先用本云凭据读取实例列表，确认这台机器确实在该账号下；读不到就说明它不属于这朵云，先问我，不要猜。`,
+    `- 先用本云凭据读取实例列表，确认这台机器确实在该账号下；只有完整盘点才能判断是否匹配。权限不足或网络异常请先核实，不能据此改绑其他云。`,
     `- 密钥、实例与机器归属都记在${vendor.name}名下；不要把其它云的同名机器或同 IP 机器认成这一台。`,
     "- 探测 SSH 可达性与系统信息，登记到机器池并标注可分配给哪个部署项目。",
-    "- 需要密码或密钥登录时，用 AskUserQuestion 只问一次，不要把整段流程退回给我。",
+    "- 登录只使用已授权的保险箱条目，缺少凭据时请我在可信界面补齐，不在会话传递密钥或密码。",
   ].join("\n");
 }
 
@@ -75,7 +75,7 @@ export function buildQuickActions(vendor: OpsVendorContext | null, count: number
           `复核我的${vendor.name}账号（vendor_id=${vendor.id}，当前状态 DEGRADED）：先重新探活一次；如果只是网络或厂商 API 不可达，说明情况并等待恢复，不要重新授权、不要重建子账号；只有探活明确返回鉴权失败才转 api-repair。只操作这一朵云。`
         : vendor.status === "NEEDS_LOGIN"
           ? // 密钥被拒：先判断子账号是否还在，存在就轮换，不存在才重建。
-            `修复我的${vendor.name}账号（vendor_id=${vendor.id}，当前状态 NEEDS_LOGIN）：调用 POST /api/cloud/credentials/repair 拿到 api-repair 任务，在控制台确认子账号是否还在——存在就轮换密钥，丢失才重建并补最小权限与财务策略。不要直接重建。只操作这一朵云。`
+            `核实${vendor.name}的身份和有效期（vendor_id=${vendor.id}）。先区分登录、换票、环境绑定与动作权限，不主动替换凭据或重新授权。`
           : buildTakeoverPrompt({ id: vendor.id, name: vendor.name, status: vendor.status });
 
   const machinePrompt = vendor
@@ -113,27 +113,4 @@ export function buildQuickActions(vendor: OpsVendorContext | null, count: number
       prompt: poolPrompt,
     },
   ];
-}
-
-/** 补齐权限：把权限差集变成可执行的会话任务。 */
-export function buildGrantPrompt(input: {
-  vendorName: string;
-  vendorId: string;
-  identityName: string;
-  capability: string;
-  missing: string[];
-}): string {
-  return [
-    `给${input.vendorName}的子身份 ${input.identityName} 补权限（vendor_id=${input.vendorId}）。`,
-    "",
-    `目标能力：${input.capability}`,
-    `缺失动作：${input.missing.join("、") || "（无，已经具备）"}`,
-    "",
-    "- 先调 GET /api/cloud/vendors/<vendor>/permissions?for=<capability> 复核差集；",
-    "- 策略文档不要自己拼：调 GET /api/providers/<vendor>/cam-policy?profile=provision 取；",
-    "- 授权只能由引导身份执行，且需要已登录的受控控制台会话；没有就先 attach，不要离线改；",
-    "- 控制台绑完后，把事实写回来：POST /api/cloud/vendors/<vendor>/grants/apply" +
-      "（body：{identity_id, capability, actions, actor:\"bootstrap\"}）——不写回，差集永远不归零；",
-    "- 回写响应里 verified=true 才算完成；控制台提示成功不算。",
-  ].join("\n");
 }

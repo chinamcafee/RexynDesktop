@@ -7,7 +7,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog.js";
-import { ChoiceChips, ChoiceDeck, Eyebrow, FactSheet } from "./cards.js";
+import { useCloudProviders } from "../providers.js";
+import { useDeliveryText } from "../delivery/useDelivery.js";
+import { ChoiceChips, ChoiceDeck, Eyebrow } from "./cards.js";
 
 /** 工作台的创建弹窗；与页面状态解耦，便于在别处复用。 */
 export const PROFILE_LABEL: Record<string, string> = {
@@ -37,10 +39,16 @@ export function CreateEnvironmentDialog(props: {
   onClose: () => void;
   onConfirm: (input: { name: string; provider: string; region: string; profile: string }) => void;
 }): ReactElement {
+  const t = useDeliveryText();
+  const { providers, error, loaded, refresh } = useCloudProviders(props.open);
+  const [vendor, setVendor] = useState("");
+  const choices = providers.filter((p) => p.status === "available");
+  const supported = choices.some((item) => item.id === vendor);
   const [name, setName] = useState("dev");
   const [profile, setProfile] = useState("single-linux");
   useEffect(() => {
     if (props.open) {
+      setVendor("");
       setName("dev");
       setProfile("single-linux");
     }
@@ -48,18 +56,23 @@ export function CreateEnvironmentDialog(props: {
   if (!props.open) return <></>;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="w-[calc(100vw-2rem)] max-h-[90dvh] overflow-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>为「{props.projectName}」新建环境</DialogTitle>
-          <DialogDescription>
-            环境名与形态都是选项；地域与机器由评估器与云 API 决定，不需要在这里填。
-          </DialogDescription>
+          <DialogDescription>选择环境、形态与云厂商。地域和机器在部署时核对。</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
           <div className="space-y-1.5">
             <Eyebrow>环境</Eyebrow>
-            <ChoiceDeck columns={4} size="sm" label="选择环境" value={name} onSelect={setName} options={ENV_PRESETS} />
+            <ChoiceDeck
+              columns={4}
+              size="sm"
+              label="选择环境"
+              value={name}
+              onSelect={setName}
+              options={ENV_PRESETS}
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -72,17 +85,42 @@ export function CreateEnvironmentDialog(props: {
             />
           </div>
 
-          <FactSheet
-            columns={2}
-            rows={[
-              { label: "云厂商", value: "腾讯云", hint: "首版唯一 provider；阿里云在 P4" },
-              { label: "地域", value: "由 Discover 决定", hint: "创建计划时读取可售地域" },
-            ]}
-          />
+          <label className="block space-y-1.5 text-ui-sm">
+            <span>{t("driver.choose")}</span>
+            <select
+              aria-label={t("driver.choose")}
+              value={supported ? vendor : ""}
+              disabled={!loaded || !!error || props.busy}
+              onChange={(event) => setVendor(event.target.value)}
+              className="min-h-9 w-full rounded-lg border border-border bg-background px-2 text-foreground"
+            >
+              <option disabled value="">
+                {t(!loaded ? "loading" : choices.length ? "driver.select" : "driver.none")}
+              </option>
+              {choices.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {error ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 text-xs text-destructive"
+            >
+              {error}
+              <Button size="sm" variant="ghost" onClick={() => void refresh()}>
+                {t("driver.refresh")}
+              </Button>
+            </div>
+          ) : null}
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] text-foreground-subtle">需要别的名字或形态？直接在对话里说。</span>
+          <span className="text-[10px] text-foreground-subtle">
+            需要别的名字或形态？直接在对话里说。
+          </span>
           <div className="flex items-center gap-1.5">
             <Button type="button" variant="outline" size="sm" onClick={props.onClose}>
               取消
@@ -90,8 +128,10 @@ export function CreateEnvironmentDialog(props: {
             <Button
               type="button"
               size="sm"
-              disabled={props.busy}
-              onClick={() => props.onConfirm({ name, provider: "tencent", region: "", profile })}
+              disabled={props.busy || !supported}
+              onClick={() => {
+                if (supported) props.onConfirm({ name, provider: vendor, region: "", profile });
+              }}
             >
               {props.busy ? "创建中…" : "创建环境"}
             </Button>

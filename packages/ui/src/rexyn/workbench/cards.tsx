@@ -810,7 +810,7 @@ export function AskDock(props: {
                 submit(value);
               }
             }}
-            placeholder={props.placeholder ?? "例如：把当前项目部署到腾讯云，预算控制在每月 300 元以内"}
+            placeholder={props.placeholder ?? "例如：把当前项目部署到已选云，预算控制在每月 300 元以内"}
             className="min-w-0 flex-1 bg-transparent py-1 text-xs text-foreground outline-none placeholder:text-foreground-subtle/70"
           />
           <Button size="sm" className="h-7 gap-1 px-2.5" onClick={() => submit(value)} disabled={props.busy || !value.trim()}>

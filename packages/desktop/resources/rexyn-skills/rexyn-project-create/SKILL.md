@@ -9,13 +9,13 @@ Use this skill when the user wants to create a deployment project from the Vibe 
 
 ## Option-card flow
 
-Use the host's `AskUserQuestion` tool exactly once per round with bounded questions and concrete options. Ask in this order:
+Use the host's `AskUserQuestion` only for missing decisions. Group bounded options in one card per round. Reuse confirmed answers and the chosen template. For a managed template check the workspace, `rexyn_delivery_preflight` and the cloud catalog first. A driver that supports only inventory cannot offer an automated deployment. Never change the provider to work around a blocked driver.
 
 1. **Environment**: `dev`, `test`, `staging`, `prod` — one project per environment.
 2. **Cloud provider**: use the provider choices supplied by the user/session or the Rexyn provider catalog. Use only providers marked available by the current catalog.
 3. **Compute source**: `new` (create a DRAFT and add compute resources later), `import` (already-purchased hosts; requires provider authorization), `existing` (bind an existing cluster or host). A project may start empty and later combine HA K3s, single-node K3s, Docker hosts and bare Linux hosts.
 
-RexynDesktop is domain-agnostic. It must not know which services, components, applications, or profiles are deployed. Never offer `Link-U`, `RTD`, `link-u`, `rtd`, or any other built-in application/profile option.
+RexynDesktop is domain-agnostic. It must not know which services, components, applications, or profiles are deployed. Use only the user-selected template and user-supplied application details.
 
 Follow-up only when needed:
 - For an existing cluster, verify the actual cluster ID. For existing machines without a cluster, leave the cluster ID empty and confirm machine ownership after creation.
@@ -32,7 +32,7 @@ Call the **`RexynProjectCreate`** tool exactly once with the confirmed values:
 - `name` (user-provided project display name)
 - `application_name` (user-supplied deployment target, or the project name; never a built-in preset)
 - `environment` (`dev|test|staging|prod`)
-- `provider` (the provider id supplied by the current Rexyn provider catalog/session; never invent one or fall back to Tencent)
+- `provider` (the provider id supplied by the current Rexyn provider catalog/session; never invent one or substitute a default cloud)
 - `profile` (optional; only when the user supplied their own profile file/name, otherwise omit)
 - `cluster_id` (existing/import cluster id, or omit for a new DRAFT project)
 
@@ -41,7 +41,7 @@ The managed desktop links one deployment, a workbench project and an environment
 On success, tell the user the project name, environment, provider, and status (`DRAFT` unless a cluster was bound). Keep the conversation in Vibe; do not tell the user to switch to the RexynOps tab.
 
 Then:
-- For a selected managed delivery template, verify the returned workspace and continue directly in the same conversation with `rexyn_delivery_start`. Default to `all` for kkRepo. The template already expresses the user's intention to continue. Only ask for missing information and leave approval to the signed desktop cards.
+- For a selected managed delivery template, verify the returned workspace and preflight again with its two identifiers. If authorized for a new plan, continue directly in the same conversation with `rexyn_delivery_start`. Follow original jobs and outstanding orders before considering a new order. Default to `all` for kkRepo. The template already expresses the user's intention to continue. Only ask for missing information and leave approval to the signed desktop cards.
 - For `new` outside a managed delivery, ask whether to continue with the **`rexyn-compute-provision`** skill in this same conversation. If the user agrees, continue the resource-shape selection (HA K3s / single K3s / Docker / bare Linux), planning, approval and provisioning here. The project may add additional resource groups later. RexynOps is an optional monitoring view, not a required next step.
 - For `existing`/`import`, verify the cluster binding and continue with Vibe diagnostics if needed.
 
@@ -51,5 +51,5 @@ Every paid-resource action still requires the existing explicit budget/price con
 
 - Project creation is metadata-only; it creates no cloud resource and charges no money.
 - Never create a production project without explicit user confirmation of environment and provider.
-- Never use a provider that is not available; do not fall back to Tencent.
+- Never use a provider that is not available; do not substitute a default cloud.
 - Do not write credentials, tokens, or private keys to the project body or chat.

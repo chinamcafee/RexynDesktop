@@ -15,9 +15,13 @@ import { Button } from "@/components/ui/button.js";
 import { Badge } from "@/components/ui/badge.js";
 import { cn } from "@/components/lib/utils.js";
 import { formatTime } from "../bridge.js";
+import { useCloudTools } from "../providers.js";
+import { DeliveryTool, DeliveryEvidence, ReviewStatus } from "./DeliveryEvidence.js";
 import { Panel } from "../ui.js";
 import {
   focusDelivery,
+  heldReview,
+  pendingReconciliation,
   phases,
   useDeliveryAction,
   useDeliveryText,
@@ -63,6 +67,11 @@ function RunDetails({ job }: { job: Delivery["job"] }) {
         {facts.installationId ? <span>{facts.installationId}</span> : null}
         {facts.instanceId ? <span>{facts.instanceId}</span> : null}
       </div>
+      {facts.quoteSet ? (
+        <div className="mt-2 break-all text-xs text-foreground-subtle">
+          {t("driver.offerHash")} · <code>{facts.quoteSet}</code>
+        </div>
+      ) : null}
       <ol className="mt-1 divide-y divide-border">
         {job.tasks.map((step) => (
           <li
@@ -79,6 +88,21 @@ function RunDetails({ job }: { job: Delivery["job"] }) {
               {step.tries ? t("attempts", { n: step.tries }) + " · " : ""}
               {t(step.state)}
             </span>
+            {step.evidence?.length ? (
+              <ul className="basis-full space-y-1 break-all text-xs text-foreground-subtle">
+                {step.evidence.map((event, index) => (
+                  <li key={index} className="flex flex-wrap gap-x-3 gap-y-1">
+                    <code>
+                      {event.driver} · {event.action}
+                    </code>
+                    <span>
+                      {event.result} × {event.count}
+                    </span>
+                    {event.requestId ? <code>{event.requestId}</code> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </li>
         ))}
       </ol>
@@ -88,11 +112,13 @@ function RunDetails({ job }: { job: Delivery["job"] }) {
 function PhaseCard({
   phase,
   job,
+  live,
   disabled,
   onRun,
 }: {
   phase: Phase;
   job?: Delivery["job"];
+  live?: boolean;
   disabled: boolean;
   onRun: () => void;
 }) {
@@ -112,7 +138,9 @@ function PhaseCard({
       : phase === "install" && facts?.instanceId
         ? facts.instanceId
         : phase === "access" && facts?.leaseExpiresAt
-          ? t("leaseUntil", { time: formatTime(facts.leaseExpiresAt) })
+          ? live
+            ? t("leaseUntil", { time: formatTime(facts.leaseExpiresAt) })
+            : t("driver.historical")
           : t(phase + "Detail");
   return (
     <article
@@ -172,19 +200,34 @@ function PhaseCard({
 function DeliveryBody({
   projectId,
   environmentId,
+  vendor,
   onAsk,
   onAccess,
   onVault,
-}: Omit<Props, "environments"> & { environmentId: string }) {
+}: Omit<Props, "environments"> & { environmentId: string; vendor?: string }) {
   const t = useDeliveryText();
   const { rows, loading, error, refresh } = useProjectDelivery(projectId, environmentId);
   const actions = useDeliveryAction();
   const [selected, setSelected] = useState("");
-  const job = rows.find((item) => item.job.id === selected)?.job ?? rows[0]?.job;
+  const item = rows.find((row) => row.job.id === selected) ?? rows[0];
+  const job = item?.job;
+  const tools = useCloudTools();
+  const tool = tools.tools.find((t) => t.vendor === vendor);
+  const ready = !!tool?.delivery && tool.state === "ready";
+  const held = heldReview(job);
+  const reconcile = rows.some(pendingReconciliation);
   const engaged = rows.some(({ job: row }) => ["review", "running", "waiting"].includes(row.state));
   const working = job?.state === "running" || job?.state === "waiting";
   const blocked = job?.state === "blocked" || job?.state === "failed";
-  const disabled = Boolean(error || actions.busy || loading || engaged);
+  const disabled = Boolean(
+    error ||
+    actions.busy ||
+    loading ||
+    engaged ||
+    held ||
+    reconcile ||
+    ["blocked", "failed"].includes(rows[0]?.job.state ?? ""),
+  );
   const request = (mode: Phase | "all") => {
     if (mode === "install" || mode === "all") {
       onAsk?.(
@@ -213,7 +256,10 @@ function DeliveryBody({
               type="button"
               size="sm"
               variant="ghost"
-              onClick={refresh}
+              onClick={() => {
+                refresh();
+                tools.refresh();
+              }}
               aria-label={t("refresh")}
             >
               <RefreshCw className="size-3.5" />
@@ -221,7 +267,7 @@ function DeliveryBody({
             <Button
               type="button"
               size="sm"
-              disabled={disabled || !onAsk}
+              disabled={disabled || !ready || !onAsk}
               onClick={() => request("all")}
             >
               {t("newAll")}
@@ -230,6 +276,7 @@ function DeliveryBody({
           </div>
         }
       >
+        <DeliveryTool tool={tool} loading={tools.loading} error={tools.error} />
         {loading ? (
           <p role="status" className="py-3 text-ui-sm text-foreground-subtle">
             {t("loading")}
@@ -297,11 +344,15 @@ function DeliveryBody({
               key={phase}
               phase={phase}
               job={job}
-              disabled={disabled || (phase === "install" && !onAsk)}
+              live={item?.proof?.liveAccess}
+              disabled={
+                disabled || (phase !== "access" && !ready) || (phase === "install" && !onAsk)
+              }
               onRun={() => request(phase)}
             />
           ))}
         </div>
+        {item ? <DeliveryEvidence item={item} /> : null}
         {job && blocked ? (
           <div
             role="alert"
@@ -317,6 +368,13 @@ function DeliveryBody({
             )}
             <code className="break-all text-xs">{code}</code>
           </div>
+        ) : null}
+        {item && blocked ? (
+          <ReviewStatus
+            item={item}
+            busy={actions.busy}
+            onRequest={() => void actions.reviewConsole(item.job)}
+          />
         ) : null}
         {job ? (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -352,7 +410,7 @@ function DeliveryBody({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={actions.busy}
+                  disabled={actions.busy || held}
                   onClick={() => focusDelivery(job.id)}
                 >
                   {t(blocked ? "resume" : "reviewAction")}
@@ -399,7 +457,9 @@ export function ProjectDeliveryPanel({ environments, ...props }: Props) {
           </select>
         </label>
       )}
-      {env ? <DeliveryBody key={env.id} {...props} environmentId={env.id} /> : null}
+      {env ? (
+        <DeliveryBody key={env.id} {...props} environmentId={env.id} vendor={env.provider} />
+      ) : null}
     </section>
   );
 }

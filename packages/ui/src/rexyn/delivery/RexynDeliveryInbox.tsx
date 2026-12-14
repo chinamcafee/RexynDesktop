@@ -9,7 +9,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog.js";
 import { Button } from "@/components/ui/button.js";
+import { ReviewStatus } from "./DeliveryEvidence.js";
 import {
+  heldReview,
+  pendingReconciliation,
   useDeliveryApprovals,
   useDeliveryAction,
   useDeliveryText,
@@ -32,6 +35,8 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
   const t = useDeliveryText();
   const { busy, error, decide } = useDeliveryAction();
   const pricing = c && !facts.machineId;
+  const locked = heldReview(job);
+  const uncertain = pendingReconciliation(item);
   const names = providerPlan?.resources;
   const modes = {
     all: "all",
@@ -63,10 +68,14 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
               {job.current ? t("step." + job.current) : t("blocked")} · {job.code}
             </p>
           ) : null}
+          {job.state === "blocked" ? <ReviewStatus item={item} busy={busy} /> : null}
           {pricing ? (
             <div className="rounded-xl border border-border bg-surface px-3 py-2.5">
               <div className="text-sm font-semibold">
-                {t("price", { amount: (c.hourlyLimitCents / 100).toFixed(2) })}
+                {t("price", {
+                  amount: (c.hourlyLimitCents / 100).toFixed(2),
+                  currency: i.pricing?.currency ?? "—",
+                })}
               </div>
               <div className="mt-1 text-ui-sm text-foreground-subtle">
                 {t("hostCount", { size: c.diskGB, rate: c.bandwidthMbps })} · {t("charge")}
@@ -87,6 +96,16 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
                   {c.zone} · {c.instanceType ?? t("shape")} · {c.imageId}
                 </div>
               ) : null}
+              {i.requirements ? (
+                <div className="text-foreground-subtle">
+                  {t("driver.minimum", {
+                    cpu: i.requirements.cpu,
+                    mem: i.requirements.memoryMiB,
+                    disk: i.requirements.diskGiB,
+                  })}{" "}
+                  · {i.requirements.os} / {i.requirements.architecture}
+                </div>
+              ) : null}
               {i.installationId ? <div>{i.installationId}</div> : null}
             </Field>
             {pricing ? (
@@ -104,7 +123,8 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
               {pricing ? (
                 <>
                   <div>
-                    {c.sshCidr} · TCP 22 · {c.user}
+                    {c.sshCidr} · {providerPlan?.sshPort ? "TCP " + providerPlan.sshPort : "SSH"} ·{" "}
+                    {c.user}
                   </div>
                   <div>{t("freshKey")}</div>
                   <div>{t("firstPin")}</div>
@@ -130,6 +150,11 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
                   </div>
                 </Field>
                 <Field label={t("runtime")}>
+                  {i.storage.controlRole ? (
+                    <div>
+                      {t("driver.controller")} · {i.storage.controlRole}
+                    </div>
+                  ) : null}
                   <div>{i.storage.role}</div>
                   <div className="text-foreground-subtle">{t("runtimeInfo")}</div>
                 </Field>
@@ -166,6 +191,11 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
                   <code>{i.manifestHash}</code>
                 </Field>
               ) : null}
+              {i.execution ? (
+                <Field label={t("driver.release")}>
+                  <code>{i.execution}</code>
+                </Field>
+              ) : null}
               <Field label="SHA-256">
                 <code>{job.digest}</code>
               </Field>
@@ -194,7 +224,7 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
             size="sm"
             variant="outline"
             onClick={() => void decide(job, "reject")}
-            disabled={busy}
+            disabled={busy || locked}
           >
             {t("decline")}
           </Button>
@@ -203,9 +233,9 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
               type="button"
               size="sm"
               onClick={() => void decide(job, "approve")}
-              disabled={busy}
+              disabled={busy || locked || (pricing && !i.pricing?.currency)}
             >
-              {t(busy ? "processing" : "approve")}
+              {t(busy ? "processing" : uncertain ? "driver.reconcile" : "approve")}
             </Button>
           ) : null}
         </AlertDialogFooter>
