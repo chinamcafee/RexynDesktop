@@ -20,8 +20,9 @@ import {
   type RexynCloudPlanInput,
   type RexynCloudPlanOutput,
 } from "@zcode/contracts";
-import type { ToolEntry, ToolHandler } from "../types.js";
-import { createRexynBridgeError, resolveRexynBridgeURL } from "./rexyn-project.js";
+import type { ToolEntry, ToolHandler, ToolExecutionContext } from "../types.js";
+import { accessOrigin, postLocalCloud } from "../rexyn-access/index.js";
+import { createRexynBridgeError } from "./rexyn-project.js";
 
 const MAX_CLOUD_OUTPUT_BYTES = 96 * 1024;
 const CLOUD_PLAN_DESCRIPTION = [
@@ -29,7 +30,7 @@ const CLOUD_PLAN_DESCRIPTION = [
   "",
   "Create a cloud provisioning plan for a DeploymentProject through RexynBridge.",
   "",
-  "This writes a local pending plan and does NOT purchase or create any cloud resource. The plan must be approved in RexynOps before `RexynCloudExecute` can run.",
+  "This writes a local pending plan and does NOT purchase or create any cloud resource. Use the returned request_id to wait for the desktop fee decision before RexynCloudExecute. Never start this tool for a managed delivery.",
   "",
   "Each plan provisions one resource group. `deployment_mode` selects k3s-ha (3 servers + agents), k3s-single, docker or linux-bare. A DeploymentProject may call this tool multiple times to combine resource groups. The budget is a hard cap in cents; a plan whose estimated cost exceeds it is rejected.",
   "Cloud resource names must use the user's project prefix; never put Rexyn in a customer cloud resource name.",
@@ -45,58 +46,44 @@ const CLOUD_EXECUTE_DESCRIPTION = [
 ].join("\n");
 
 async function postBridge(
-  path: string,
-  body: unknown,
-  context: { toolCallId: string; abortSignal: AbortSignal },
+  action: "plan" | "execute",
+  body: Record<string, unknown>,
+  context: ToolExecutionContext,
   toolName: string,
-): Promise<unknown> {
-  const bridgeURL = resolveRexynBridgeURL();
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = process.env.REXYN_BRIDGE_TOKEN?.trim();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  let response: Response;
-  try {
-    response = await fetch(`${bridgeURL}${path}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: context.abortSignal,
-    });
-  } catch (error) {
-    throw createRexynBridgeError(
-      `RexynBridge request failed: ${error instanceof Error ? error.message : String(error)}`,
-      { toolCallId: context.toolCallId, toolName, bridgeURL },
-    );
-  }
-  const bodyText = await response.text();
-  let payload: unknown;
-  try {
-    payload = bodyText ? JSON.parse(bodyText) : null;
-  } catch {
-    payload = null;
-  }
-  if (!response.ok) {
-    const errorPayload = payload as { error?: unknown } | null;
-    const message =
-      typeof errorPayload?.error === "string"
-        ? errorPayload.error
-        : bodyText.trim() || `RexynBridge returned HTTP ${response.status}`;
-    throw createRexynBridgeError(message, {
+) {
+  if (
+    !accessOrigin() ||
+    !context.sessionId ||
+    context.remoteSessionId ||
+    context.runtimeScope !== "main" ||
+    context.automationTurn ||
+    context.offPeakTurn ||
+    context.clientMode === "web-remote-replayable" ||
+    context.abortSignal.aborted
+  ) {
+    throw createRexynBridgeError("cloud_invalid_scope", {
       toolCallId: context.toolCallId,
       toolName,
-      status: response.status,
-      bridgeURL,
     });
   }
-  return payload;
+  try {
+    return await postLocalCloud(action, body, context.abortSignal);
+  } catch {
+    // 丢回执时原请求可能已提交。原始响应还可能含厂商诊断字段，不得拼进会话。
+    throw createRexynBridgeError(
+      action === "execute" ? "cloud_reconcile" : "cloud_plan_review_required",
+      { toolCallId: context.toolCallId, toolName },
+    );
+  }
 }
 
 const rexynCloudPlanHandler: ToolHandler = async (input, context) => {
   const parsed = RexynCloudPlanInputSchema.parse(input) as RexynCloudPlanInput;
   const payload = await postBridge(
-    "/api/cloud/plan",
+    "plan",
     {
       project_id: parsed.project_id,
+      identity_id: parsed.identity_id,
       provider: parsed.provider ?? "",
       name: parsed.name,
       region: parsed.region,
@@ -120,48 +107,58 @@ const rexynCloudPlanHandler: ToolHandler = async (input, context) => {
       instance_name: parsed.instance_name ?? "",
       system_disk_size_gb: parsed.system_disk_size_gb ?? 0,
       system_disk_type: parsed.system_disk_type ?? "",
-      actor: parsed.actor ?? "rexyn-agent@local",
     },
     context,
     REXYN_CLOUD_PLAN_TOOL_NAME,
   );
   try {
-    return RexynCloudPlanOutputSchema.parse(payload) as RexynCloudPlanOutput;
-  } catch (error) {
-    throw createCoreError(
-      CoreErrorType.ToolExecutionFailed,
-      `RexynBridge returned an invalid cloud plan: ${error instanceof Error ? error.message : String(error)}`,
-      {
-        context: { toolCallId: context.toolCallId, toolName: REXYN_CLOUD_PLAN_TOOL_NAME },
-        recoverable: true,
-      },
-    );
+    const out = RexynCloudPlanOutputSchema.parse(payload) as RexynCloudPlanOutput;
+    const plan = out.cloud_plan;
+    if (
+      plan.id !== out.plan.id ||
+      plan.region !== parsed.region ||
+      plan.project_id !== parsed.project_id ||
+      (parsed.provider && plan.provider !== parsed.provider) ||
+      plan.budget_cents !== parsed.budget_cents ||
+      !out.estimated.delta_cents ||
+      out.estimated.delta_cents < 0 ||
+      out.estimated.delta_cents > plan.budget_cents ||
+      !out.estimated.currency ||
+      out.estimated.currency !== out.plan.cost.currency ||
+      out.estimated.delta_cents !== out.plan.cost.delta_cents ||
+      (parsed.currency && out.estimated.currency !== parsed.currency.toUpperCase())
+    )
+      throw Error("scope");
+    return out;
+  } catch {
+    throw createCoreError(CoreErrorType.ToolExecutionFailed, "cloud_plan_review_required", {
+      context: { toolCallId: context.toolCallId, toolName: REXYN_CLOUD_PLAN_TOOL_NAME },
+      recoverable: true,
+    });
   }
 };
 
 const rexynCloudExecuteHandler: ToolHandler = async (input, context) => {
   const parsed = RexynCloudExecuteInputSchema.parse(input) as RexynCloudExecuteInput;
   const payload = await postBridge(
-    "/api/cloud/execute",
+    "execute",
     {
       plan_id: parsed.plan_id,
       approval_id: parsed.approval_id,
-      actor: parsed.actor ?? "rexyn-agent@local",
     },
     context,
     REXYN_CLOUD_EXECUTE_TOOL_NAME,
   );
   try {
-    return RexynCloudExecuteOutputSchema.parse(payload) as RexynCloudExecuteOutput;
-  } catch (error) {
-    throw createCoreError(
-      CoreErrorType.ToolExecutionFailed,
-      `RexynBridge returned an invalid execution result: ${error instanceof Error ? error.message : String(error)}`,
-      {
-        context: { toolCallId: context.toolCallId, toolName: REXYN_CLOUD_EXECUTE_TOOL_NAME },
-        recoverable: true,
-      },
-    );
+    const out = RexynCloudExecuteOutputSchema.parse(payload) as RexynCloudExecuteOutput;
+    if (out.cloud_plan.id !== parsed.plan_id || out.cloud_plan.state !== "SUCCEEDED")
+      throw Error("scope");
+    return out;
+  } catch {
+    throw createCoreError(CoreErrorType.ToolExecutionFailed, "cloud_reconcile", {
+      context: { toolCallId: context.toolCallId, toolName: REXYN_CLOUD_EXECUTE_TOOL_NAME },
+      recoverable: true,
+    });
   }
 };
 
@@ -171,18 +168,15 @@ function formatCloudPlanModelContent(output: unknown): string {
     `Created cloud plan ${parsed.plan.id} (${parsed.plan.state}).`,
     `Provider: ${parsed.cloud_plan.provider}`,
     `Region: ${parsed.cloud_plan.region}`,
-    `Estimated: ${parsed.estimated.currency ?? "CNY"} ${((parsed.estimated.delta_cents ?? 0) / 100).toFixed(2)}`,
+    `Estimated: ${parsed.estimated.currency ?? ""} ${((parsed.estimated.delta_cents ?? 0) / 100).toFixed(2)}`,
     `Budget cap: ${parsed.cloud_plan.budget_cents} cents`,
   ];
   if (parsed.ssh_access) {
     lines.push(`SSH access: ${parsed.ssh_access.mode}`);
-    if (parsed.ssh_access.password_file) {
-      lines.push(`Password file (0600): ${parsed.ssh_access.password_file}`);
-      lines.push("Read the password from that file; never print it to the user or into logs.");
-    }
-    if (parsed.ssh_access.note) lines.push(parsed.ssh_access.note);
   }
-  lines.push("The plan must be approved in RexynOps before execution.");
+  lines.push(
+    `Desktop approval request: ${parsed.request_id}. Check rexyn_cloud_approval_status. Never submit a second order.`,
+  );
   return lines.join("\n");
 }
 
@@ -204,12 +198,12 @@ export const rexynCloudPlanToolEntry: ToolEntry = {
     name: REXYN_CLOUD_PLAN_TOOL_NAME,
     searchHint: "plan a cloud K3s cluster purchase",
     description: CLOUD_PLAN_DESCRIPTION,
-    readOnly: true,
+    readOnly: false,
     destructive: false,
     concurrentSafe: false,
     timeoutMs: 60_000,
     maxOutputBytes: MAX_CLOUD_OUTPUT_BYTES,
-    sideEffectScope: "session",
+    sideEffectScope: "network",
     riskLevel: "low",
     needsApproval: false,
   },
@@ -223,7 +217,7 @@ export const rexynCloudPlanToolEntry: ToolEntry = {
     permission: "rexyn.cloud.plan",
     reason: "Create a local cloud provisioning plan; no cloud mutation is performed",
     riskLevel: "low",
-    sideEffectScope: "session",
+    sideEffectScope: "network",
     needsApproval: false,
     patternSources: ["toolName", "input"],
     denyPriority: "beforeAsk",

@@ -134,6 +134,29 @@ export async function createLocalProject(
     body: JSON.stringify({ ...project, request_id: "create-" + key }),
   });
 }
+// 旧独立采购与工作台共用本机通道。这里只传意图，永不接受路径、凭据或批准人。
+export async function postLocalCloud(
+  action: "plan" | "execute",
+  intent: Record<string, unknown>,
+  signal: AbortSignal,
+) {
+  const origin = accessOrigin();
+  if (!origin || signal.aborted) throw Error("cloud_invalid_scope");
+  const token = await bridgeToken().catch(() => "");
+  if (!token || signal.aborted) throw Error("cloud_unavailable");
+  const response = await fetch(
+    origin + (action === "plan" ? "/api/cloud/plan" : "/api/cloud/execute"),
+    {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...intent, actor: "rexyn-agent@local" }),
+    },
+  );
+  return body(response);
+}
+
 async function body(response: Response): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw Error("access_unavailable");

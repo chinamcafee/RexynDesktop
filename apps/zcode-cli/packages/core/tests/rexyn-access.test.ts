@@ -459,3 +459,113 @@ describe("managed project creation", () => {
     expect(sent).toHaveLength(5);
   });
 });
+
+describe("managed cloud plan and actual desktop approval", () => {
+  const planInput = {
+    project_id: "deploy",
+    identity_id: "fourth:user",
+    provider: "fourth",
+    name: "example",
+    region: "example-region",
+    deployment_mode: "linux-bare",
+    budget_cents: 2000,
+    currency: "CNY",
+    ssh_access_mode: "cloud_keypair",
+  };
+  const receipt = {
+    request_id: "req",
+    plan: {
+      id: "plan-a",
+      state: "PENDING",
+      risk: "L2",
+      cost: { currency: "CNY", delta_cents: 101 },
+    },
+    estimated: { currency: "CNY", delta_cents: 101 },
+    cloud_plan: {
+      id: "plan-a",
+      state: "PENDING",
+      project_id: "deploy",
+      provider: "fourth",
+      region: "example-region",
+      expires_at: "2030-12-20T00:00:00Z",
+      budget_cents: 2000,
+      provider_plan: { request: "sensitive-marker" },
+    },
+    ssh_access: { mode: "cloud_keypair", password_file: "sensitive-marker" },
+  };
+  it("uses a neutral schema, returns the pending request id and excludes raw provider bodies", async () => {
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:13456");
+    vi.stubEnv("REXYN_BRIDGE_TOKEN", "synthetic-session-token");
+    const fetcher = vi.fn(async () => Response.json(receipt));
+    vi.stubGlobal("fetch", fetcher);
+    const tools = registered();
+    const plan = tools.get("RexynCloudPlan")!;
+    expect(plan.metadata.readOnly).toBe(false);
+    expect(JSON.stringify(plan.inputSchema)).not.toMatch(/tencent|aliyun|volcengine/i);
+    for (const invalid of [
+      { identity_id: "" },
+      { ssh_access_mode: "thirdparty_keypair" },
+      { actor: "operator@desktop" },
+    ]) {
+      await expect(plan.handler({ ...planInput, ...invalid }, context())).rejects.toThrow();
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    const result = await plan.handler(planInput, context());
+    expect(result).toMatchObject({ request_id: "req", cloud_plan: { id: "plan-a" } });
+    expect(JSON.stringify(result)).not.toContain("sensitive-marker");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith(
+      "http://127.0.0.1:13456/api/cloud/plan",
+      expect.objectContaining({
+        redirect: "error",
+        method: "POST",
+        headers: expect.objectContaining({ Authorization: "Bearer synthetic-session-token" }),
+        body: expect.stringContaining('"identity_id":"fourth:user"'),
+      }),
+    );
+    fetcher.mockImplementationOnce(async () =>
+      Response.json({ ...receipt, cloud_plan: { ...receipt.cloud_plan, provider: "wrong" } }),
+    );
+    await expect(plan.handler(planInput, context())).rejects.toThrow();
+    const execute = tools.get("RexynCloudExecute")!;
+    expect(execute.permission.needsApproval).toBe(true);
+    fetcher.mockImplementationOnce(async () =>
+      Response.json({
+        cloud_plan: { ...receipt.cloud_plan, state: "SUCCEEDED" },
+        result: {
+          status: "APPLIED",
+          resources: [{ id: "vm", kind: "compute.instance", labels: { raw: "sensitive-marker" } }],
+        },
+      }),
+    );
+    const applied = await execute.handler({ plan_id: "plan-a", approval_id: "fee-a" }, context());
+    expect(applied).toMatchObject({ result: { resources: [{ id: "vm" }] } });
+    expect(JSON.stringify(applied)).not.toContain("sensitive-marker");
+  });
+  it("rejects non-local, stale or ambiguous calls and never replays a write", async () => {
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:13456");
+    const call = registered().get("RexynCloudExecute")!;
+    const input = { plan_id: "plan-a", approval_id: "fee-a" };
+    vi.stubEnv("REXYN_BRIDGE_TOKEN", "synthetic-session-token");
+    const fetcher = vi.fn(async () =>
+      Response.json({ detail: "sensitive-marker" }, { status: 502 }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    vi.stubEnv("REXYN_BRIDGE_URL", "https://outside.invalid");
+    await expect(call.handler(input, context())).rejects.toThrow();
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:13456");
+    await expect(call.handler(input, { ...context(), automationTurn: true })).rejects.toThrow();
+    await expect(
+      call.handler(input, { ...context(), abortSignal: AbortSignal.abort() }),
+    ).rejects.toThrow();
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.stubEnv("REXYN_BRIDGE_TOKEN", "");
+    vi.stubEnv("REXYN_HOME", "");
+    vi.stubEnv("REXYN_BRIDGE_DATA_DIR", "");
+    await expect(call.handler(input, context())).rejects.toThrow();
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.stubEnv("REXYN_BRIDGE_TOKEN", "synthetic-session-token");
+    await expect(call.handler(input, context())).rejects.toThrow(/cloud_reconcile/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});

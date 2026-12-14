@@ -29,7 +29,7 @@ export const RexynProjectCreateInputSchema = z
       .min(1)
       .max(64)
       .describe(
-        "Provider id supplied by the current Rexyn provider catalog/session (for example tencent). Never invent or silently fall back to a provider.",
+        "Provider id supplied by the current Rexyn provider catalog/session. Never invent or silently fall back to a provider.",
       ),
     profile: z
       .string()
@@ -101,7 +101,7 @@ export const RexynProjectBindClusterInputSchema = z
       .string()
       .min(1)
       .max(64)
-      .describe("Provider id from the current Rexyn provider catalog (for example tencent)."),
+      .describe("Provider id from the current Rexyn provider catalog."),
     region: z
       .string()
       .min(1)

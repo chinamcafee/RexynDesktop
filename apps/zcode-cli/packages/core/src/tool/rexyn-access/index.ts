@@ -29,10 +29,12 @@ export function canUseRexynAccess(config: LocalSession) {
     Boolean(accessOrigin()) &&
     kind === "desktop-continuous" &&
     config.clientMode !== "web-remote-replayable" &&
-    (config.taskType === undefined || config.taskType === "interactive" || config.taskType === "fork")
+    (config.taskType === undefined ||
+      config.taskType === "interactive" ||
+      config.taskType === "fork")
   );
 }
-export { accessOrigin, createLocalProject, endAccessSession } from "./adapter.js";
+export { accessOrigin, createLocalProject, endAccessSession, postLocalCloud } from "./adapter.js";
 
 function matches(verb: RexynAccessAction, input: RexynAccessInput) {
   if ("handoff_id" in input && input.handoff_id && (!input.lease_id || !input.generation))

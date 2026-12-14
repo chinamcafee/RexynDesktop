@@ -11,6 +11,12 @@ export const REXYN_CLOUD_EXECUTE_TOOL_NAME = "RexynCloudExecute";
 export const RexynCloudPlanInputSchema = z
   .object({
     project_id: z.string().min(1).max(200).describe("DeploymentProject id."),
+    identity_id: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .describe("Selected cloud identity in this deployment environment."),
     provider: z
       .string()
       .min(1)
@@ -61,18 +67,22 @@ export const RexynCloudPlanInputSchema = z
       .optional()
       .describe("Optional k3s-ha worker agent count."),
     budget_cents: z.number().int().positive().describe("Maximum approved budget in cents."),
-    currency: z.string().min(1).max(8).default("CNY"),
+    currency: z
+      .string()
+      .length(3)
+      .optional()
+      .describe("Currency from the current quote, if known."),
     k8s_version: z.string().max(64).optional().describe("K3s version to install."),
     vpc_id: z
       .string()
       .max(120)
       .optional()
-      .describe("Existing VPC id; required by the tencent API adapter."),
+      .describe("Existing VPC id for the selected account and region."),
     subnet_id: z
       .string()
       .max(120)
       .optional()
-      .describe("Existing subnet id; required by the tencent API adapter."),
+      .describe("Existing subnet id for the selected account and region."),
     security_group_ids: z
       .array(z.string().min(1).max(120))
       .max(10)
@@ -92,14 +102,14 @@ export const RexynCloudPlanInputSchema = z
       .optional()
       .describe("Public bandwidth in Mbps."),
     ssh_access_mode: z
-      .enum(["password", "local_keypair", "tencent_keypair"])
+      .enum(["password", "local_keypair", "cloud_keypair"])
       .optional()
       .describe(
         [
           "How the operator SSHes into the new hosts. Choose one and state it to the user before planning:",
-          "password = Rexyn generates a strong password, stores it in a 0600 file and returns only its path (the password never enters the plan or the model context);",
+          "password = Rexyn generates a strong password, keeps it outside the conversation, and returns only the approved login mode;",
           "local_keypair = use a key pair that already exists on this machine, public half imported to the cloud (recommended default);",
-          "tencent_keypair = create the key pair in the cloud console/API and download the private key once.",
+          "cloud_keypair = create the key pair in the cloud console/API and download the private key once.",
           "Defaults to local_keypair when omitted. The chosen mode is reported back as ssh_access.",
         ].join(" "),
       ),
@@ -115,12 +125,7 @@ export const RexynCloudPlanInputSchema = z
       .max(2048)
       .optional()
       .describe("System disk size in GiB."),
-    system_disk_type: z
-      .string()
-      .max(40)
-      .optional()
-      .describe("System disk type, for example CLOUD_PREMIUM."),
-    actor: z.string().max(200).optional().describe("Operator identity for audit."),
+    system_disk_type: z.string().max(40).optional().describe("Disk type from current inventory."),
   })
   .strict();
 
@@ -130,6 +135,7 @@ export const RexynCloudPlanRuntimeInputSchema = RexynCloudPlanInputSchema;
 
 export const RexynCloudPlanOutputSchema = z
   .object({
+    request_id: z.string().min(1),
     plan: z
       .object({
         id: z.string(),
@@ -140,9 +146,9 @@ export const RexynCloudPlanOutputSchema = z
             currency: z.string().optional(),
             delta_cents: z.number().optional(),
           })
-          .passthrough(),
+          .strip(),
       })
-      .passthrough(),
+      .strip(),
     cloud_plan: z
       .object({
         id: z.string(),
@@ -153,26 +159,17 @@ export const RexynCloudPlanOutputSchema = z
         state: z.string(),
         expires_at: z.string(),
       })
-      .passthrough(),
+      .strip(),
     estimated: z
       .object({
         currency: z.string().optional(),
         delta_cents: z.number().optional(),
       })
-      .passthrough(),
-    // ssh_access tells the operator how to log in. In password mode the secret
-    // itself is never returned — only the 0600 file it was written to.
-    ssh_access: z
-      .object({
-        mode: z.string(),
-        password_file: z.string().optional(),
-        note: z.string().optional(),
-      })
-      .passthrough()
-      .optional(),
-    decision: z.record(z.string(), z.unknown()).optional(),
+      .strip(),
+    // 只投影登录方式。路径和凭据只保留在控制面。
+    ssh_access: z.object({ mode: z.string() }).optional(),
   })
-  .passthrough();
+  .strip();
 
 export type RexynCloudPlanOutput = z.infer<typeof RexynCloudPlanOutputSchema>;
 export const RexynCloudPlanOutputJsonSchema = toToolJsonSchema(RexynCloudPlanOutputSchema);
@@ -186,7 +183,6 @@ export const RexynCloudExecuteInputSchema = z
       .min(1)
       .max(200)
       .describe("Approval id issued by the RexynOps approval flow."),
-    actor: z.string().max(200).optional().describe("Operator identity for audit."),
   })
   .strict();
 
@@ -203,10 +199,22 @@ export const RexynCloudExecuteOutputSchema = z
         provider: z.string(),
         region: z.string(),
       })
-      .passthrough(),
-    result: z.record(z.string(), z.unknown()).optional(),
+      .strip(),
+    result: z.object({
+      status: z.string(),
+      resources: z
+        .array(
+          z.object({
+            id: z.string(),
+            kind: z.string(),
+            region: z.string().optional(),
+            status: z.string().optional(),
+          }),
+        )
+        .optional(),
+    }),
   })
-  .passthrough();
+  .strip();
 
 export type RexynCloudExecuteOutput = z.infer<typeof RexynCloudExecuteOutputSchema>;
 export const RexynCloudExecuteOutputJsonSchema = toToolJsonSchema(RexynCloudExecuteOutputSchema);
