@@ -13,7 +13,7 @@
  */
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -74,13 +74,24 @@ export function resolveBridgeBinary(
   options: Pick<SupervisorOptions, "env" | "resourcesDir" | "repoRoot"> = {},
 ): string | null {
   const env = options.env ?? process.env;
+  const binary = process.platform === "win32" ? "rexyn-bridge.exe" : "rexyn-bridge";
+  // 在受管安装中选中外部 Bridge 会连带改变云工具信任根并泄露桌面签名能力。
+  // 开发态由调用方显式提供 repoRoot，保留源码工作树的独立覆盖。
+  if (options.resourcesDir && !options.repoRoot) {
+    const embedded = join(options.resourcesDir, binary);
+    try {
+      return lstatSync(embedded).isFile() ? embedded : null;
+    } catch {
+      return null;
+    }
+  }
   const explicit = env["REXYN_BRIDGE_BIN"]?.trim();
   if (explicit) return existsSync(explicit) ? explicit : null;
   const candidates = [
-    options.repoRoot ? join(options.repoRoot, "RexynControlPlane", "rexyn-bridge") : null,
+    options.repoRoot ? join(options.repoRoot, "RexynControlPlane", binary) : null,
     // submodule 布局：RexynDesktop 是 RexynOpsProjects 的子模块，ControlPlane 与它同级。
-    options.repoRoot ? join(options.repoRoot, "..", "RexynControlPlane", "rexyn-bridge") : null,
-    options.resourcesDir ? join(options.resourcesDir, "rexyn-bridge") : null,
+    options.repoRoot ? join(options.repoRoot, "..", "RexynControlPlane", binary) : null,
+    options.resourcesDir ? join(options.resourcesDir, binary) : null,
   ].filter((value): value is string => Boolean(value));
   return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
@@ -291,7 +302,9 @@ export class RexynBridgeSupervisor {
     this.binary = resolveBridgeBinary(this.options);
     this.binaryMtimeMs = this.currentBinaryMtime() ?? undefined;
     if (!this.binary && previous !== this.binary) {
-      this.lastError = "未找到 rexyn-bridge 二进制；设置 REXYN_BRIDGE_BIN，或在 RexynControlPlane 下执行 go build";
+      this.lastError = this.options.repoRoot
+        ? "开发环境未找到 rexyn-bridge，请检查本机编译结果"
+        : "安装包中的受管 Bridge 缺失，请重新安装经核验的完整应用";
       this.log(this.lastError);
     }
   }

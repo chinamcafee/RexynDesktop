@@ -18,7 +18,7 @@ import {
   restoreTargetNodePtyPrebuild,
 } from "./scripts/node-pty-package-assets.mjs";
 import { cleanupPackagedSourcemaps } from "./scripts/packaged-sourcemap-cleanup.mjs";
-import { buildRexynBridge } from "./scripts/prepare-rexyn-bridge.mjs";
+import { buildManagedBridge, checkManagedBridge } from "./scripts/prepare-rexyn-bridge.mjs";
 import { pruneIncompatiblePlatformPackages } from "./scripts/packaged-platform-dependency-prune.mjs";
 import { getTargetPlatform } from "./scripts/target-platform.mjs";
 import {
@@ -366,14 +366,6 @@ function resolvePackagedResourcesDir(context) {
 }
 
 /**
- * 把 Rexyn Bridge 打进 Resources。
- *
- * 主进程的 `RexynBridgeSupervisor` 在 managed 模式下会去找
- * `{process.resourcesPath}/rexyn-bridge` 并自行拉起；缺了这个文件，正式版启动后
- * 前端所有 `/api/v2` 请求都会 `net::ERR_CONNECTION_REFUSED`（Bridge 页显示「异常」）。
- * 之前只有 dev 能用，是因为 dev 走的是 `RexynControlPlane/rexyn-bridge` 那份构建产物。
- */
-/**
  * 把电脑控制引擎打进 `Contents/Frameworks`。
  *
  * 引擎必须是主 app 的私有组件，不能落在 /Applications：`LSUIElement` 只隐藏
@@ -532,25 +524,19 @@ function signPackagedApp(context) {
   );
 }
 
-function copyRexynBridgeIntoResources(resourcesDir) {
-  const candidates = [
-    resolve(workspaceRoot, "RexynControlPlane", "rexyn-bridge"),
-    // submodule 布局：RexynDesktop 与 RexynControlPlane 同级。
-    resolve(workspaceRoot, "..", "RexynControlPlane", "rexyn-bridge"),
-  ];
-  const source = candidates.find((candidate) => existsSync(candidate));
-  if (!source) {
-    // 不静默跳过：没有 Bridge 的安装包等于不可用，必须在构建期暴露。
-    console.warn(
-      "[builder] 未找到 Rexyn Bridge，安装包将无法托管本地服务。" +
-        "请先在 RexynControlPlane 下执行 `go build -o rexyn-bridge ./cmd/rexyn-bridge`。",
-    );
-    return;
+// 受管程序必须先签再计算摘要。Bridge 固定这一批摘要，后续只许验签，不可重签。
+function signCloudProgram(context) {
+  if (context.electronPlatformName === "win32") {
+    return (program) => signWindowsHelper(context, program);
   }
-  const target = resolve(resourcesDir, "rexyn-bridge");
-  cpSync(source, target);
-  chmodSync(target, 0o755);
-  console.log(`[builder] Rexyn Bridge 已打入 Resources: ${target}`);
+  if (context.electronPlatformName !== "darwin") return undefined;
+  const identity = shouldEnableMacSigning ? rawMacSigningIdentity : resolveLocalSigningIdentity();
+  if (!identity) throw new Error("Missing signing identity for managed cloud programs");
+  return (program) => {
+    const flags = shouldEnableMacSigning ? ["--options", "runtime", "--timestamp"] : ["--timestamp=none"];
+    execFileSync("codesign", ["--force", "--sign", identity, ...flags, program], { stdio: "inherit" });
+    execFileSync("codesign", ["--verify", "--strict", program], { stdio: "inherit" });
+  };
 }
 
 function normalizeAsarEntry(entry) {
@@ -901,9 +887,6 @@ export default {
       `${JSON.stringify(installerMetadata, null, 2)}\n`,
     );
     console.log(`[builder] installer version=${installerMetadata.appVersion}`);
-    // 每次打包都重新编译 Bridge，保证安装包里的后端与源码同版本。
-    // 放在 beforePack 而不是 npm prepare：直接跑 electron-builder 时也能覆盖到。
-    runTimedSync("beforePack:buildRexynBridge", () => buildRexynBridge());
     runTimedSync("beforePack:restoreTargetNodePtyPrebuild", () =>
       restoreTargetNodePtyPrebuild({ desktopPackageRoot, targetPlatform }),
     );
@@ -984,9 +967,13 @@ export default {
     runTimedSync("afterPack:assertPackagedMacElectronLocales", () =>
       assertPackagedMacElectronLocales(context),
     );
-    // 正式版没有 Bridge 就等于不可用：必须在打包期把它放进 Resources。
-    runTimedSync("afterPack:copyRexynBridge", () =>
-      copyRexynBridgeIntoResources(resolvePackagedResourcesDir(context)),
+    // 直接在本次封包目录构建，不能回退到仓库里的旧二进制。
+    await runTimedAsync("afterPack:buildManagedBridge", () =>
+      buildManagedBridge({
+        resourcesDir: resolvePackagedResourcesDir(context),
+        platform: actualWindowsTarget ?? targetPlatform,
+        signBinary: signCloudProgram(context),
+      }),
     );
     // 引擎属于主 app 的私有组件，必须放在 Frameworks 里，不能出现在 Launchpad。
     runTimedSync("afterPack:copyRexynCuaEngine", () =>
@@ -1036,6 +1023,18 @@ export default {
     runTimedSync("afterPack:signPackagedApp", () => signPackagedApp(context));
   },
   afterSign: async (context) => {
+    const cloudTarget = context.electronPlatformName === "win32"
+      ? resolveElectronBuilderWindowsTarget({
+          electronPlatformName: context.electronPlatformName,
+          arch: context.arch,
+          configuredTargetPlatform: targetPlatform,
+        })
+      : targetPlatform;
+    const cloud = checkManagedBridge(resolvePackagedResourcesDir(context), cloudTarget);
+    if (context.electronPlatformName === "win32" && shouldEnableWindowsVsign) {
+      for (const program of cloud.programs) assertSignedWindowsHelper(context, "cloud-tools/" + program);
+      assertSignedWindowsHelper(context, "rexyn-bridge.exe");
+    }
     if (context.electronPlatformName === "win32") {
       assertSignedWindowsHelper(context, "tools/runtime-host/zcode-runtime-host.exe");
       assertSignedWindowsHelper(context, "tools/runtime-host/zcode-installer-process-helper.exe");
@@ -1261,6 +1260,8 @@ export default {
     // CUA Helper 在独立 job 中已完成 Developer ID 签名和 notarization staple；
     // electron-builder 若再次签名嵌套 Helper 会改变 CDHash，使最终用户包中的 staple 失效。
     signIgnore: [
+      "[/\\\\]Contents[/\\\\]Resources[/\\\\]cloud-tools([/\\\\]|$)",
+      "[/\\\\]Contents[/\\\\]Resources[/\\\\]rexyn-bridge$",
       "[/\\\\]Contents[/\\\\]Resources[/\\\\]cua-helper([/\\\\]|$)",
       "[/\\\\]Contents[/\\\\]Resources[/\\\\]glm([/\\\\]|$)",
       "[/\\\\]Contents[/\\\\]Resources[/\\\\]tools([/\\\\]|$)",

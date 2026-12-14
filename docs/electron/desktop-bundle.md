@@ -1,5 +1,7 @@
 # Desktop 打包参数
 
+> [云工具与交付交接规格](managed-cloud-tools.md) 规定云工具编译、封包、签名及检查顺序。
+
 `pnpm bundle:desktop` 现在支持通过参数指定目标操作系统和 CPU 架构，用来驱动不同平台的桌面端打包。
 
 ## RexynDesktop 安装包版本

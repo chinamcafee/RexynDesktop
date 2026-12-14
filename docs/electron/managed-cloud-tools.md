@@ -33,3 +33,13 @@ The isolated Electron acceptance uses a temporary profile and a synthetic HTTPS 
 ## Acceptance surface
 
 The account view lists every managed driver returned by the local Bridge with version, inventory and delivery support. Environment creation starts unselected. Disable unsupported writes and keep usable read-only details. An unknown imported credential must never trigger a probe against another cloud. The project delivery view shows the selected environment, coverage and receipts including the currently live lease. The signed fee card uses the plan's comparison and currency. No progress or approval depends on an inferred vendor, machine name or historical port. The scope review separates one-shot read-only console help from approval. The E2E covers a fourth synthetic cloud, blocked interaction, an expired lease with a stale port, safe human recovery, the existing three stages, English and Chinese, narrow view, light theme and dark theme.
+
+## Packaging and readback
+
+The assembly hook builds the target installations afresh from the sibling control plane. A loose development Bridge cannot supply the packaged runtime. All precompiled command mappings are enumerated in the cloud pack owned by the control plane. The desktop integration knows only the platform, architecture, build entry, release digest and verification command. No separate CLI runtime or per-user setup is required. The optional external Bridge has no managed desktop grant key. A packaged supervisor prefers the embedded binary and will not select an ambient executable override.
+
+`afterPack → sign command programs → hash and sign release.json → link pins into Bridge → sign Bridge → check embedded release → seal application → afterSign compare final digests`
+
+Check the declared OS, architecture, regular files, signatures, action counts, program digest and the Bridge's fresh zero-account receipt. Reject a stale, incomplete, duplicated or differently signed release. Native checks run with an isolated empty profile before installer creation. Foreign builds can validate file bytes only, and require target-host acceptance. Installed apps do not need the build directory. Preserve the normal developer-only preparation entry for source development.
+
+If comparison data becomes invalid while the fee details are scrolled, disable approval and keep the reason visible next to the decision controls, even in a short window.
