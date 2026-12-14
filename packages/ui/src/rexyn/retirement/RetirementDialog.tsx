@@ -1,0 +1,416 @@
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ChevronRight,
+  CircleCheck,
+  ClipboardCheck,
+  CloudOff,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
+import { cn } from "@/components/lib/utils.js";
+import { Button } from "@/components/ui/button.js";
+import { Checkbox } from "@/components/ui/checkbox.js";
+import { Input } from "@/components/ui/input.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
+import type { DeploymentProject } from "../useDeploymentProjects.js";
+import {
+  retirementHelp,
+  useRetirement,
+  useRetirementText,
+  type RetirementItem,
+  type RetirementPlan,
+} from "./useRetirement.js";
+
+function PlanLine({ item }: { item: RetirementItem }) {
+  const t = useRetirementText();
+  const { kind, id, effect, state, reason } = item;
+  const info = [item.vendor, item.region, item.identityId, item.parent].filter(Boolean).join(" · ");
+  const human = [
+    "already_absent",
+    "adopted",
+    "persistent_data",
+    "existing_or_unproven",
+    "no_creation_receipts",
+    "verify_billing",
+  ].includes(reason ?? "");
+  const detail = ["sessions", "access", "ledger", "billing", "external", "workspace"].includes(kind)
+    ? ""
+    : id;
+  return (
+    <li className="flex min-w-0 items-start gap-2 py-2 text-ui-caption">
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="font-medium text-foreground">
+            {t("kind." + kind)}
+            {item.count ? " · " + item.count : ""}
+          </span>
+          {detail && (
+            <span className="min-w-0 font-mono text-ui-sm break-all text-foreground-subtle">
+              {detail}
+            </span>
+          )}
+        </div>
+        {info && <div className="mt-0.5 break-all text-foreground-subtle">{info}</div>}
+        {human && <div className="mt-0.5 text-foreground-subtle">{t("reason." + reason)}</div>}
+      </div>
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-1",
+          state === "done"
+            ? "text-success"
+            : effect === "release"
+              ? "text-destructive"
+              : state === "submitted"
+                ? "text-warning"
+                : "text-foreground-subtle",
+        )}
+      >
+        {state === "done" && <CircleCheck className="size-3.5" aria-hidden />}
+        {state === "submitted"
+          ? t("pending")
+          : state === "done"
+            ? t("result." + effect)
+            : t("effect." + effect)}
+      </span>
+    </li>
+  );
+}
+function PlanItems({ plan, confirming }: { plan: RetirementPlan; confirming: boolean }) {
+  const t = useRetirementText();
+  const actions = plan.actions.filter(
+    (i) => i.effect !== "retain" && (!confirming || i.effect === "release"),
+  );
+  const retained = plan.actions.filter((i) => i.effect === "retain");
+  return (
+    <>
+      {(
+        [
+          ["steps", actions],
+          ["remain", retained],
+        ] as const
+      ).map(([title, items]) =>
+        !items.length || (confirming && title === "remain") ? null : (
+          <section key={title} className="space-y-1">
+            <h3 className="text-ui-sm font-medium text-foreground-subtle">
+              {t(title)} · {items.length}
+            </h3>
+            <ul className="divide-y divide-border rounded-xl border border-border px-3">
+              {items.map((i) => (
+                <PlanLine item={i} key={[i.kind, i.id, i.parent].join("/")} />
+              ))}
+            </ul>
+          </section>
+        ),
+      )}
+    </>
+  );
+}
+
+type Props = { project: DeploymentProject; close: () => void; remove: () => void };
+export function RetirementDialog({ project, close, remove }: Props) {
+  const t = useRetirementText();
+  const { busy, failure, plan, run } = useRetirement(project);
+  const [confirming, setConfirming] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [checked, setChecked] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const review = plan?.state === "review";
+  const resume = plan?.state === "blocked";
+  const running = plan?.state === "running";
+  const released = plan?.state === "complete";
+  const conflicts = plan?.blockers ?? [];
+  const canDecide = !!plan && ((review && !expired && conflicts.length === 0) || resume);
+  const challenge = confirming && canDecide;
+  const failed = !!failure;
+  const active = !!busy;
+  const waiting = busy === "saving";
+  useEffect(() => {
+    if (!plan || plan.state !== "review") {
+      setExpired(false);
+      return;
+    }
+    const remaining = Date.parse(plan.expiresAt) - Date.now();
+    setExpired(remaining <= 0);
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setExpired(true), remaining);
+    return () => window.clearTimeout(timer);
+  }, [plan]);
+  const choose = () => {
+    setTyped("");
+    setChecked(false);
+    setConfirming(true);
+  };
+  const decide = () => {
+    if (!plan || !challenge || typed !== project.name || (plan.cloudWrite && !checked)) return;
+    setConfirming(false);
+    void run({
+      type: "decide",
+      action: resume ? "resume" : "approve",
+      plan,
+      name: typed,
+      acknowledged: checked,
+    });
+  };
+  const status = plan?.state;
+  const label = plan?.canRemove ? t("ready") : status ? t(status) : "";
+  const notices = [...conflicts, ...(plan?.code ? [plan.code] : [])];
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !waiting) close();
+      }}
+    >
+      <DialogContent
+        className="flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl flex-col overflow-hidden sm:p-5"
+        showCloseButton={!waiting}
+      >
+        <DialogHeader className="shrink-0 gap-1 pr-6 text-left">
+          <DialogTitle>{challenge ? t("confirmTitle") : t("title")}</DialogTitle>
+          <DialogDescription className="break-all">
+            {project.name} · {project.environment.toUpperCase()} · {project.provider}
+          </DialogDescription>
+        </DialogHeader>
+        <div
+          className="min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-1 text-ui-caption"
+          key={challenge ? "confirmation" : (plan?.id ?? "start")}
+        >
+          {busy ? (
+            <div role="status" className="flex items-center gap-2 py-6 text-foreground-subtle">
+              <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
+              {t(busy)}
+            </div>
+          ) : failed ? (
+            <div
+              role="alert"
+              className="rounded-xl bg-destructive-surface p-3 break-words text-destructive-surface-foreground"
+            >
+              {failure}
+            </div>
+          ) : !plan ? (
+            <div className="space-y-2">
+              <h3 className="text-ui-caption font-medium">{t("choose")}</h3>
+              {(["reconcile", "destroy"] as const).map((mode) => {
+                const Icon = mode === "reconcile" ? ClipboardCheck : CloudOff;
+                return (
+                  <button
+                    key={mode}
+                    aria-label={t(mode)}
+                    className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
+                    onClick={() => void run({ type: "plan", mode })}
+                  >
+                    <Icon className="size-4 shrink-0 text-foreground-subtle" aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium">{t(mode)}</span>
+                      <span className="mt-1 block text-foreground-subtle">{t(mode + "Hint")}</span>
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 text-foreground-subtle" aria-hidden />
+                  </button>
+                );
+              })}
+              <div className="flex items-center gap-1.5 pt-1 text-foreground-subtle">
+                <ShieldCheck className="size-3.5" aria-hidden />
+                {t("readOnly")}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span
+                    role="status"
+                    className={cn(
+                      "flex items-center gap-1.5 font-medium",
+                      released
+                        ? "text-success"
+                        : resume || conflicts.length
+                          ? "text-warning"
+                          : "text-foreground",
+                    )}
+                  >
+                    {running ? (
+                      <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
+                    ) : released ? (
+                      <CircleCheck className="size-4" aria-hidden />
+                    ) : plan.cloudWrite ? (
+                      <AlertTriangle className="size-4 text-warning" aria-hidden />
+                    ) : (
+                      <ShieldCheck className="size-4" aria-hidden />
+                    )}
+                    {conflicts.length ? t("stop") : label}
+                  </span>
+                  <span className="text-ui-sm tabular-nums text-foreground-subtle">
+                    {review
+                      ? t("expires", {
+                          time: new Date(plan.expiresAt).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          }),
+                        })
+                      : t("status", { done: plan.completed, total: plan.actions.length })}
+                  </span>
+                </div>
+                {running && (
+                  <>
+                    <progress
+                      className="h-1.5 w-full accent-primary"
+                      aria-label={t("steps")}
+                      max={plan.actions.length}
+                      value={plan.completed}
+                    />
+                    <p className="text-foreground-subtle">{t("delay")}</p>
+                  </>
+                )}
+                {review && expired && (
+                  <p role="alert" className="text-warning">
+                    {t("stale")}
+                  </p>
+                )}
+                {released && <p>{t("completeHint")}</p>}
+                {!plan.cloudWrite && review && (
+                  <p className="text-foreground-subtle">{t("safe")}</p>
+                )}
+                {notices.map((code) => (
+                  <div
+                    key={code}
+                    role="alert"
+                    className="rounded-xl border border-warning/40 p-3 break-words"
+                  >
+                    {code === "cloud_still_present" && (
+                      <div className="mb-1 font-medium">{t("reason.cloud_still_present")}</div>
+                    )}
+                    <div>{t("help." + retirementHelp(code))}</div>
+                    <div className="mt-1 font-mono text-ui-sm break-all text-foreground-subtle">
+                      {code}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {challenge && <p>{t("impact")}</p>}
+              <PlanItems plan={plan} confirming={challenge} />
+              {plan.actions.some((a) => a.kind === "billing" || a.kind === "compute") && (
+                <p className="break-words text-foreground-subtle">{t("billing")}</p>
+              )}
+              {challenge ? (
+                <div className="space-y-3">
+                  {plan.cloudWrite && (
+                    <label className="flex cursor-pointer items-start gap-2 rounded-xl bg-destructive-surface p-3 text-destructive-surface-foreground">
+                      <Checkbox
+                        className="mt-0.5"
+                        checked={checked}
+                        onCheckedChange={(value) => setChecked(value === true)}
+                      />
+                      <span>{t("danger")}</span>
+                    </label>
+                  )}
+                  <label className="block space-y-1.5">
+                    <span className="block break-words font-medium">
+                      {t("type", { name: project.name })}
+                    </span>
+                    <Input
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={typed}
+                      onChange={(event) => setTyped(event.target.value)}
+                    />
+                  </label>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-1 text-ui-sm text-foreground-subtle">
+                  <span className="font-mono break-all">{plan.id}</span>
+                  <span>{t("version", { version: plan.version })}</span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        <DialogFooter className="shrink-0 flex-wrap gap-2">
+          {challenge ? (
+            <>
+              <Button variant="outline" disabled={active} onClick={() => setConfirming(false)}>
+                <ArrowLeft aria-hidden />
+                {t("back")}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={active || typed !== project.name || (plan.cloudWrite && !checked)}
+                onClick={decide}
+              >
+                {t(plan.cloudWrite ? "release" : "confirm")}
+              </Button>
+            </>
+          ) : (
+            <>
+              {review && plan ? (
+                <Button
+                  variant="ghost"
+                  disabled={active}
+                  onClick={() =>
+                    void run({
+                      type: "decide",
+                      action: "reject",
+                      plan,
+                      name: project.name,
+                      acknowledged: false,
+                    })
+                  }
+                >
+                  {t("reject")}
+                </Button>
+              ) : (
+                <Button variant="outline" onClick={close} disabled={waiting}>
+                  {t("close")}
+                </Button>
+              )}
+              {failed && (
+                <Button disabled={active} onClick={() => void run({ type: "load" })}>
+                  <RefreshCw aria-hidden />
+                  {t("refresh")}
+                </Button>
+              )}
+              {review && plan && (conflicts.length > 0 || expired) && (
+                <Button
+                  variant="outline"
+                  disabled={active}
+                  onClick={() => void run({ type: "plan", mode: plan.mode })}
+                >
+                  {t("refresh")}
+                </Button>
+              )}
+              {review &&
+                plan?.mode === "reconcile" &&
+                conflicts.includes("cloud_still_present") && (
+                  <Button
+                    disabled={active}
+                    onClick={() => void run({ type: "plan", mode: "destroy" })}
+                  >
+                    {t("destroy")}
+                  </Button>
+                )}
+              {canDecide && (
+                <Button disabled={active} onClick={choose}>
+                  {t(resume ? "resume" : "next")}
+                </Button>
+              )}
+              {released && plan?.canRemove && (
+                <Button disabled={active} onClick={remove}>
+                  {t("delete")}
+                </Button>
+              )}
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

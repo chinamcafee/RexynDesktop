@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRetirementText } from "../retirement/useRetirement.js";
 import { Cloud, Link2, Loader2, RefreshCw, Server } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -32,7 +33,9 @@ export function useWorkspaceAsk(
     void bridge<{ scopes?: { workspace?: Scope }[] }>("/api/v2/workspace/scopes")
       .then((result) => {
         if (!current) return;
-        const matched = (result.scopes ?? []).filter((item) => item?.workspace?.projectId === projectId);
+        const matched = (result.scopes ?? []).filter(
+          (item) => item?.workspace?.projectId === projectId,
+        );
         const only = matched.length === 1 ? matched[0]?.workspace : undefined;
         if (only?.environmentId === environmentId && only.deploymentId) setScope(only);
       })
@@ -255,6 +258,7 @@ type LinkProps = {
   refresh: () => Promise<void>;
 };
 export function ProjectMachineLink(props: LinkProps) {
+  const t = useRetirementText();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [current, setCurrent] = useState("");
@@ -404,7 +408,7 @@ export function ProjectMachineLink(props: LinkProps) {
                 {orders.length ? (
                   <details
                     className="rounded-lg bg-surface px-3 py-2 text-ui-sm"
-                    open={orders.some((o) => o.state !== "registered")}
+                    open={orders.some((o) => o.state !== "registered" && o.state !== "released")}
                   >
                     <summary className="cursor-pointer font-medium">
                       采购回执 · {orders.length}
@@ -415,11 +419,13 @@ export function ProjectMachineLink(props: LinkProps) {
                           {o.identityId} · {o.region} · {o.planId}
                         </span>
                         <div>
-                          {o.state === "registered"
-                            ? "登记完成"
-                            : o.state === "received"
-                              ? "已收到实例，核对机器登记"
-                              : "订单待核对，请勿重复购买"}{" "}
+                          {o.state === "released"
+                            ? t("releasedOrder")
+                            : o.state === "registered"
+                              ? "登记完成"
+                              : o.state === "received"
+                                ? "已收到实例，核对机器登记"
+                                : "订单待核对，请勿重复购买"}{" "}
                           · {o.instances?.join("、") || "待确认"}
                         </div>
                       </div>

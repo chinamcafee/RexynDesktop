@@ -63,6 +63,35 @@ try {
     if(window.legacy)return reply({deployments:[{...record,linked:false,projectId:"",environmentId:""}]});
     return reply({deployments:[{...record,deploymentId:"same-name",projectId:"wrong"},record]});
    }
+   if(q.path.startsWith("/api/v2/access/workspace/retirements")){
+    const scope={deploymentId:record.deploymentId,projectId:record.projectId,environmentId:record.environmentId};
+    const live=window.retirement;
+    if(q.method==="GET"){
+     for(const [key,id] of Object.entries(scope))if(new URL(q.path,location.origin).searchParams.get(key)!==id)throw Error("scope");
+     return reply(live||{state:"idle"});
+    }
+    for(const [key,id] of Object.entries(scope))if(q.body[key]!==id)throw Error("scope");
+    window.retireWrites.push(q.body);
+    if(q.path.endsWith("/decide")){
+     if(!live||q.body.id!==live.id||q.body.digest!==live.digest||q.body.version!==live.version||q.body.confirmName!==project.name||q.body.confirm!==true||q.body.destroy!==live.cloudWrite)throw Error("wrong decision");
+     if(q.body.action==="reject"){window.retirement=null;return reply({...live,state:"rejected"})}
+     if(q.body.action!==(live.state==="blocked"?"resume":"approve"))throw Error("unexpected action");
+     live.version++;live.state="running";live.code="";live.completed=2;live.actions.forEach((item,i)=>item.state=i<2?"done":"pending");
+     return reply(live,202);
+    }
+    const mode=q.body.mode,cloud=mode==="destroy";
+    if(window.scopeDrift)return reply({...scope,projectId:"sibling",id:"foreign",state:"review"});
+    const existing=!cloud&&window.stillPresent;
+    const actions=[
+     ["sessions","sample","retain"],["access","dev","close"],["service","artifact-source","unpublish"],
+     ["compute","vm-01",cloud?"release":"verify_absent",existing?"cloud_still_present":cloud?"":"already_absent"],
+     ["network","network-shared","retain","existing_or_unproven"],["bucket","store-private","retain","persistent_data"],
+     ["ledger","order-01","settle"],["credential","key-01","remove"],["machine","node-01","remove"],["workspace","original","remove"],
+    ].map(([kind,id,effect,reason])=>({kind,id,effect,reason,state:"pending",...(kind==="compute"?{vendor:"cloud-a",region:"area-one",identityId:"test:ops"}:{})}));
+    window.retirement={...scope,id:"retire-10",digest:"hash-10",version:1,state:"review",mode,code:"",actions,
+    blockers:existing?["cloud_still_present"]:[],completed:0,cloudWrite:cloud,canRemove:false,expiresAt:new Date(Date.now()+600000).toISOString()};
+    return reply(window.retirement,202);
+   }
    if(q.method==="DELETE"||q.method==="POST"){
     window.writes.push(q);
     if(q.method==="DELETE"&&window.legacy){window.removed=true;return reply({deleted:true,id:"original"})}
@@ -89,7 +118,7 @@ try {
    if(q.path.startsWith("/api/v2/projects/p/dashboard"))return reply({error:{message:"合成环境暂无指标"}},503);
    if(q.path==="/api/v2/projects/p/capabilities")return reply({project,environments:[env],resources:window.bound?[{id:"res",kind:"compute",provider:"cloud-a",externalId:"vm-current",environmentId:"e",state:"active"}]:null,machines:window.bound?[live]:null,shared:null,summary:{shared:0,monthlyCents:0}});
    if(q.path.startsWith("/api/v2/access/workspace/machines?"))return reply({workspace:scope,machines:[{...picked,state:window.bound?"linked":"eligible",revision:"machine-1"}]});
-   if(q.path.startsWith("/api/v2/workspace/orders?"))return reply({orders:[{planId:"plan-a",region:"test-1",identityId:"test:ops",state:"received",instances:["vm-current"]}]});
+   if(q.path.startsWith("/api/v2/workspace/orders?"))return reply({orders:[{planId:"plan-a",region:"test-1",identityId:"test:ops",state:"received",instances:["vm-current"]},{planId:"plan-ended",region:"test-1",identityId:"test:ops",state:"released",instances:["vm-retired"]}]});
    if(q.path==="/api/v2/access/workspace/claim"){
     if(!window.linked||!q.body.confirm||q.body.machineId!=="active"||q.body.revision!=="machine-1"||q.body.projectId!=="p"||q.body.environmentId!=="e")throw Error("bad claim");
     if(window.stale){window.stale=false;return reply({error:{code:"target_changed",message:"实例归属已变化"}},409)}
@@ -143,7 +172,7 @@ try {
   if(q.path.startsWith("/api/cloud/instances?")){
     const id=new URL(q.path,location.origin).searchParams.get("identity_id");
     if(id==="test:one")await new Promise(r=>window.finishFirst=r);
-    return reply({instances:[{id:"vm-"+id,name:"节点-"+id,status:"RUNNING",region:"lab",public_ip:"192.0.2.42"}]});
+    return reply({complete:true,identity_id:id,vendor_id:"test",region:"lab",instances:[{id:"vm-"+id,name:"节点-"+id,status:"RUNNING",ssh_user:"demo",region:"lab",public_ip:"192.0.2.42"}]});
   }
   if(q.path==="/api/cloud/instances/adopt"){window.adopted=q.body;return reply({machines:[{}]})}
   if(q.path==="/api/v2/projects")return reply({projects:window.scenario==="project"?[{id:"demo",name:"验收项目",kind:"standard",createdAt:new Date().toISOString()}]:[]});
@@ -151,7 +180,7 @@ try {
   if(q.path.startsWith("/api/v2/"))return reply({});
   throw Error("unexpected route");
  }};
- const wrap=child=><ZCodeIntlProvider initialLocale="zh-CN"><div className="min-h-screen p-4 bg-background text-foreground">{child}</div></ZCodeIntlProvider>;
+ const wrap=child=><ZCodeIntlProvider key={window.uiLocale||"zh-CN"} initialLocale={window.uiLocale||"zh-CN"}><div className="min-h-screen p-4 bg-background text-foreground">{child}</div></ZCodeIntlProvider>;
  window.showRemoval=async()=>{
   window.scenario="remove";window.removed=false;window.writes=[];window.confirm=()=>true;
   const {RexynProjectSections}=await import("@/rexyn/RexynProjectSections");
@@ -286,6 +315,121 @@ try {
     assert.equal(await page.evaluate(() => window.writes[0].path), "/api/projects?id=original");
     assert.deepEqual(errors, []);
     console.log("deployment removal: cancel, signed scope, error, retry, pending, legacy passed");
+  };
+  const verifyRetirement = async () => {
+    await page.waitForFunction(() => typeof window.showRemoval === "function");
+    const reset = async (properties = {}) => {
+      await page.evaluate((properties) => {
+        Object.assign(window, {
+          legacy: false,
+          readConflict: false,
+          allowRemoval: false,
+          stillPresent: false,
+          scopeDrift: false,
+          retirement: null,
+          retireWrites: [],
+          uiLocale: "zh-CN",
+          ...properties,
+        });
+        return window.showRemoval();
+      }, properties);
+    };
+    const menu = button("部署项目「示例服务」操作");
+    const open = async (label = "退役与回收") => {
+      await menu.click();
+      await page.getByRole("menuitem", { name: label, exact: true }).click();
+    };
+    const next = async (state) => {
+      await page.evaluate((state) => {
+        const j = window.retirement;
+        j.state = state;
+        j.version++;
+        j.code = state === "blocked" ? "release_pending" : "";
+        j.canRemove = state === "complete";
+        j.completed = j.canRemove ? j.actions.length : 3;
+        for (const [i, item] of j.actions.entries())
+          item.state = i < j.completed ? "done" : "pending";
+      }, state);
+    };
+    await page.setViewportSize({ width: 1200, height: 830 });
+    await page.evaluate(() => (document.documentElement.className = "dark theme-zai-dark"));
+    await reset();
+    await open("删除部署项目");
+    await button("确认删除").click();
+    await button("退役与回收").click();
+    await button("核对已释放资源").click();
+    await button("核对并继续").waitFor();
+    await shot("R01-reconcile");
+    await button("核对并继续").click();
+    assert(await button("确认退役").isDisabled());
+    await page.getByRole("textbox").fill("示例服务");
+    await button("确认退役").click();
+    await wait("回收中");
+    await next("complete");
+    await button("删除部署登记").waitFor();
+    await shot("R02-complete");
+    assert.equal(await page.evaluate(() => window.writes.length), 1);
+    await button("删除部署登记").click();
+    await button("确认删除").waitFor();
+    await button("取消").click();
+    assert.equal(await page.evaluate(() => window.writes.length), 1);
+    await reset({ stillPresent: true });
+    await open();
+    await button("核对已释放资源").click();
+    await wait("云端资源仍在使用");
+    assert.equal(await button("核对并继续").count(), 0);
+    await shot("R03-still-live");
+    await button("回收专用云资源").click();
+    await button("核对并继续").click();
+    await page.getByRole("textbox").fill("示例服务");
+    assert(await button("确认退役并释放").isDisabled());
+    await page.getByRole("checkbox").click();
+    await shot("R04-destroy");
+    await button("确认退役并释放").click();
+    await wait("回收中");
+    await next("blocked");
+    await button("继续核对").waitFor();
+    await shot("R05-blocked");
+    await button("继续核对").click();
+    await page.getByRole("textbox").fill("示例服务");
+    await page.getByRole("checkbox").click();
+    await button("确认退役并释放").click();
+    await wait("回收中");
+    assert.deepEqual(
+      await page.evaluate(() => window.retireWrites.map((q) => q.mode || q.action)),
+      ["reconcile", "destroy", "approve", "resume"],
+    );
+    await next("complete");
+    await button("删除部署登记").waitFor();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 390, height: 748 });
+    await page.evaluate(() => (document.documentElement.className = "light theme-zai-light"));
+    await reset();
+    await open();
+    await button("回收专用云资源").click();
+    await button("核对并继续").waitFor();
+    await shot("R06-narrow");
+    await button("取消计划").click();
+    await button("核对已释放资源").waitFor();
+    assert.equal(await page.evaluate(() => window.retireWrites.at(-1).action), "reject");
+    await page.evaluate(() => (window.scopeDrift = true));
+    await button("核对已释放资源").click();
+    await page.getByRole("alert").waitFor();
+    assert.equal(await button("核对并继续").count(), 0);
+    await shot("R07-source-drift");
+    await page.keyboard.press("Escape");
+    await reset({ uiLocale: "en-US" });
+    await open("Retire deployment");
+    await button("Review cloud release").click();
+    await button("Review and continue").waitFor();
+    await shot("R08-en-light");
+    await button("Review and continue").click();
+    await page.getByRole("textbox").waitFor();
+    await shot("R09-en-confirm");
+    assert.deepEqual(errors, []);
+    console.log(
+      "retirement: menu, old deletion block, reconcile, cloud consent, resume, retention, identity drift and independent removal passed",
+    );
   };
   await wait("应用节点");
   await wait("1/1");
@@ -422,6 +566,10 @@ try {
   await wait("当前项目暂无可用环境");
   await shot("UI13-access-location");
   await page.evaluate(() => window.showCloud());
+  await button("选择子身份").waitFor();
+  assert(await button("读取实例").isDisabled());
+  await button("选择子身份").click();
+  await page.getByRole("menuitem", { name: "one" }).click();
   await wait("one");
   await button("读取实例").click();
   await page.waitForFunction(() => !!window.finishFirst);
@@ -451,6 +599,7 @@ try {
   await nav.getByRole("button", { name: "资源", exact: true }).click();
   await button("关联机器").click();
   await wait("vm-current");
+  await page.getByText(/已释放.*vm-retired/).waitFor();
   await shot("UI19-choose");
   await button("核对归属").click();
   await button("确认关联").waitFor();
@@ -521,6 +670,7 @@ try {
     "machine pool, structured errors, guarded targets, recovery and access navigation passed",
   );
   await verifyRemoval();
+  await verifyRetirement();
 } finally {
   await app?.close();
   await server.close();

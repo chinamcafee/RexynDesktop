@@ -122,6 +122,7 @@ try {
   if(q.path.startsWith("/api/v2/access/workspace/deliveries")){
     if(q.method==="POST"){window.proposals.push(q.body);window.scenario="review";return reply(makeView(),202)}
     if(window.scenario==="error")return reply({error:{message:"交付服务不可用",details:"private-marker"}},503);
+    if(window.retirementFrozen)return reply({retirementFrozen:true,deliveries:[]});
     return reply({deliveries:window.scenario==="empty"||q.path.includes("active=1")&&window.scenario!=="review"?[]:[makeView()]});
   }
   return reply({});
@@ -207,6 +208,12 @@ try {
     await wait("一键交付");
     await wait("3.1.2");
     await shot("D01-empty");
+    await page.evaluate(() => (window.retirementFrozen = true));
+    await wait("退役已开始，请在部署项目中查看进度");
+    assert.equal(await button("一键交付").count(), 0);
+    await shot("R10-forward-frozen");
+    await page.evaluate(() => (window.retirementFrozen = false));
+    await wait("一键交付");
     await page.evaluate(() => {
       window.tamper = true;
       window.showPanel("zh-CN");

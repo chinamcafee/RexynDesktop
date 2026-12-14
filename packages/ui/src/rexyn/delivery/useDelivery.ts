@@ -189,6 +189,7 @@ function useDeliveryList(query: string | undefined) {
   const [result, setResult] = useState<{
     query: string;
     rows: Delivery[];
+    retirementFrozen?: boolean;
     error?: string;
   }>();
   const revision = useDeliverySelection((s) => s.revision);
@@ -199,7 +200,9 @@ function useDeliveryList(query: string | undefined) {
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const data = await bridge<{ deliveries?: Delivery[] }>(endpoint + query);
+        const data = await bridge<{ deliveries?: Delivery[]; retirementFrozen?: boolean }>(
+          endpoint + query,
+        );
         if (!alive) return;
         const rows = (data.deliveries ?? []).filter(({ job }) =>
           Boolean(
@@ -211,7 +214,7 @@ function useDeliveryList(query: string | undefined) {
             Array.isArray(job.tasks),
           ),
         );
-        setResult({ query, rows });
+        setResult({ query, rows, retirementFrozen: data.retirementFrozen === true });
       } catch (cause) {
         if (!alive) return;
         setResult({ query, rows: [], error: errorText(cause) });
@@ -227,6 +230,7 @@ function useDeliveryList(query: string | undefined) {
   const current = result?.query === query ? result : undefined;
   return {
     rows: current?.rows ?? [],
+    retirementFrozen: current?.retirementFrozen,
     loading: query !== undefined && !current,
     error: current?.error,
     refresh: () => setRefresh((id) => id + 1),

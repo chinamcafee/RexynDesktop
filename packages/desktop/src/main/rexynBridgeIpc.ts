@@ -101,7 +101,18 @@ export function registerRexynBridgeIpc(
     const controller = new AbortController();
     // 机器探活先核对实例（最多 8 秒），再执行只读 SSH（最多 15 秒），保留读取失败报告的时间。
     const slowPost = request.method === "POST" && (access || route === "/api/machines/probe");
-    const timeout = route === "/api/v2/access/workspace/recovery/decide" ? 90_000 : slowPost ? 30_000 : 15_000;
+    // 退役预览和批准前都需要在同一身份下完成逐项云端回读。
+    const retirement =
+      request.method === "POST" &&
+      (route === "/api/v2/access/workspace/retirements" ||
+        route === "/api/v2/access/workspace/retirements/decide");
+    const timeout = retirement
+      ? 95_000
+      : route === "/api/v2/access/workspace/recovery/decide"
+        ? 90_000
+        : slowPost
+          ? 30_000
+          : 15_000;
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const headers: Record<string, string> = { Accept: "application/json" };

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Cloud,
+  ArchiveRestore,
   Loader2,
   MessageSquare,
   MoreHorizontal,
@@ -25,6 +26,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog.js";
+import { RetirementDialog } from "./retirement/RetirementDialog.js";
+import { useRetirementText } from "./retirement/useRetirement.js";
 import { bridge, errorText } from "@/rexyn/bridge.js";
 import { DEPLOYMENT_REMOVED } from "@/rexyn/useDeploymentProjects.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
@@ -102,12 +105,16 @@ function DeploymentRemovalDialog({
   project,
   close,
   removed,
+  retire,
 }: {
   project: DeploymentProject;
   close: () => void;
   removed: () => void;
+  retire: () => void;
 }) {
-  const {providers}=useCloudProviders();
+  const { providers } = useCloudProviders();
+  const t = useRetirementText();
+  const [canRetire, setCanRetire] = useState(false);
   const [target, setTarget] = useState<DeploymentTarget>();
   const [failure, setFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -116,6 +123,7 @@ function DeploymentRemovalDialog({
   useEffect(() => {
     let current = true;
     setFailure("");
+    setCanRetire(false);
     setTarget(undefined);
     void bridge<{ deployments?: DeploymentTarget[] }>(workspacePath + "deployments")
       .then((response) => {
@@ -185,6 +193,7 @@ function DeploymentRemovalDialog({
       }
     } catch (cause) {
       setFailure(errorText(cause));
+      setCanRetire(target.linked);
       setTarget(undefined);
       setSaving(false);
       writing.current = false;
@@ -208,7 +217,7 @@ function DeploymentRemovalDialog({
           <DialogTitle>删除部署项目</DialogTitle>
           <DialogDescription className="break-words">
             {project.name} · {project.environment.toUpperCase()} ·{" "}
-            {getCloudProvider(providers,project.provider ?? "").label}
+            {getCloudProvider(providers, project.provider ?? "").label}
           </DialogDescription>
         </DialogHeader>
         {failure ? (
@@ -243,6 +252,11 @@ function DeploymentRemovalDialog({
           <Button variant="outline" disabled={saving} onClick={close}>
             取消
           </Button>
+          {canRetire && failure && (
+            <Button variant="outline" onClick={retire}>
+              {t("title")}
+            </Button>
+          )}
           {failure ? (
             <Button onClick={() => setAttempt((value) => value + 1)}>重新核对</Button>
           ) : (
@@ -295,9 +309,11 @@ export function RexynProjectSections({
   onDeleted?: (project: DeploymentProject) => void;
   onReload: () => Promise<void> | void;
 }): React.ReactElement {
-  const {providers}=useCloudProviders();
+  const { providers } = useCloudProviders();
   const [editProject, setEditProject] = useState<DeploymentProject | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const t = useRetirementText();
+  const [retireProject, setRetireProject] = useState<DeploymentProject>();
   const [removeProject, setRemoveProject] = useState<DeploymentProject>();
 
   const groups = useMemo(() => {
@@ -341,7 +357,9 @@ export function RexynProjectSections({
    */
   const standaloneTasks = useMemo(() => {
     const projectWorkspaces = new Set(
-      projects.map((project) => project.workspace_path).filter((path): path is string => Boolean(path)),
+      projects
+        .map((project) => project.workspace_path)
+        .filter((path): path is string => Boolean(path)),
     );
     const claimedSessions = new Set(
       projects
@@ -420,9 +438,12 @@ export function RexynProjectSections({
             <div className="px-1 text-xs font-medium text-foreground">{group.name}</div>
           ) : null}
           {group.projects.map((project) => {
-            const provider = getCloudProvider(providers,project.provider);
-            const resourceSummary = summarizeResources(project.resources) ||
-              (project.workspaceComputeCount ? `已关联主机 × ${project.workspaceComputeCount}` : "");
+            const provider = getCloudProvider(providers, project.provider);
+            const resourceSummary =
+              summarizeResources(project.resources) ||
+              (project.workspaceComputeCount
+                ? `已关联主机 × ${project.workspaceComputeCount}`
+                : "");
             const workspaceTasks = project.workspace_path
               ? (tasksByWorkspace.get(project.workspace_path) ?? [])
               : [];
@@ -508,6 +529,10 @@ export function RexynProjectSections({
                         <Pencil className="size-4" aria-hidden="true" />
                         编辑
                       </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setRetireProject(project)}>
+                        <ArchiveRestore className="size-4" aria-hidden="true" />
+                        {t("title")}
+                      </DropdownMenuItem>
                       <DropdownMenuItem
                         variant="destructive"
                         onSelect={() => setRemoveProject(project)}
@@ -520,7 +545,19 @@ export function RexynProjectSections({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 pb-2 text-[10px] text-foreground-subtle">
-                  <span>{resourceSummary || (project.cluster_id ? "已绑定集群" : "待添加计算资源")}</span>
+                  <span>
+                    {project.retirementState ? (
+                      <button
+                        type="button"
+                        className="rounded text-ui-sm font-medium hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => setRetireProject(project)}
+                      >
+                        {t("badge." + project.retirementState)}
+                      </button>
+                    ) : (
+                      resourceSummary || (project.cluster_id ? "已绑定集群" : "待添加计算资源")
+                    )}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span>{provider.label}</span>
                   {project.profile ? (
@@ -533,9 +570,7 @@ export function RexynProjectSections({
 
                 <div className="border-t border-border/60 px-1 py-1">
                   {projectTasks.length === 0 ? (
-                    <p className="px-2 py-1 text-[10px] text-foreground-subtle">
-                      还没有会话
-                    </p>
+                    <p className="px-2 py-1 text-[10px] text-foreground-subtle">还没有会话</p>
                   ) : (
                     visibleTasks.map((task) => (
                       <ProjectTaskRow
@@ -565,9 +600,7 @@ export function RexynProjectSections({
                         })
                       }
                     >
-                      {showAll
-                        ? "收起会话"
-                        : `显示全部 ${projectTasks.length} 个会话`}
+                      {showAll ? "收起会话" : `显示全部 ${projectTasks.length} 个会话`}
                     </button>
                   ) : null}
                 </div>
@@ -630,9 +663,27 @@ export function RexynProjectSections({
         </div>
       ) : null}
 
+      {retireProject ? (
+        <RetirementDialog
+          project={retireProject}
+          key={retireProject.id}
+          close={() => {
+            setRetireProject(undefined);
+            void onReload();
+          }}
+          remove={() => {
+            setRetireProject(undefined);
+            setRemoveProject(retireProject);
+          }}
+        />
+      ) : null}
       {removeProject ? (
         <DeploymentRemovalDialog
           project={removeProject}
+          retire={() => {
+            setRemoveProject(undefined);
+            setRetireProject(removeProject);
+          }}
           close={() => setRemoveProject(undefined)}
           removed={() => {
             setRemoveProject(undefined);

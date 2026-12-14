@@ -206,7 +206,10 @@ function DeliveryBody({
   onVault,
 }: Omit<Props, "environments"> & { environmentId: string; vendor?: string }) {
   const t = useDeliveryText();
-  const { rows, loading, error, refresh } = useProjectDelivery(projectId, environmentId);
+  const { rows, loading, error, refresh, retirementFrozen } = useProjectDelivery(
+    projectId,
+    environmentId,
+  );
   const actions = useDeliveryAction();
   const [selected, setSelected] = useState("");
   const item = rows.find((row) => row.job.id === selected) ?? rows[0];
@@ -246,6 +249,12 @@ function DeliveryBody({
     recipe_database_image_failed: "databaseImage",
     "recipe_database-image_failed": "databaseImage",
   } as Record<string, string>;
+  if (retirementFrozen)
+    return (
+      <p role="status" className="py-4 text-ui-caption text-foreground-subtle">
+        {t("retiring")}
+      </p>
+    );
   return (
     <div className="min-w-0 space-y-3">
       <Panel

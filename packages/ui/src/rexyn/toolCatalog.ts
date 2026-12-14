@@ -47,6 +47,8 @@ export const REXYN_TOOL_CATALOG: readonly RexynToolEntry[] = [
   { name: "rexyn_deploy_approve", group: "mcp", description: "审批部署计划" },
   { name: "rexyn_deploy_apply", group: "mcp", description: "执行部署（可断点续跑）" },
   { name: "rexyn_deploy_status", group: "mcp", description: "查看部署进度与步骤证据" },
+  { name: "rexyn_retirement_plan", group: "mcp", description: "预览部署退役与关联回收" },
+  { name: "rexyn_retirement_status", group: "mcp", description: "核对退役进度和保留项" },
   { name: "rexyn_delivery_preflight", group: "mcp", description: "只读检查主机、订单、镜像和安装回执" },
   { name: "rexyn_delivery_start", group: "mcp", description: "发起完整交付或独立阶段" },
   { name: "rexyn_delivery_status", group: "mcp", description: "查询交付进度与核验回执" },

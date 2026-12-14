@@ -1,0 +1,279 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { bridge, errorText } from "../bridge.js";
+import type { DeploymentProject } from "../useDeploymentProjects.js";
+
+export function useRetirementText() {
+  const { intl } = useZCodeIntl();
+  return useCallback(
+    (key: string, values?: Record<string, string | number>) =>
+      intl.formatMessage({ id: "rexyn.retirement." + key }, values),
+    [intl],
+  );
+}
+export type RetirementMode = "reconcile" | "destroy";
+type Scope = { deploymentId: string; projectId: string; environmentId: string };
+type Workspace = Scope & {
+  name: string;
+  provider?: string;
+  environment: string;
+  revision: string;
+  linked: boolean;
+};
+const effects = [
+  "close",
+  "unpublish",
+  "settle",
+  "release",
+  "verify_absent",
+  "detach",
+  "remove",
+  "retain",
+] as const;
+export type RetirementItem = {
+  id: string;
+  kind: string;
+  effect: (typeof effects)[number];
+  state: "pending" | "submitted" | "done";
+  count?: number;
+  reason?: string;
+  region?: string;
+  identityId?: string;
+  vendor?: string;
+  parent?: string;
+};
+export type RetirementPlan = Scope & {
+  id: string;
+  digest: string;
+  version: number;
+  state: "review" | "running" | "blocked" | "complete" | "rejected";
+  completed: number;
+  mode: RetirementMode;
+  actions: RetirementItem[];
+  blockers: string[];
+  code: string;
+  cloudWrite: boolean;
+  canRemove: boolean;
+  expiresAt: string;
+};
+const base = "/api/v2/access/workspace/";
+const endpoint = base + "retirements";
+type RequestKind = "load" | "planning" | "saving";
+type Command =
+  | { type: "load"; poll?: boolean }
+  | { type: "plan"; mode: RetirementMode }
+  | {
+      type: "decide";
+      plan: RetirementPlan;
+      action: "approve" | "reject" | "resume";
+      name: string;
+      acknowledged: boolean;
+    };
+
+function validPlan(row: RetirementPlan, scope: Scope) {
+  return (
+    row?.deploymentId === scope.deploymentId &&
+    row.projectId === scope.projectId &&
+    row.environmentId === scope.environmentId &&
+    typeof row.id === "string" &&
+    !!row.id &&
+    typeof row.digest === "string" &&
+    !!row.digest &&
+    Number.isSafeInteger(row.version) &&
+    row.version > 0 &&
+    ["review", "running", "blocked", "complete", "rejected"].includes(row.state) &&
+    ["reconcile", "destroy"].includes(row.mode) &&
+    typeof row.code === "string" &&
+    Number.isFinite(Date.parse(row.expiresAt)) &&
+    typeof row.cloudWrite === "boolean" &&
+    Array.isArray(row.blockers) &&
+    row.blockers.every((v) => typeof v === "string") &&
+    Array.isArray(row.actions) &&
+    row.actions.length > 0 &&
+    row.actions.every(
+      (item) =>
+        item &&
+        typeof item.kind === "string" &&
+        typeof item.id === "string" &&
+        !!item.id &&
+        effects.includes(item.effect) &&
+        ["pending", "submitted", "done"].includes(item.state) &&
+        [item.vendor, item.region, item.identityId, item.parent, item.reason].every(
+          (v) => v === undefined || typeof v === "string",
+        ),
+    ) &&
+    row.cloudWrite === row.actions.some((a) => a.effect === "release") &&
+    (!row.cloudWrite || row.mode === "destroy") &&
+    row.completed === row.actions.filter((a) => a.state === "done").length &&
+    row.canRemove === (row.state === "complete") &&
+    (!row.canRemove || row.completed === row.actions.length)
+  );
+}
+
+// 旧侧栏只能重试删除。新入口先从同一部署来源读回范围，审批与续办只引用
+// Bridge 已保存的清单。轮询不会创建计划，响应丢失时只能重新读取。
+export function useRetirement(project: DeploymentProject) {
+  const { id, name, environment, provider } = project;
+  const t = useRetirementText();
+  const [plan, setPlan] = useState<RetirementPlan>();
+  const [busy, setBusy] = useState<RequestKind>();
+  const [failure, setFailure] = useState("");
+  const sequence = useRef<symbol | undefined>(undefined);
+  const waiting = useRef(false);
+  const origin = useRef<Scope | undefined>(undefined);
+  const run = useCallback(
+    async (command: Command) => {
+      if (waiting.current) return;
+      const seq = Symbol("retirement");
+      sequence.current = seq;
+      waiting.current = true;
+      const poll = command.type === "load" && command.poll;
+      if (!poll)
+        setBusy(command.type === "load" ? "load" : command.type === "plan" ? "planning" : "saving");
+      setFailure("");
+      try {
+        if (!origin.current || (command.type === "load" && !poll)) {
+          const result = await bridge<{ deployments?: Workspace[] }>(base + "deployments");
+          if (seq !== sequence.current) return;
+          const matches = result.deployments?.filter((x) => x?.deploymentId === id) ?? [];
+          const target = matches[0];
+          if (
+            !target ||
+            matches.length !== 1 ||
+            target.name !== name ||
+            target.environment !== environment ||
+            (target.provider ?? "") !== (provider ?? "") ||
+            !target.revision
+          )
+            throw new Error(t("invalid"));
+          if (!target.linked || !target.environmentId || !target.projectId)
+            throw new Error(t("unlinked"));
+          origin.current = {
+            deploymentId: id,
+            projectId: target.projectId,
+            environmentId: target.environmentId,
+          };
+        }
+        const scope = origin.current;
+        let result: RetirementPlan | { state: "idle" };
+        if (command.type === "load") {
+          result = await bridge<RetirementPlan | { state: "idle" }>(
+            endpoint + "?" + new URLSearchParams(scope),
+          );
+        } else if (command.type === "plan") {
+          result = await bridge<RetirementPlan>(endpoint, "POST", { ...scope, mode: command.mode });
+        } else {
+          const p = command.plan;
+          if (
+            !validPlan(p, scope) ||
+            command.name !== name ||
+            (command.action !== "reject" && p.cloudWrite && !command.acknowledged)
+          )
+            throw new Error(t("invalid"));
+          result = await bridge<RetirementPlan>(endpoint + "/decide", "POST", {
+            ...scope,
+            id: p.id,
+            digest: p.digest,
+            version: p.version,
+            action: command.action,
+            confirm: true,
+            confirmName: name,
+            destroy: p.cloudWrite,
+          });
+        }
+        if (seq !== sequence.current) return;
+        if (result?.state === "idle" && command.type === "load" && !poll) {
+          setPlan(undefined);
+          return;
+        }
+        if (
+          result?.state === "idle" ||
+          !validPlan(result, scope) ||
+          (command.type === "decide" &&
+            (result.id !== command.plan.id || result.digest !== command.plan.digest))
+        ) {
+          throw new Error(t("invalid"));
+        }
+        setPlan(result.state === "rejected" ? undefined : result);
+      } catch (error) {
+        if (seq === sequence.current) {
+          setPlan(undefined);
+          setFailure(errorText(error));
+        }
+      } finally {
+        if (seq === sequence.current) {
+          waiting.current = false;
+          setBusy(undefined);
+        }
+      }
+    },
+    [id, name, environment, provider, t],
+  );
+  useEffect(() => {
+    origin.current = undefined;
+    setPlan(undefined);
+    void run({ type: "load" });
+    return () => {
+      sequence.current = undefined;
+      waiting.current = false;
+      origin.current = undefined;
+    };
+  }, [run]);
+  useEffect(() => {
+    if (plan?.state !== "running") return;
+    const timer = window.setTimeout(() => void run({ type: "load", poll: true }), 1200);
+    return () => window.clearTimeout(timer);
+  }, [plan, run]);
+  return { plan, busy, failure, run };
+}
+
+export function retirementHelp(code: string) {
+  switch (code) {
+    case "cloud_still_present":
+      return "live";
+    case "cloud_unknown":
+    case "inventory_conflict":
+    case "inventory_incomplete":
+    case "release_pending":
+    case "cloud_changed":
+      return "cloud";
+    case "identity_required":
+    case "principal_changed":
+    case "permission_required":
+    case "identity_verification_required":
+      return "identity";
+    case "access_busy":
+    case "access_changed":
+    case "access_recovery":
+    case "control_conflict":
+    case "access_cleanup":
+      return "access";
+    case "driver_unavailable":
+    case "driver_changed":
+    case "operation_unavailable":
+    case "provider_unavailable":
+      return "driver";
+    case "purchase_unknown":
+    case "order_pending":
+    case "execution_busy":
+    case "installation_busy":
+      return "order";
+    case "billing_scope":
+    case "stop_required":
+    case "protected_assets":
+      return "protected";
+    case "material_changed":
+    case "credential_changed":
+    case "workspace_changed":
+    case "machine_changed":
+    case "installation_changed":
+      return "material";
+    case "interrupted":
+    case "approval_expired":
+      return "interrupted";
+    case "deployment_bound":
+      return "deployment";
+    default:
+      return code.includes("shared") || code === "asset_referenced" ? "shared" : "source";
+  }
+}
