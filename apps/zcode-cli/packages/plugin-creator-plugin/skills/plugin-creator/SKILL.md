@@ -1,6 +1,6 @@
 ---
 name: plugin-creator
-description: Create or update ZCode plugin source and a local test marketplace, then guide the user to add, install, update and try it in the app. Use for new plugins or changes to an existing plugin's capabilities, manifest or local distribution.
+description: Create or update RexynDesktop plugin source and a local test marketplace, then guide the user to add, install, update and try it in the app. Use for new plugins or changes to an existing plugin's capabilities, manifest or local distribution.
 ---
 
 # Plugin Creator

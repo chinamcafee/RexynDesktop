@@ -2,15 +2,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { toZhOrEnLocale, type Locale } from "@zcode/shared";
+import { REXYN_DESKTOP_DISPLAY_NAME, toZhOrEnLocale, type Locale } from "@zcode/shared";
 
 const WORKFLOW_NAME = "Open in RexynDesktop.workflow";
 const WORKFLOW_BUNDLE_ID = "dev.zcode.app.finder-open-workflow";
 const WORKFLOW_VERSION = "5";
 // Finder 服务菜单只内置中英；其它界面语言用英文。
 const SERVICES_MENU_LABELS: Record<"zh-CN" | "en-US", string> = {
-  "zh-CN": "在ZCode中打开",
-  "en-US": "Open in RexynDesktop",
+  "zh-CN": `在 ${REXYN_DESKTOP_DISPLAY_NAME} 中打开`,
+  "en-US": `Open in ${REXYN_DESKTOP_DISPLAY_NAME}`,
 };
 
 const workflowScript = `first=""

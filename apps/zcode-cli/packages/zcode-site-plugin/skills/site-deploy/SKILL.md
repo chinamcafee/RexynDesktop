@@ -1,6 +1,6 @@
 ---
 name: site-deploy
-description: Put a new web project online with ZCode Sites for a preview or share link, and manage those sites. Use for deploy, publish, go-live or share requests, not for the user's own project with its own deploy or release process.
+description: Put a new web project online with RexynDesktop Sites for a preview or share link, and manage those sites. Use for deploy, publish, go-live or share requests, not for the user's own project with its own deploy or release process.
 ---
 
 # Site Deploy

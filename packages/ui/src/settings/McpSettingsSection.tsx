@@ -1657,6 +1657,7 @@ export function McpSettingsSection({
               count={group.items.length}
               title={resolvePluginDisplayName(
                 {
+                  id: group.pluginId ?? undefined,
                   name: group.pluginName,
                   listing: pluginListingById.get(group.pluginId),
                 },

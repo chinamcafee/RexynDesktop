@@ -37,7 +37,7 @@ const TOOLS = [
     name: RENAME_SITE_TOOL,
     title: "Rename site",
     description:
-      "Change the display name of a ZCode Sites site. The domain does not change.",
+      "Change the display name of a RexynDesktop Sites site. The domain does not change.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -56,8 +56,8 @@ const TOOLS = [
   },
   {
     name: SET_SITE_BADGE_TOOL,
-    title: "Show or hide the ZCode badge",
-    description: "Hide or show the ZCode badge on a ZCode Sites site.",
+    title: "Show or hide the RexynDesktop badge",
+    description: "Hide or show the RexynDesktop badge on a RexynDesktop Sites site.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -78,7 +78,7 @@ const TOOLS = [
     name: DELETE_SITE_TOOL,
     title: "Delete site",
     description:
-      "Permanently delete a ZCode Sites site: its address returns 404 at once and it cannot be restored.",
+      "Permanently delete a RexynDesktop Sites site: its address returns 404 at once and it cannot be restored.",
     inputSchema: {
       type: "object" as const,
       properties: { siteId: { type: "string", pattern: SITE_ID } },

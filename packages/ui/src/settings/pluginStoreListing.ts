@@ -16,6 +16,7 @@ import {
   compareDocumentPluginPriority,
   resolvePluginStoreCategory as resolveStoreCategory,
   FALLBACK_PLUGIN_STORE_CATEGORY as FALLBACK_CATEGORY,
+  formatOfficialPluginCopy,
   formatCanonicalPluginName,
   isPublicStoreMarketplaceId,
   resolveLocalizedText,
@@ -213,7 +214,13 @@ export function resolveItemDisplayName(item: StorePluginItem, locale: string): s
 export function resolveItemDescription(item: StorePluginItem, locale: string): string | undefined {
   const base =
     item.summary?.description ?? item.info?.description ?? item.installedMeta?.description;
-  return resolveLocalizedText(locale, base, item.listing?.descriptionI18n);
+  const text = resolveLocalizedText(locale, base, item.listing?.descriptionI18n);
+  return text && formatOfficialPluginCopy(item.marketplace, text);
+}
+
+export function resolveItemExamples(item: StorePluginItem, locale: string): string[] {
+  const suggestions = resolveLocalizedList(locale, item.listing?.examplePrompts, item.listing?.examplePromptsI18n);
+  return suggestions?.map((text) => formatOfficialPluginCopy(item.marketplace, text)) ?? [];
 }
 
 /** 管理列表与商店复用完整 ID 关联的展示信息，避免英文 manifest 绕过本地化。 */
@@ -225,7 +232,9 @@ export function resolveManagedPluginDisplay(
   const matchingItem = item?.id === plugin.id ? item : undefined;
   return {
     name: resolvePluginDisplayName(matchingItem ?? plugin, locale),
-    description: matchingItem ? resolveItemDescription(matchingItem, locale) : plugin.description,
+    description: matchingItem
+      ? resolveItemDescription(matchingItem, locale)
+      : plugin.description && formatOfficialPluginCopy(plugin.marketplace, plugin.description),
   };
 }
 
@@ -243,6 +252,7 @@ export const KNOWN_CATEGORY_LABEL_IDS: Record<string, string> = {
 export {
   resolvePluginStoreCategory as resolveStoreCategory,
   FALLBACK_PLUGIN_STORE_CATEGORY as FALLBACK_CATEGORY,
+  formatOfficialPluginCopy,
   PLUGIN_STORE_CATEGORY_ORDER as KNOWN_CATEGORY_ORDER,
 } from "@zcode/shared";
 

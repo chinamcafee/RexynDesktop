@@ -1,5 +1,8 @@
 import type { Locale } from "./protocol.js";
 
+// 原生窗口、系统菜单和应用内标题共用显示名称，不从兼容协议名或测试进程名推断。
+export const REXYN_DESKTOP_DISPLAY_NAME = "RexynDesktop";
+
 export const desktopMenuMessageIds = {
   file: "titleBar.menu.file",
   edit: "titleBar.menu.edit",
@@ -96,13 +99,13 @@ export const desktopMenuMessages: Record<"zh-CN" | "en-US", DesktopMenuLocaleMes
     "titleBar.menu.app.hideOthers": "隐藏其他",
     "titleBar.menu.app.showAll": "全部显示",
     "titleBar.menu.app.quit": "退出 {appName}",
-    "titleBar.menu.help.about": "关于 RexynDesktop",
+    "titleBar.menu.help.about": `关于 ${REXYN_DESKTOP_DISPLAY_NAME}`,
     "titleBar.menu.help.whatsNew": "更新日志",
     "titleBar.menu.help.checkForUpdates": "检查更新",
     "titleBar.menu.help.toggleDevTools": "切换开发者工具",
     "titleBar.menu.help.resourceManager": "资源管理器",
     "titleBar.menu.help.toggleZCodeStdioTap": "抓取 Agent stdio 通信",
-    "titleBar.menu.help.zcodeEndpoint": "ZCode Endpoint",
+    "titleBar.menu.help.zcodeEndpoint": `${REXYN_DESKTOP_DISPLAY_NAME} Endpoint`,
     "titleBar.menu.help.zcodeEndpoint.production": "Production（默认）",
     "titleBar.menu.help.zcodeEndpoint.test": "Test",
     "titleBar.menu.help.zcodeEndpoint.custom": "自定义...",
@@ -116,8 +119,8 @@ export const desktopMenuMessages: Record<"zh-CN" | "en-US", DesktopMenuLocaleMes
     "desktopMenu.help.downloadingUpdateProgress": "正在下载更新... {progress}",
     "desktopMenu.help.restartToUpdate": "重启以更新（{version}）",
     "dock.menu.showCurrentWindow": "显示当前窗口",
-    "tray.tooltip": "RexynDesktop",
-    "tray.menu.openZCode": "打开 RexynDesktop",
+    "tray.tooltip": REXYN_DESKTOP_DISPLAY_NAME,
+    "tray.menu.openZCode": `打开 ${REXYN_DESKTOP_DISPLAY_NAME}`,
     "tray.menu.quit": "退出",
   },
   "en-US": {
@@ -150,13 +153,13 @@ export const desktopMenuMessages: Record<"zh-CN" | "en-US", DesktopMenuLocaleMes
     "titleBar.menu.app.hideOthers": "Hide others",
     "titleBar.menu.app.showAll": "Show all",
     "titleBar.menu.app.quit": "Quit {appName}",
-    "titleBar.menu.help.about": "About RexynDesktop",
+    "titleBar.menu.help.about": `About ${REXYN_DESKTOP_DISPLAY_NAME}`,
     "titleBar.menu.help.whatsNew": "What's new",
     "titleBar.menu.help.checkForUpdates": "Check for updates",
     "titleBar.menu.help.toggleDevTools": "Toggle developer tools",
     "titleBar.menu.help.resourceManager": "Resource manager",
     "titleBar.menu.help.toggleZCodeStdioTap": "Capture agent stdio traffic",
-    "titleBar.menu.help.zcodeEndpoint": "ZCode Endpoint",
+    "titleBar.menu.help.zcodeEndpoint": `${REXYN_DESKTOP_DISPLAY_NAME} Endpoint`,
     "titleBar.menu.help.zcodeEndpoint.production": "Production (default)",
     "titleBar.menu.help.zcodeEndpoint.test": "Test",
     "titleBar.menu.help.zcodeEndpoint.custom": "Custom...",
@@ -170,8 +173,8 @@ export const desktopMenuMessages: Record<"zh-CN" | "en-US", DesktopMenuLocaleMes
     "desktopMenu.help.downloadingUpdateProgress": "Downloading update... {progress}",
     "desktopMenu.help.restartToUpdate": "Restart to update ({version})",
     "dock.menu.showCurrentWindow": "Show current window",
-    "tray.tooltip": "RexynDesktop",
-    "tray.menu.openZCode": "Open RexynDesktop",
+    "tray.tooltip": REXYN_DESKTOP_DISPLAY_NAME,
+    "tray.menu.openZCode": `Open ${REXYN_DESKTOP_DISPLAY_NAME}`,
     "tray.menu.quit": "Quit",
   },
 };

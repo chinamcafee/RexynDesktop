@@ -106,7 +106,7 @@ describe(`${MARKER}: Supervisor 写状态前失败时连接错误带出原因`, 
 
     // 锁被身份一致的存活进程持有，连接必须失败；原首句保留，括号内带出 Supervisor 的取锁失败摘要。
     expect(connectError).toBeDefined();
-    expect(rawError).toContain("supervisor: Another ZCode Server instance is already running");
+    expect(rawError).toContain("supervisor: Another RexynDesktop Server instance is already running");
     if (serviceMode) {
       // OS service：每个新 Supervisor 都在取锁时退出，systemd 按 Restart=on-failure 重启直至放弃，CLI 等满预算。
       expect(rawError).toMatch(/^Timed out waiting for Server ready \(/);
@@ -115,7 +115,7 @@ describe(`${MARKER}: Supervisor 写状态前失败时连接错误带出原因`, 
     } else {
       // detached fallback：CLI fork 的 Supervisor 早退，原来的 "; check …status.json" 由失败摘要替代。
       expect(rawError).toMatch(
-        /^ZCode Server daemon exited before ready \(code=1 signal=none\) \(/,
+        /^RexynDesktop Server daemon exited before ready \(code=1 signal=none\) \(/,
       );
       expect(rawError).not.toContain("service:");
       expect(failure?.code).toBe("remote-connection-unknown");

@@ -1,8 +1,8 @@
 {
   "name": "@zcode/desktop",
   "private": true,
-  "description": "ZCode Desktop App",
-  "author": "ZCode",
+  "description": "RexynDesktop",
+  "author": "RexynDesktop",
   "type": "module",
   "main": "out/main/index.js",
   "imports": {

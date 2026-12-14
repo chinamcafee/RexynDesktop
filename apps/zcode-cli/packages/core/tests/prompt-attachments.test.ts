@@ -293,7 +293,7 @@ describe("prompt attachment provider content order", () => {
     expect(resolved).toMatchObject({
       contentBlock: {
         type: "text",
-        text: expect.stringContaining("video is larger than the ZCode video input limit"),
+        text: expect.stringContaining("video is larger than the RexynDesktop video input limit"),
       },
       metadata: { recoverability: "metadata_only", storageKind: "local_ref" },
     });

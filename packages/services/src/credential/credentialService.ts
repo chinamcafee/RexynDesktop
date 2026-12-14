@@ -75,7 +75,7 @@ async function readAllUnchecked(credentialsFile: string): Promise<Record<string,
     if (getErrorCode(error) === "ENOENT") {
       return {};
     }
-    throw new Error(`Unable to read ZCode credentials: ${credentialsFile}`, { cause: error });
+    throw new Error(`Unable to read RexynDesktop credentials: ${credentialsFile}`, { cause: error });
   }
 
   try {
@@ -90,7 +90,7 @@ async function readAllUnchecked(credentialsFile: string): Promise<Record<string,
       backupPath,
       credentialsFile,
     });
-    throw new Error(`ZCode credentials are corrupt: ${credentialsFile}`, { cause: error });
+    throw new Error(`RexynDesktop credentials are corrupt: ${credentialsFile}`, { cause: error });
   }
 }
 

@@ -288,7 +288,7 @@ describe("Built-in 远端刷新节奏", () => {
       remote.remote.cdnStatus = 500;
       clock.now += MINUTE_MS;
       const failedAt = clock.now;
-      await expect(synchronizer.refresh()).rejects.toThrow("ZCode Built-in cdn: HTTP 500");
+      await expect(synchronizer.refresh()).rejects.toThrow("RexynDesktop Built-in cdn: HTTP 500");
       const failed = await readControl(remote.controlFile);
       expect(failed.failureCount).toBe(1);
       expect(failed.nextEligibleAt).toBe(failedAt + MINUTE_MS);

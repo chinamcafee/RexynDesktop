@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import {
   sortPluginStoreEntries,
   isPublicStoreMarketplaceId,
+  formatOfficialPluginCopy,
   type PluginStoreModeOrder,
   resolvePluginDisplayName,
   resolveLocalizedText,
@@ -44,6 +45,7 @@ export function mapPluginCatalogToMentionItemsForTest(
               displayName: resolvePluginDisplayName(
                 {
                   name: entry.name,
+                  marketplace: entry.marketplace,
                   listing: {
                     displayName: entry.displayName,
                     displayNameI18n: entry.displayNameI18n,
@@ -69,6 +71,7 @@ export function mapPluginCatalogToMentionItemsForTest(
         displayLabel: resolvePluginDisplayName(
           {
             name: entry.name,
+            marketplace: entry.marketplace,
             listing: {
               displayName: entry.displayName,
               displayNameI18n: entry.displayNameI18n,
@@ -76,7 +79,10 @@ export function mapPluginCatalogToMentionItemsForTest(
           },
           locale,
         ),
-        description: resolveLocalizedText(locale, entry.description, entry.descriptionI18n) ?? "",
+        description: formatOfficialPluginCopy(
+          entry.marketplace,
+          resolveLocalizedText(locale, entry.description, entry.descriptionI18n) ?? "",
+        ),
         value: entry.pluginId,
         markdown: buildPluginMentionMarkdown(entry.name, entry.pluginId),
         keywords: [

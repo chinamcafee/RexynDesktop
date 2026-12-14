@@ -1948,6 +1948,7 @@ export function SubagentsSection({
                 count={items.length}
                 title={resolvePluginDisplayName(
                   {
+                    id: items[0]?.pluginId ?? undefined,
                     name: items[0]?.pluginName ?? pluginId,
                     listing:
                       (items[0]?.pluginId ? pluginListingById.get(items[0].pluginId) : undefined) ??

@@ -499,6 +499,7 @@ export function CommandsSection({
                 count={items.length}
                 title={resolvePluginDisplayName(
                   {
+                    id: pluginId,
                     name: items[0]?.pluginName ?? pluginId,
                     listing: pluginListingById.get(pluginId),
                   },

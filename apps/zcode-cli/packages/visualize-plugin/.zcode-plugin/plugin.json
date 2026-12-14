@@ -1,7 +1,7 @@
 {
   "name": "visualize",
   "version": "0.1.2",
-  "description": "Create interactive explanations, charts and design previews in ZCode conversations.",
+  "description": "Create interactive explanations, charts and design previews in RexynDesktop conversations.",
   "author": {
     "name": "ZCode"
   },

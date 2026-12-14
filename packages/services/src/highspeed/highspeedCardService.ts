@@ -88,7 +88,7 @@ export function buildHighspeedCodingPlanAuthHeaders(params: {
 }): Record<string, string> {
   const zcodeJwt = params.zcodeJwt.trim();
   const codingPlanAuthorization = params.codingPlanAuthorization.trim();
-  if (!zcodeJwt) throw new Error("highspeed request requires zcode jwt");
+  if (!zcodeJwt) throw new Error("highspeed request requires a RexynDesktop JWT");
   if (!codingPlanAuthorization) throw new Error("highspeed request requires Coding Plan jwt");
   if (params.targetType === "TEAM" && (!params.organizationId || !params.projectId)) {
     throw new Error("highspeed team request requires organization and project");

@@ -85,6 +85,7 @@ import {
 } from "@zcode/services/node";
 import {
   desktopMenuMessageIds,
+  REXYN_DESKTOP_DISPLAY_NAME,
   type HostQuitBlocker,
   type Locale,
   type AppSettings,
@@ -1789,7 +1790,10 @@ function confirmAppQuit(originWindow?: BrowserWindow | null) {
     defaultId: 1,
     cancelId: 1,
     title: isZh ? "退出确认" : "Confirm Quit",
-    message: isZh ? "确认退出 Z Code?" : "Quit Z Code?",
+    // 退出框由主进程直接绘制，不能依赖渲染器的语言包替换产品名。
+    message: isZh
+      ? `确认退出 ${REXYN_DESKTOP_DISPLAY_NAME}？`
+      : `Quit ${REXYN_DESKTOP_DISPLAY_NAME}?`,
     detail: detailLines.join("\n"),
     icon: nativeImage.createFromPath(iconPath),
   };

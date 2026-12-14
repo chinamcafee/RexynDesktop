@@ -1,10 +1,24 @@
+import { REXYN_DESKTOP_DISPLAY_NAME } from "./desktopMenu.js";
+import {
+  isPublicStoreMarketplaceId,
+  ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID,
+} from "./plugin-marketplaces.js";
 import type { ZCodePluginStoreListing } from "./zcode-protocol/index.js";
 
 const CANONICAL_PLUGIN_NAME_ACRONYMS: Readonly<Record<string, string>> = {
   aws: "AWS",
   mcp: "MCP",
-  zcode: "ZCode",
+  zcode: REXYN_DESKTOP_DISPLAY_NAME,
 };
+
+// 安装升级后旧目录和 CDN 仍可能返回旧品牌。只改官方目录的展示副本，不改插件标识、地址和第三方文案。
+export function formatOfficialPluginCopy(marketplace: string | undefined, text: string): string {
+  if (!marketplace || !isPublicStoreMarketplaceId(marketplace)) return text;
+  return text.replace(
+    /(?<![a-z0-9_@./-])z[ \u00a0]*code(?![a-z0-9_/@-]|\.[a-z0-9]|:\/\/)/giu,
+    REXYN_DESKTOP_DISPLAY_NAME,
+  );
+}
 
 /** listing 的多语言字段先精确匹配，再按语言前缀兜底。 */
 export function resolveLocalizedText(
@@ -42,11 +56,17 @@ export function formatCanonicalPluginName(name: string, locale: string): string 
  * 不按裸 manifest name 猜测官方产品名，避免同名 marketplace 插件互相覆盖。
  */
 export function resolvePluginDisplayName(
-  plugin: { name: string; listing?: ZCodePluginStoreListing },
+  plugin: { name: string; id?: string; marketplace?: string; listing?: ZCodePluginStoreListing },
   locale: string,
 ): string {
-  return (
-    resolveLocalizedText(locale, plugin.listing?.displayName, plugin.listing?.displayNameI18n) ??
-    formatCanonicalPluginName(plugin.name, locale)
+  const label = resolveLocalizedText(
+    locale,
+    plugin.listing?.displayName,
+    plugin.listing?.displayNameI18n,
   );
+  if (!label) return formatCanonicalPluginName(plugin.name, locale);
+  const officialId = ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID;
+  const marketplace =
+    plugin.marketplace ?? (plugin.id?.endsWith("@" + officialId) ? officialId : undefined);
+  return formatOfficialPluginCopy(marketplace, label);
 }

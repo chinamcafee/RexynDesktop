@@ -671,6 +671,7 @@ export function HooksSection({
           formatPluginName={(name, pluginId) =>
             resolvePluginDisplayName(
               {
+                id: pluginId ?? undefined,
                 name,
                 listing:
                   (pluginId ? pluginListingById.get(pluginId) : undefined) ??

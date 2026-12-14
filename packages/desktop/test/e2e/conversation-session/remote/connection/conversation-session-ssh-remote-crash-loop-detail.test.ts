@@ -100,13 +100,13 @@ describe(`${MARKER}: crash-loop-stopped 时连接错误带出现有 Supervisor �
       "running supervisor: state=crash-loop-stopped, last exit: core exited",
     );
     // 新 Supervisor 被 crash-loop-stopped 的实例挡在锁外，取锁失败摘要一并带出。
-    expect(rawError).toContain("supervisor: Another ZCode Server instance is already running");
+    expect(rawError).toContain("supervisor: Another RexynDesktop Server instance is already running");
     if (serviceMode) {
       expect(rawError).toMatch(/^Timed out waiting for Server ready \(/);
       expect(failure?.code).toBe("remote-connection-timeout");
     } else {
       expect(rawError).toMatch(
-        /^ZCode Server daemon exited before ready \(code=1 signal=none\) \(/,
+        /^RexynDesktop Server daemon exited before ready \(code=1 signal=none\) \(/,
       );
       expect(failure?.code).toBe("remote-connection-unknown");
     }

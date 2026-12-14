@@ -1086,7 +1086,7 @@ function createRuntimeUnavailableError(params: ZCodeAgentWorkspaceTarget): Error
   code: typeof ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE;
   workspaceKey: string;
 } {
-  const error = new Error("ZCode Agent runtime is not running.") as Error & {
+  const error = new Error("RexynDesktop Agent runtime is not running.") as Error & {
     code: typeof ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE;
     workspaceKey: string;
   };
@@ -6571,7 +6571,7 @@ export function createZCodeAgentService(
           module: "services.zcode_agent",
           requestId: params.requestId,
         });
-        throw new Error(`ZCode session runtime preferences request not found: ${params.requestId}`);
+        throw new Error(`RexynDesktop session runtime preferences request not found: ${params.requestId}`);
       }
       const responseContext = {
         event: "zcode_agent.runtime_preferences.host_response_received",
@@ -6651,14 +6651,14 @@ export function createZCodeAgentService(
       const key = providerRuntimeHeadersRequestKey(params);
       const pending = pendingProviderRuntimeHeaders.get(key);
       if (!pending) {
-        throw new Error(`ZCode provider runtime headers request not found: ${params.requestId}`);
+        throw new Error(`RexynDesktop provider runtime headers request not found: ${params.requestId}`);
       }
       if (!pending.interactionRequired) {
         throw new Error("Provider runtime headers request does not require interaction");
       }
       if (pending.responding) {
         throw new Error(
-          `ZCode provider runtime headers response already pending: ${params.requestId}`,
+          `RexynDesktop provider runtime headers response already pending: ${params.requestId}`,
         );
       }
       // 不能在等待账号 IO 前删除 pending，否则新合入的取消通知找不到请求；

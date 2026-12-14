@@ -287,6 +287,7 @@ export function SkillsSection({
           return skill.pluginName?.trim()
             ? resolvePluginDisplayName(
                 {
+                  id: skill.pluginId ?? undefined,
                   name: skill.pluginName,
                   listing:
                     (skill.pluginId ? pluginListingById.get(skill.pluginId) : undefined) ??
@@ -940,6 +941,7 @@ export function SkillsSection({
                   count={group.skills.length}
                   title={resolvePluginDisplayName(
                     {
+                      id: group.pluginId ?? undefined,
                       name: group.label,
                       listing:
                         (group.pluginId ? pluginListingById.get(group.pluginId) : undefined) ??

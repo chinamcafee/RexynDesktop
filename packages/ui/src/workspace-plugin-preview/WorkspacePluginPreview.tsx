@@ -95,6 +95,7 @@ export function WorkspacePluginPreview({
         displayName: resolvePluginDisplayName(
           {
             name: entry.name,
+            marketplace: entry.marketplace,
             listing: {
               displayName: entry.displayName,
               displayNameI18n: entry.displayNameI18n,
@@ -199,6 +200,7 @@ export function WorkspacePluginPreview({
                   const name = resolvePluginDisplayName(
                     {
                       name: entry.name,
+                      marketplace: entry.marketplace,
                       listing: {
                         displayName: entry.displayName,
                         displayNameI18n: entry.displayNameI18n,

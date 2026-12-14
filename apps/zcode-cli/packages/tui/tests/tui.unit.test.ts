@@ -55,7 +55,7 @@ test("normalizes prompt input for the shell", () => {
   );
 });
 
-test("renders a ZCODE logo placeholder for an empty transcript", () => {
+test("renders the RexynDesktop logo for an empty transcript", () => {
   const [child] = reactElementChildren(
     ContentPane({ copy: EN_COPY, focused: false, messages: [] }),
   );
@@ -63,6 +63,7 @@ test("renders a ZCODE logo placeholder for an empty transcript", () => {
 
   assert.equal(child?.type, EmptyTranscriptLogo);
   assert.deepEqual(lines, [...ZCODE_LOGO_LINES]);
+  assert.ok(lines.includes("RexynDesktop"));
 });
 
 test("projects logo shimmer without changing the source text", () => {
@@ -290,7 +291,7 @@ test("renders the product version header and workspace directory footer", () => 
   assert.ok(workspaceLine);
   assert.equal(workspaceLine.length, SIDEBAR_CONTENT_WIDTH);
   assert.match(workspaceLine, /\.\.\.$/);
-  assert.ok(lines.includes("ZCode"));
+  assert.ok(lines.includes("RexynDesktop"));
   assert.ok(lines.includes(" 0.0.0"));
 });
 

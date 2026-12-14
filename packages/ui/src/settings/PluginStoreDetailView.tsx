@@ -52,7 +52,7 @@ import {
   resolveItemDescription,
   resolveStoreCategory,
   resolveItemDisplayName,
-  resolveLocalizedList,
+  resolveItemExamples,
   type StorePluginItem,
 } from "@/settings/pluginStoreListing.js";
 import {
@@ -121,9 +121,7 @@ export function PluginStoreDetailView({
   const displayName = resolveItemDisplayName(item, locale);
   const description = resolveItemDescription(item, locale);
   const heroImage = item.listing?.heroImage;
-  const examplePrompts =
-    resolveLocalizedList(locale, item.listing?.examplePrompts, item.listing?.examplePromptsI18n) ??
-    [];
+  const examplePrompts = resolveItemExamples(item, locale);
   const describeMetadata =
     describeEntry?.status === "loaded" ? describeEntry.data?.metadata : undefined;
 

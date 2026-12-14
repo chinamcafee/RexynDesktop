@@ -1,5 +1,9 @@
 # Tool Change Chain Spec
 
+### 本地桌面发行的显示名称
+
+面向用户的工具标题、插件清单、示例、权限提示和失败提示显示为 RexynDesktop。供桌面显示的工具描述变更会影响本次工具列表的前缀缓存。工具名称、参数 schema、排序、标识、协议版本、请求头、实际命令和历史记录保持稳定。不要改写用户输入和第三方内容。验收通过安装版会话、插件清单和工程文案检查完成。
+
 工具 schema、顺序与描述是固定字节（tools 段字节进入缓存前缀）：`@zcode/contracts` 里的工具 JSON Schema 都由
 `toToolJsonSchema` 生成，规则见下面「工具 JSON Schema 生成」；core 里的会话控制工具与 ReadTopicResource 直接调用
 zod 的 `toJSONSchema`，ReplyToChannel 的输入 schema 是手写的。属性声明顺序不变；ToolSearch 输入 schema 走同一入口。
