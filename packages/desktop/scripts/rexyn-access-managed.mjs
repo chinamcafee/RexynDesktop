@@ -57,7 +57,7 @@ try {
  app.once("before-quit",()=>supervisor.dispose());
  await supervisor.start();
  const primary=new BrowserWindow({width:960,height:720,show:false,webPreferences:{preload:__dirname+"/preload.cjs"}});
- registerRexynBridgeIpc(supervisor,id=>id===primary.webContents.id,__dirname+"/renderer/index.html");
+ registerRexynBridgeIpc(supervisor,id=>id===primary.webContents.id,__dirname+"/renderer/index.html",()=>[]);
  primary.loadURL(process.env.TEST_PAGE);
  });
  `;
@@ -103,8 +103,26 @@ try {
     await wait(60);
   }
   assert(startup, "signed IPC not available");
-  await call("/api/v2/access/power", { requestId: randomUUID(), epoch: 1, action: "suspend" }, 403);
-  const project = await call("/api/v2/projects", { name: "isolated", ownerId: "operator@desktop" }, 201);
+  // Locally blocked main-only calls stop before JSON forwarding.
+  for (const route of [
+    "power",
+    "workspace/console/claim",
+    "workspace/console/begin",
+    "workspace/console/report",
+  ]) {
+    const reply = await send("/api/v2/access/" + route, {
+      requestId: randomUUID(),
+      epoch: 1,
+      action: "suspend",
+    });
+    assert.equal(reply.status, 403);
+    assert.equal(reply.body, "");
+  }
+  const project = await call(
+    "/api/v2/projects",
+    { name: "isolated", ownerId: "operator@desktop" },
+    201,
+  );
   const env = await call("/api/v2/projects/" + project.id + "/environments", { name: "test" }, 201);
   const target = {
     id: "board",
@@ -120,20 +138,35 @@ try {
   };
   await writeFile(join(data, "access", "targets.json"), JSON.stringify([target]), { mode: 0o600 });
   const base = "/api/v2/projects/" + project.id + "/environments/" + env.id + "/access/";
-  const run = (action, body, status) => call(base + action, { ...body, requestId: randomUUID() }, status);
+  const run = (action, body, status) =>
+    call(base + action, { ...body, requestId: randomUUID() }, status);
   const snap = () => call(base + "snapshot");
   const { candidates } = await snap();
-  const entryRef = await run("entries", { candidateId: target.id, sourceRevision: candidates[0].sourceRevision }, 201);
+  const entryRef = await run(
+    "entries",
+    { candidateId: target.id, sourceRevision: candidates[0].sourceRevision },
+    201,
+  );
   const intent = { entryId: target.id, expectedRevision: entryRef.revision };
   const pre = await run("previews", intent);
   const ref = { ...intent, previewId: pre.previewId };
   const plan = await run("access-plans", ref, 201);
-  const authorization = await run("decisions", { ...ref, action: "approve", grantRef: plan.approvalId, confirm: true });
+  const authorization = await run("decisions", {
+    ...ref,
+    action: "approve",
+    grantRef: plan.approvalId,
+    confirm: true,
+  });
   const lease = await run("leases", { ...ref, grantRef: authorization.grantRef }, 202);
   for (let n = 0; n < 100 && (await snap()).leases[0]?.state !== "ready"; n++) await wait(50);
   const attach = async () => {
     const latest = (await snap()).leases[0];
-    const opts = { generation: lease.generation, expectedVersion: latest.version, confirm: true, clientKind: "browser" };
+    const opts = {
+      generation: lease.generation,
+      expectedVersion: latest.version,
+      confirm: true,
+      clientKind: "browser",
+    };
     const binding = await run("leases/" + lease.leaseId + "/bindings", opts, 201);
     const action = "bindings/" + binding.bindingId + "/launch";
     const ready = app.waitForEvent("window", { timeout: 12000 });
@@ -175,7 +208,9 @@ try {
   assert.equal((await snap()).leases.length, 0);
   const log = await readFile(join(data, "bridge.log"), "utf8");
   assert(!log.includes(secretMarker) && !log.includes("browserProof"));
-  console.log("managed Electron IPC OK: signed Bridge, isolated cookies, independent revocation, full shutdown");
+  console.log(
+    "managed Electron IPC OK: signed Bridge, isolated cookies, independent revocation, full shutdown",
+  );
 } finally {
   await app?.close();
   for (const s of [svc, pageServer]) {

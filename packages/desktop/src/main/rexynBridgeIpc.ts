@@ -8,7 +8,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { mainProcessOnly } from "./consoleWorkflows.js";
-import { drainPendingConsoleOpens } from "./rexynConsoleExecutor.js";
+import type { RexynConsoleOpenPayload } from "./rexynConsoleExecutor.js";
 import { readPrepackagedSkillsStatus, restorePrepackagedSkills, type PrepackagedSkillsResult } from "./prepackagedSkills.js";
 
 const CONSOLE_CHANNEL = "rexyn:console:request";
@@ -37,6 +37,7 @@ export function registerRexynBridgeIpc(
   supervisor: RexynBridgeSupervisor,
   isMainApplicationWindow: (id: number) => boolean,
   rendererFile: string,
+  drainPendingConsoleOpens: (owner: number) => RexynConsoleOpenPayload[],
 ): void {
   if (registeredWindow) return;
   // Use the same lifecycle registry and load target as the actual workspace.

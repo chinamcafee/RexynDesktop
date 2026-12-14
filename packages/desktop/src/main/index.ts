@@ -140,7 +140,7 @@ import {
   registerRexynDebugLogIpc,
 } from "./rexynBridgeIpc.js";
 import { RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
-import { startRexynConsoleExecutor } from "./rexynConsoleExecutor.js";
+import { drainPendingConsoleOpens, startRexynConsoleExecutor } from "./rexynConsoleExecutor.js";
 import { installPrepackagedSkills, resolvePrepackagedSkillsRoot } from "./prepackagedSkills.js";
 import { createRendererActionTraceRollout } from "./rendererActionTraceRollout.js";
 import {
@@ -2697,6 +2697,7 @@ app.whenReady().then(async () => {
     bridgeSupervisor,
     isMainApplicationWindowWebContents,
     join(import.meta.dirname, "../renderer/index.html"),
+    drainPendingConsoleOpens,
   );
   // 预打包技能：随包发布、首启安装到 ~/.agents/skills，之后就是可卸载的普通技能。
   // 失败只记日志，不阻塞启动；设置页的「恢复预装技能」复用同一对路径。

@@ -29,7 +29,10 @@ try {
  BrowserWindow:{fromWebContents:()=>({})},net:{fetch:async url=>new Response(JSON.stringify(url.endsWith("/launch")?global.receipt:{bindingId:"bind_test",launched:true}),{status:200})}};`,
   );
   const stub = join(temp, "ports.cjs");
-  await writeFile(stub, `module.exports={execFile:(bin,args,cb)=>{global.launchCalls.push([bin,...args]);cb(null,{})}}`);
+  await writeFile(
+    stub,
+    `module.exports={execFile:(bin,args,cb)=>{global.launchCalls.push([bin,...args]);cb(null,{})}}`,
+  );
   const shim = join(temp, "files.cjs");
   await writeFile(
     shim,
@@ -38,9 +41,10 @@ try {
   );
   const entry = `import {registerRexynBridgeIpc} from "./packages/desktop/src/main/rexynBridgeIpc";
  import {handlers,session} from "electron";
- registerRexynBridgeIpc({sign:()=>"fixture"},id=>id===11,"/isolated/app/renderer/index.html");
+ registerRexynBridgeIpc({sign:()=>"fixture"},id=>id===11,"/isolated/app/renderer/index.html",owner=>[{owner}]);
  export const request=(path,{id=11,url=process.env.ELECTRON_RENDERER_URL,child=false,partition=false}={})=>{
  const sender={id,mainFrame:{},session:partition?{}:session.defaultSession,getURL:()=>url};
+ if(path==="drain")return handlers["rexyn:console:drain"]({sender,senderFrame:child?{}:sender.mainFrame});
  return handlers["rexyn:console:request"]({sender,senderFrame:child?{}:sender.mainFrame},{path,method:"POST",body:{}});};`;
   // Alias all process-launch primitives at bundle time. Check the result before running.
   const built = await build({
@@ -49,13 +53,19 @@ try {
     format: "cjs",
     write: false,
     stdin: { contents: entry, loader: "ts", resolveDir: process.cwd() },
-    alias: { electron: electron, "node:child_process": stub, "node:fs/promises": "fs/promises", "node:fs": shim },
+    alias: {
+      electron: electron,
+      "node:child_process": stub,
+      "node:fs/promises": "fs/promises",
+      "node:fs": shim,
+    },
   });
   const text = built.outputFiles[0].text;
   assert(!/require\(["'](?:node:)?child_process["']\)/.test(text), "native execution is forbidden");
   await writeFile(vm, text);
   const { request } = createRequire(import.meta.url)(vm);
   global.launchCalls = [];
+  assert.deepEqual(await request("drain"), [{ owner: 11 }]);
   const run = async (kind, protocol, overrides = {}) => {
     global.receipt = {
       kind,
@@ -80,8 +90,16 @@ try {
     { url: "http://127.0.0.1:5174/guest" },
   ]) {
     assert.equal((await request("/api/v2/access/capabilities", other)).status, 403);
+    assert.deepEqual(await request("drain", other), []);
   }
-  for (const path of ["/api/v2/access/power", "/api/v2/access/%70ower"]) {
+  for (const path of [
+    "/api/v2/access/power",
+    "/api/v2/access/%70ower",
+    "/api/v2/access/workspace/console/claim",
+    "/api/v2/access/workspace/console/begin",
+    "/api/v2/access/workspace/console/report",
+    "/api/v2/access/workspace/%63onsole/report",
+  ]) {
     assert.equal((await request(path)).status, 403);
   }
   const before = process.env.KUBECONFIG;
@@ -92,17 +110,24 @@ try {
   assert(ide.includes("KUBECONFIG=" + path));
   assert(ide.includes("--new-window"));
   const script = await readFile(terminal.at(-1), "utf8");
-  assert(script.includes("export KUBECONFIG=") && script.includes("bind_test.yaml") && !script.includes(config));
+  assert(
+    script.includes("export KUBECONFIG=") &&
+      script.includes("bind_test.yaml") &&
+      !script.includes(config),
+  );
   assert(database.at(-1).includes("host=127.0.0.1|port=25252|savePassword=false"));
   assert(!JSON.stringify(global.launchCalls).includes(config));
   assert.equal(process.env.KUBECONFIG, before);
-  assert.equal((await run("terminal", "kubernetes", { expiresAt: "2000-01-01T00:00:00Z" })).status, 409);
+  assert.equal(
+    (await run("terminal", "kubernetes", { expiresAt: "2000-01-01T00:00:00Z" })).status,
+    409,
+  );
   assert.equal((await run("database", "kubernetes")).status, 409);
   await writeFile(path, randomUUID());
   assert.equal((await run("ide", "kubernetes")).status, 409);
   assert.equal(global.launchCalls.length, 3);
   console.log(
-    "native adapter assertions OK: 3 admitted, 3 invalid clients, 8 sender and route denials, zero external launches",
+    "native adapter assertions OK: 3 admitted, 3 invalid clients, 12 sender and route denials, owner-only drain, zero external launches",
   );
 } finally {
   delete global.launchCalls;
