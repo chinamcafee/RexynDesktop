@@ -234,11 +234,6 @@ export function RexynPurchaseApproval() {
                 <span>{formatTime(coverage.comparedAt)}</span>
               </div>
             ) : null}
-            {!feeValid ? (
-              <p className="text-ui-sm text-destructive" role="alert">
-                {t("driver.incomplete")}
-              </p>
-            ) : null}
             <p className="mt-1 text-[11px] text-foreground-subtle [overflow-wrap:anywhere]">
               {intl.formatMessage({ id: "rexyn.approval.plan" })} · {request.plan_id}
             </p>
@@ -266,6 +261,12 @@ export function RexynPurchaseApproval() {
             {intl.formatMessage({ id: "rexyn.approval.audit" })}
           </p>
         </div>
+        {/* 付款资料可滚动，失效原因必须始终与禁用按钮同屏。 */}
+        {!feeValid ? (
+          <p className="text-ui-sm text-destructive" role="alert">
+            {t("driver.incomplete")}
+          </p>
+        ) : null}
         {error ? (
           <p
             role="alert"

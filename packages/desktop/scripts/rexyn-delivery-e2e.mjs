@@ -376,6 +376,18 @@ try {
     });
     await wait("报价覆盖或费用口径不完整");
     assert(await button("批准并购买").isDisabled());
+    assert(
+      await text("报价覆盖或费用口径不完整").evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return (
+          box.y > 0 &&
+          box.bottom <= innerHeight &&
+          el.parentElement?.closest("[role=alertdialog]") === el.parentElement
+        );
+      }),
+      "Missing comparison reason outside the scrolled area",
+    );
+    assert(await fit(), "decision hidden on missing evidence");
     await shot("D22-incomplete");
     await button("拒绝").click();
     await page.waitForFunction(
