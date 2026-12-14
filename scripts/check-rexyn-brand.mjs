@@ -11,6 +11,7 @@ import { desktopMenuMessages } from "../packages/shared/src/desktopMenu.ts";
 import {
   formatOfficialPluginCopy,
   resolvePluginDisplayName,
+  resolvePluginAttribution,
 } from "../packages/shared/src/plugin-display-name.ts";
 import { FEEDBACK_TICKET_FRAMEWORK_OPTIONS } from "../packages/shared/src/feedback.ts";
 import { ZCODE_AGENT_PROVIDER_LABEL } from "../packages/shared/src/zcode-agent-policy.ts";
@@ -66,6 +67,15 @@ check("agent label", ZCODE_AGENT_PROVIDER_LABEL);
 const plugin = { name: "zcode-guide", marketplace: ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID };
 check("plugin fallback", resolvePluginDisplayName(plugin, "en-US"));
 for (const word of ["Z Code", "ZCode", "zcode"]) {
+  assert.deepEqual(resolvePluginAttribution(plugin.marketplace, word), {
+    source: true,
+    text: brand,
+  });
+  assert.deepEqual(resolvePluginAttribution("private", word), { source: false, text: word });
+  assert.equal(
+    resolvePluginAttribution(plugin.marketplace, word + " community").text,
+    word + " community",
+  );
   const listing = {
     displayName: word + " Guide",
     displayNameI18n: { "zh-CN": "在" + word + "中" },
@@ -178,5 +188,40 @@ if (process.argv[2]) {
   assert(shell.includes("zcode://workspace/open?"));
   assert(agent.includes("zcode-plugins-official"));
   assert(agent.includes("RexynDesktop Guide"));
+  const packages = join(resources, "glm/packages");
+  let pluginCount = 0;
+  let skillCount = 0;
+  for (const dir of await readdir(packages)) {
+    const base = join(packages, dir);
+    const file = await read(join(base, ".zcode-plugin/plugin.json")).catch((e) => {
+      if (e.code !== "ENOENT") throw e;
+    });
+    if (file) {
+      const entry = JSON.parse(file);
+      pluginCount++;
+      check(dir + " description", entry.description ?? "");
+      if (entry.author?.name)
+        check(
+          dir + " source",
+          resolvePluginAttribution(plugin.marketplace, entry.author.name).text,
+        );
+    }
+    const skills = await readdir(join(base, "skills"), { withFileTypes: true }).catch((e) => {
+      if (e.code !== "ENOENT") throw e;
+      return [];
+    });
+    for (const skill of skills) {
+      if (!skill.isDirectory()) continue;
+      const doc = await read(join(base, "skills", skill.name, "SKILL.md")).catch((e) => {
+        if (e.code !== "ENOENT") throw e;
+      });
+      if (!doc) continue;
+      skillCount++;
+      check(dir + " skill", doc.match(/^description:\s*(.*)$/mu)?.[1] ?? "");
+    }
+  }
+  assert(pluginCount > 0 && skillCount > 0);
+  assert.equal(findings.size, 0, "unbranded bundle text: " + [...findings].join(", "));
+  console.log("Bundled manifests", pluginCount, "skills", skillCount);
   console.log("Packaged display copy OK, retained product, plugin and workspace identities");
 }

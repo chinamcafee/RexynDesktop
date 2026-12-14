@@ -16,7 +16,11 @@ import {
   Maximize2,
   RotateCcw,
 } from "lucide-react";
-import type { ZCodePluginComponentKind, ZCodePluginsDescribeResult } from "@zcode/shared";
+import {
+  resolvePluginAttribution,
+  type ZCodePluginComponentKind,
+  type ZCodePluginsDescribeResult,
+} from "@zcode/shared";
 import {
   EXTENSION_GRANTS,
   normalizeGrants,
@@ -462,10 +466,13 @@ function InfoSection({
 
   const rows: Array<{ key: string; label: string; value: ReactNode }> = [];
   if (developer) {
+    const attribution = resolvePluginAttribution(item.marketplace, developer);
     rows.push({
       key: "developer",
-      label: intl.formatMessage({ id: "settings.plugins.store.info.developer" }),
-      value: developer,
+      label: intl.formatMessage({
+        id: attribution.source ? "settings.plugins.detail.source" : "settings.plugins.store.info.developer",
+      }),
+      value: attribution.text,
     });
   }
   if (categoryLabel) {

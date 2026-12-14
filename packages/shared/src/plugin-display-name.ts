@@ -20,6 +20,13 @@ export function formatOfficialPluginCopy(marketplace: string | undefined, text: 
   );
 }
 
+// 部分内置清单把上游产品名放在作者栏。该栏显示发行来源，不能改写真实作者或插件清单。
+export function resolvePluginAttribution(marketplace: string, author: string) {
+  const source =
+    isPublicStoreMarketplaceId(marketplace) && /^z[ \u00a0]*code$/iu.test(author.trim());
+  return { source, text: source ? REXYN_DESKTOP_DISPLAY_NAME : author };
+}
+
 /** listing 的多语言字段先精确匹配，再按语言前缀兜底。 */
 export function resolveLocalizedText(
   locale: string,

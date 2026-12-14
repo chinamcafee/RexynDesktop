@@ -17,6 +17,7 @@ import {
   resolvePluginStoreCategory as resolveStoreCategory,
   FALLBACK_PLUGIN_STORE_CATEGORY as FALLBACK_CATEGORY,
   formatOfficialPluginCopy,
+  resolvePluginAttribution,
   formatCanonicalPluginName,
   isPublicStoreMarketplaceId,
   resolveLocalizedText,
@@ -527,7 +528,7 @@ export function storeItemMatches(item: StorePluginItem, keyword: string, locale:
       resolveItemDisplayName(item, locale),
       resolveItemDescription(item, locale) ?? "",
       item.listing?.category ?? "",
-      item.listing?.author ?? "",
+      resolvePluginAttribution(item.marketplace, item.listing?.author ?? item.info?.author ?? "").text,
     ],
     [item.name, item.listing?.displayName, ...Object.values(item.listing?.displayNameI18n ?? {})],
   );
