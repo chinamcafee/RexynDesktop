@@ -4385,6 +4385,7 @@ const enUS: Record<string, string> = {
   "rexyn.retirement.help.live": "Review backups before switching to release the dedicated resources.",
   "rexyn.retirement.help.cloud": "Recheck with the original cloud identity. Uncertain submissions are only observed, never repeated.",
   "rexyn.retirement.help.access": "Return control in Access. Check leases and temporary rules.",
+  "rexyn.retirement.permissionCheck": "Permissions to verify",
   "rexyn.retirement.help.identity": "Verify the original cloud identity, session and permissions.",
   "rexyn.retirement.help.shared": "Check dependencies or grants from other projects. Shared resources are protected.",
   "rexyn.retirement.help.order": "Check the original order, approvals and unfinished tasks. Do not reorder.",

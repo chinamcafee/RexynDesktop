@@ -305,6 +305,16 @@ export function RetirementDialog({ project, close, remove }: Props) {
                       <div className="mb-1 font-medium">{t("reason.cloud_still_present")}</div>
                     )}
                     <div>{t("help." + retirementHelp(code))}</div>
+                    {code === "permission_required" && !!plan.permissionActions?.length && (
+                      <div className="mt-2 space-y-1">
+                        <p className="font-medium">{t("permissionCheck")}</p>
+                        {plan.permissionActions.map((action) => (
+                          <code className="block break-all text-ui-sm" key={action}>
+                            {action}
+                          </code>
+                        ))}
+                      </div>
+                    )}
                     <div className="mt-1 font-mono text-ui-sm break-all text-foreground-subtle">
                       {code}
                     </div>

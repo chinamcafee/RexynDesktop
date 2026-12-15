@@ -51,6 +51,7 @@ export type RetirementPlan = Scope & {
   mode: RetirementMode;
   actions: RetirementItem[];
   blockers: string[];
+  permissionActions?: string[];
   code: string;
   cloudWrite: boolean;
   canRemove: boolean;
@@ -92,6 +93,11 @@ function validPlan(row: RetirementPlan, scope: Scope) {
     (row.canPause === undefined || typeof row.canPause === "boolean") &&
     Array.isArray(row.blockers) &&
     row.blockers.every((v) => typeof v === "string") &&
+    (row.permissionActions === undefined ||
+      (Array.isArray(row.permissionActions) &&
+        row.permissionActions.every(
+          (action) => typeof action === "string" && /^[A-Za-z0-9_:@.-]{1,128}$/.test(action),
+        ))) &&
     Array.isArray(row.actions) &&
     row.actions.length > 0 &&
     row.actions.every(

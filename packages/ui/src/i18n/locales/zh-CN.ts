@@ -4107,6 +4107,7 @@ const zhCN: Record<string, string> = {
   "rexyn.retirement.help.live": "若要一并释放仍在使用的专用资源，请先核对备份，重新生成回收清单。",
   "rexyn.retirement.help.cloud": "请用原云身份继续核对。提交结果未知时，只查询状态，不会重复销毁。",
   "rexyn.retirement.help.access": "在「访问」交还控制权，检查租约、临时规则与回收记录。",
+  "rexyn.retirement.permissionCheck": "需核对的权限",
   "rexyn.retirement.help.identity": "核对原云身份、登录和所需权限后继续。",
   "rexyn.retirement.help.shared": "请先核对其它项目的依赖或授权，保留共享资源。",
   "rexyn.retirement.help.order": "先核对原订单、审批和未完成的任务，不要重新下单。",

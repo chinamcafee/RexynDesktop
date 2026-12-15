@@ -390,6 +390,18 @@ try {
     await shot("R13-updated");
     assert.deepEqual(await page.evaluate(()=>window.retireWrites.map(q=>q.action)),["pause"]);
     await page.keyboard.press("Escape");
+    const denied = {
+      ...reviewWith("permission_required"),
+      permissionActions: ["example:ListReferences"],
+    };
+    await reset({ projectRetirement: "recheck", retirement: denied });
+    await button("重新核对退役").click();
+    await wait("需核对的权限");
+    await wait("example:ListReferences");
+    assert.equal(await button("核对并继续").count(), 0);
+    await shot("R14-permission");
+    assert.equal(await page.evaluate(() => window.retireWrites.length), 0);
+    await page.keyboard.press("Escape");
     await reset({projectRetirement:"review",retirement:reviewWith("")});
     await button("审核退役清单").click();
     await button("核对并继续").waitFor();
