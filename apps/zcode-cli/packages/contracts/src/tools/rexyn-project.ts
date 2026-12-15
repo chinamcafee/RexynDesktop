@@ -38,6 +38,12 @@ export const RexynProjectCreateInputSchema = z
       .describe(
         "Optional user-provided deployment profile file/name. RexynDesktop does not ship application or component presets; omit when unknown.",
       ),
+    collect_compute: z
+      .boolean()
+      .optional()
+      .describe(
+        "For managed new compute, collect a signed desktop requirements card before creating the project. Never set it for reuse.",
+      ),
     cluster_id: z
       .string()
       .max(200)
@@ -69,6 +75,10 @@ export const RexynProjectSchema = z
 export const RexynProjectCreateOutputSchema = z
   .object({
     project: RexynProjectSchema,
+    requirementsId: z
+      .string()
+      .regex(/^choice_[0-9a-f]{32}$/u)
+      .optional(),
     workspace: z
       .object({
         deploymentId: z.string().min(1),

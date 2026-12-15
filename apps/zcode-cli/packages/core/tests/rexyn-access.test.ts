@@ -409,6 +409,7 @@ describe("managed project creation", () => {
       status: "DRAFT",
     };
     const workspace = { deploymentId: "d1", projectId: "p1", environmentId: "e1" };
+    let intakeState = "accepted";
     const sent: RequestInit[] = [];
     const urls: string[] = [];
     let receipt: unknown = { project, workspace };
@@ -417,6 +418,24 @@ describe("managed project creation", () => {
       vi.fn(async (url: string, options: RequestInit) => {
         if (url.endsWith("/api/providers"))
           return Response.json({ providers: [{ id: "test", status: "available" }] });
+        if (url.endsWith("/workspace/requirements")) {
+          const q = JSON.parse(String(options.body));
+          expect(q.requestId).toMatch(/^create-[a-f0-9]{64}$/u);
+          expect(q.provider).toBe("test");
+          expect(q.session).toBe(
+            context(intakeState === "accepted" ? "compute" : "cancel").sessionId,
+          );
+          if (intakeState === "identity_required")
+            return Response.json(
+              { error: { code: intakeState, message: "untrusted-body" } },
+              { status: 409 },
+            );
+          return Response.json({
+            id: "choice_" + "c".repeat(32),
+            state: intakeState,
+            cloudWrite: false,
+          });
+        }
         urls.push(url);
         sent.push(options);
         return Response.json(receipt);
@@ -441,6 +460,23 @@ describe("managed project creation", () => {
       redirect: "error",
       headers: { Authorization: "Bearer isolated-synthetic" },
     });
+    const accepted = await tool.handler({ ...args, collect_compute: true }, context("compute"));
+    expect(accepted).toMatchObject({
+      requirementsId: "choice_" + "c".repeat(32),
+      project,
+      workspace,
+    });
+    const count = sent.length;
+    intakeState = "cancelled";
+    await expect(
+      tool.handler({ ...args, collect_compute: true }, context("cancel")),
+    ).rejects.toThrow();
+    expect(sent).toHaveLength(count);
+    intakeState = "identity_required";
+    await expect(
+      tool.handler({ ...args, collect_compute: true }, context("cancel")),
+    ).rejects.toThrow(/identity_required.*rexyn_cloud_identities/u);
+    expect(sent).toHaveLength(count);
     for (receipt of [
       { project },
       { project, workspace: { ...workspace, deploymentId: "other" } },
@@ -456,7 +492,7 @@ describe("managed project creation", () => {
     ).rejects.toThrow();
     vi.stubEnv("REXYN_BRIDGE_URL", "https://other.invalid");
     await expect(tool.handler(args, context())).rejects.toThrow();
-    expect(sent).toHaveLength(5);
+    expect(sent).toHaveLength(count + 2);
   });
 });
 

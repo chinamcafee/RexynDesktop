@@ -15,6 +15,7 @@ import type { ToolEntry, ToolHandler } from "../types.js";
 import { accessOrigin, createLocalProject } from "../rexyn-access/index.js";
 
 const DEFAULT_REXYN_BRIDGE_URL = "http://127.0.0.1:8787";
+const PROJECT_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_REXYN_PROJECT_OUTPUT_BYTES = 64 * 1024;
 const REXYN_PROJECT_CREATE_DESCRIPTION = [
   "# RexynProjectCreate",
@@ -24,6 +25,7 @@ const REXYN_PROJECT_CREATE_DESCRIPTION = [
   "This tool does not purchase, start, modify or delete any cloud resource. It only writes the project, its environment/provider/profile and its managed workspace. Use `rexyn-compute-provision` later to add HA K3s, single-node K3s, Docker-host or bare-Linux compute resources; a project may combine these over time.",
   "",
   "Rules:",
+  "- For a managed new compute deployment, set collect_compute=true. The original desktop collects billing, budget, placement and SSH. Wait here and pass only the returned requirements_id to the delivery tool.",
   "- Create exactly one project for exactly one environment (dev/test/prod/staging).",
   "- `provider` must come from the current Rexyn provider catalog/session; never invent a provider or fall back to a cloud vendor.",
   "- RexynDesktop is domain-agnostic: do not offer built-in application or profile presets. Use a user-supplied name, otherwise the project name, and omit `profile` when the user has not provided one.",
@@ -134,6 +136,9 @@ const rexynProjectCreateHandler: ToolHandler = async (input, context) => {
   await assertProviderAvailable(bridgeURL, parsed.provider, headers, context);
 
   let response: Response;
+  let requirementsId: string | undefined;
+  if (parsed.collect_compute && (!managed || parsed.cluster_id))
+    throw createRexynBridgeError("requirements_invalid_scope", { toolCallId: context.toolCallId });
   try {
     const project = {
       name: parsed.name,
@@ -147,15 +152,20 @@ const rexynProjectCreateHandler: ToolHandler = async (input, context) => {
       source_workspace_path: context.workspaceRoot,
       ...(parsed.cluster_id !== undefined ? { cluster_id: parsed.cluster_id } : {}),
     };
-    response = managed
-      ? await createLocalProject(project, context)
-      : await fetch(`${bridgeURL}/api/projects`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(project),
-          signal: context.abortSignal,
-          redirect: "error",
-        });
+    if (managed) {
+      ({ response, requirementsId } = await createLocalProject(
+        project,
+        context,
+        parsed.collect_compute,
+      ));
+    } else
+      response = await fetch(`${bridgeURL}/api/projects`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(project),
+        signal: context.abortSignal,
+        redirect: "error",
+      });
   } catch (error) {
     throw createRexynBridgeError(
       `RexynBridge request failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -192,6 +202,9 @@ const rexynProjectCreateHandler: ToolHandler = async (input, context) => {
 
   try {
     const result = RexynProjectCreateOutputSchema.parse(payload) as RexynProjectCreateOutput;
+    // A generic response or imported history cannot supply a signed intake.
+    delete result.requirementsId;
+    if (requirementsId) result.requirementsId = requirementsId;
     if (managed && (!result.workspace || result.workspace.deploymentId !== result.project.id)) {
       throw Error("project_incomplete");
     }
@@ -224,6 +237,13 @@ function formatRexynProjectCreateModelContent(output: unknown): string {
           `Workbench environment ID: ${parsed.workspace.environmentId}`,
         ]
       : []),
+    ...(parsed.requirementsId
+      ? [
+          "Confirmed requirements_id=" +
+            parsed.requirementsId +
+            ". Submit only this reference with the workbench scope. Do not override the confirmed choices.",
+        ]
+      : []),
     `Workspace: ${project.workspace_path ?? "unspecified"}`,
   ].join("\n");
 }
@@ -238,7 +258,7 @@ export const rexynProjectCreateToolEntry: ToolEntry = {
     readOnly: false,
     destructive: false,
     concurrentSafe: false,
-    timeoutMs: 30_000,
+    timeoutMs: PROJECT_TIMEOUT_MS,
     maxOutputBytes: MAX_REXYN_PROJECT_OUTPUT_BYTES,
     sideEffectScope: "workspace",
     riskLevel: "low",
@@ -269,8 +289,8 @@ export const rexynProjectCreateToolEntry: ToolEntry = {
     },
   },
   timeout: {
-    defaultMs: 30_000,
-    maxMs: 30_000,
+    defaultMs: PROJECT_TIMEOUT_MS,
+    maxMs: PROJECT_TIMEOUT_MS,
     allowCallOverride: false,
   },
   cancellation: {

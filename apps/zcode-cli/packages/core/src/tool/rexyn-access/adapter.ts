@@ -115,9 +115,51 @@ async function bridgeToken(): Promise<string> {
     await file.close();
   }
 }
+const REQUIREMENTS_DEADLINE_MS = 14 * 60 * 1000;
+const CHOICE_ID = /^choice_[a-f0-9]{32}$/u;
+
+// An intake is not a purchase decision. The local desktop signs it separately.
+// Waiting and retries share one host-derived creation key. The command does
+// not create project metadata until that exact request has been accepted.
+async function waitForCompute(
+  origin: string,
+  token: string,
+  signal: AbortSignal,
+  scope: Record<string, unknown>,
+): Promise<string> {
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(REQUIREMENTS_DEADLINE_MS)]);
+  let id: string | undefined;
+  while (!stop.aborted) {
+    const resp = await fetch(origin + prefix + "/workspace/requirements", {
+      method: "POST",
+      redirect: "error",
+      signal: stop,
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...scope, id, wait: true }),
+    });
+    const row = await body(resp, intakeErrors);
+    if (
+      !row ||
+      typeof row !== "object" ||
+      !("state" in row) ||
+      !("id" in row) ||
+      !("cloudWrite" in row) ||
+      row.cloudWrite !== false ||
+      typeof row.id !== "string" ||
+      !CHOICE_ID.test(row.id) ||
+      (id && row.id !== id)
+    )
+      throw Error("requirements_invalid");
+    if (row.state === "accepted" && !stop.aborted) return row.id;
+    if (row.state !== "waiting") throw Error("requirements_cancelled_or_expired");
+    id = row.id;
+  }
+  throw Error("requirements_cancelled_or_expired");
+}
 export async function createLocalProject(
   project: Record<string, unknown>,
   caller: { sessionId: string; toolCallId: string; abortSignal: AbortSignal },
+  collectCompute = false,
 ) {
   const origin = accessOrigin();
   if (!origin || !caller.sessionId || !caller.toolCallId) throw Error("project_invalid_scope");
@@ -126,13 +168,24 @@ export async function createLocalProject(
   const key = createHash("sha256")
     .update(JSON.stringify([caller.sessionId, caller.toolCallId]))
     .digest("hex");
-  return fetch(origin + prefix + "/workspace/projects", {
+  const requirementsId = collectCompute
+    ? await waitForCompute(origin, token, caller.abortSignal, {
+        requestId: "create-" + key,
+        session: caller.sessionId,
+        name: project.name,
+        stage: project.environment,
+        provider: project.provider,
+      })
+    : undefined;
+  if (caller.abortSignal.aborted) throw Error("project_cancelled");
+  const response = await fetch(origin + prefix + "/workspace/projects", {
     method: "POST",
     signal: caller.abortSignal,
     redirect: "error",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify({ ...project, request_id: "create-" + key }),
   });
+  return { response, requirementsId };
 }
 // 旧独立采购与工作台共用本机通道。这里只传意图，永不接受路径、凭据或批准人。
 export async function postLocalCloud(
@@ -157,7 +210,18 @@ export async function postLocalCloud(
   return body(response);
 }
 
-async function body(response: Response): Promise<unknown> {
+// 原回执可能携带云端错误详情。原会话只接收本地约定的恢复动作。
+const intakeErrors = new Map([
+  [
+    "identity_required",
+    "请在原会话用 rexyn_cloud_identities 核对已有身份与环境，确需接管时经授权用 rexyn_console_takeover 完成后再继续。尚未建项。",
+  ],
+  ["identity_inventory_unavailable", "先恢复本机身份清单读取，不要接管新身份。"],
+  ["requirements_changed", "先核对原会话与范围，勿重复创建。"],
+  ["placement_unavailable", "当前云暂不支持受管新购，先核对云工具与支持能力。"],
+]);
+
+async function body(response: Response, guidance?: ReadonlyMap<string, string>): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw Error("access_unavailable");
   const chunks: Buffer[] = [];
@@ -180,14 +244,11 @@ async function body(response: Response): Promise<unknown> {
   if (!response.ok) {
     if (value && typeof value === "object" && "error" in value) {
       const err = value.error;
-      if (
-        err &&
-        typeof err === "object" &&
-        "code" in err &&
-        typeof err.code === "string" &&
-        allowedErrors.has(err.code)
-      )
-        throw Error("access_" + err.code);
+      if (err && typeof err === "object" && "code" in err && typeof err.code === "string") {
+        const hint = guidance?.get(err.code);
+        if (hint) throw Error(err.code + " · " + hint);
+        if (allowedErrors.has(err.code)) throw Error("access_" + err.code);
+      }
     }
     throw Error("access_unavailable");
   }
