@@ -2091,6 +2091,18 @@ modules:
     layers:
       adapters: .
     owner: runtime
+  # cli-debug-panels：由 architecture:adopt 登记
+  - id: cli-debug-panels
+    roots:
+      - apps/zcode-cli/packages/debug/src/panels
+    managed: true
+    requires: [zcode-cli]
+    publicEntrypoints:
+      - apps/zcode-cli/packages/debug/src/panels/index.ts
+      - apps/zcode-cli/packages/debug/src/panels/contract.ts
+    layers:
+      ui: .
+    owner: agent-runtime
 
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。

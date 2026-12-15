@@ -81,3 +81,7 @@ interface TraceSpan {
 - 未配对结束事件时仍返回带 `startAt` 的 span，status 为 `unknown`。
 - 前端 typecheck 覆盖 `vis-timeline` 数据映射、网络请求 span 合并和新 `TraceDetailResponse.spans` 契约。
 - 前端单测覆盖 range item 的最小 bar 宽度样式，确保快速完成的 tool span 不是一条难以点击的线。
+
+## 调试台分工
+
+`App.tsx` 独占查询、事件流和筛选状态。`src/panels` 按原数据契约展示 Trace、上下文、缓存、甘特图和网络请求，格式化与布局不写入查询状态。切换视图保持原 trace 标识、浏览器历史和既有数据源，不建立第二套采集。独立的交付耗时汇总由控制面计算，调试台不推断用户等待或发布结论。
