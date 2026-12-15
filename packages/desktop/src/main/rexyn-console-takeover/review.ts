@@ -159,3 +159,5 @@ export async function executeManagedReview(
     held.release();
   }
 }
+
+export { executeAuthority, parseAuthorityTicket, type AuthorityTicket } from "./authority.js";

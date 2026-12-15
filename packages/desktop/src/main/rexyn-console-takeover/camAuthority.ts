@@ -1,0 +1,181 @@
+import { createHash } from "node:crypto";
+import type { AuthorityTicket, AuthorityObservation, AuthorityPort } from "./authorityContract.js";
+import { camDOM } from "./camDOM.js";
+
+const origin = "https://console.cloud.tencent.com";
+const start = origin + "/cam";
+const roles = start + "/role";
+const policies = start + "/policy";
+function site(url: string) {
+  try {
+    const u = new URL(url);
+    return (
+      url === u.href &&
+      u.origin === origin &&
+      !u.username &&
+      !u.password &&
+      !u.hash &&
+      ([start, roles, policies, policies + "/createV2"].includes(url) ||
+        /^\/cam\/role\/detail\?roleId=[1-9]\d*$/.test(u.pathname + u.search) ||
+        /^\/cam\/policy\/detail\/\d+(?:&rexyn-grant-[\w-]+(?:&[\w-]+)*)?$/.test(
+          u.pathname + u.search,
+        ))
+    );
+  } catch {
+    return false;
+  }
+}
+const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+function canonical(x: unknown): string {
+  if (Array.isArray(x)) return "[" + x.map(canonical).join(",") + "]";
+  if (x && typeof x === "object")
+    return (
+      "{" +
+      Object.entries(x)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([k, v]) => JSON.stringify(k) + ":" + canonical(v))
+        .join(",") +
+      "}"
+    );
+  return JSON.stringify(x);
+}
+async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObservation> {
+  const { name, account, role, document } = t.policy;
+  const proof = canonical(JSON.parse(document));
+  let roleId = t.roleId ?? "";
+  let policyId = t.owned.id;
+  let href = "";
+  async function read<T>(op: string, expected = "", wait = true): Promise<T> {
+    const end = Date.now() + (wait ? 4700 : 0);
+    do {
+      const arg = {
+        op,
+        account,
+        role,
+        roleId,
+        name,
+        href,
+        policyId,
+        expected,
+        until: Math.min(Date.parse(t.expiresAt), Date.now() + 3000),
+      };
+      const v = await p.evaluate<{ error?: string; value?: T }>(
+        camDOM + "(" + JSON.stringify(arg) + ")",
+      );
+      if (v?.error) throw new Error(v.error);
+      if (v?.value !== undefined) return v.value;
+      if (!wait) break;
+      await delay(160);
+    } while (Date.now() < end);
+    throw new Error("inventory_incomplete");
+  }
+  async function go(url: string) {
+    if (!site(url)) throw new Error("navigation_changed");
+    await p.navigate(url);
+    href = url;
+    await read("loaded");
+  }
+  async function lookup(dialog = false) {
+    await read("search", dialog ? "dialog" : "");
+    await p.enter();
+  }
+  const roleURL = () => roles + "/detail?roleId=" + roleId;
+  async function observe(): Promise<AuthorityObservation> {
+    if (!roleId) {
+      await go(roles);
+      roleId = await read<string>("role");
+    }
+    await go(roleURL());
+    const bindings = await read<AuthorityObservation["bindings"]>("bindings");
+    const obs: AuthorityObservation = {
+      role,
+      roleId,
+      account,
+      complete: true,
+      bindings,
+      relations: [],
+    };
+    await go(policies);
+    await lookup();
+    type Found = { id: string; name: string; path: string };
+    const value = await read<Found | null>("policy");
+    // A transient empty search while the loader is hidden is not absence.
+    await delay(350);
+    if (canonical(value) !== canonical(await read<Found | null>("policy")))
+      throw new Error("inventory_incomplete");
+    if (!value) return obs;
+    policyId = value.id;
+    await go(origin + value.path);
+    await read("syntax");
+    const detail = await read<{ raw: unknown; version: string }>("doc");
+    const actual = canonical(detail.raw);
+    if (actual !== proof) throw new Error("inventory_incomplete");
+    obs.policy = { name, id: policyId, version: detail.version };
+    obs.document = createHash("sha256").update(actual).digest("hex");
+    await read("usage");
+    obs.relations = await read<string[]>("relations");
+    return obs;
+  }
+  const x = await observe();
+  if (t.step === "inspect") return x;
+  if (
+    t.roleId !== x.roleId ||
+    (t.step === "create" && x.policy) ||
+    (t.step !== "create" &&
+      (!x.policy ||
+        x.policy.name !== t.owned.name ||
+        x.policy.version !== t.owned.version ||
+        x.policy.id !== t.owned.id))
+  )
+    throw new Error("inventory_incomplete");
+  // Stage only in a recognized form. No credential fields, keyboard shortcuts,
+  // clipboard or coordinates are used for a submission.
+  if (t.step === "create") {
+    await go(policies + "/createV2");
+    await read("blank");
+    await read("next", "", false);
+    await read("draft");
+    await p.replace(document);
+    const value = await read<unknown>("draftCheck");
+    if (canonical(value) !== proof) throw new Error("editor_unverified");
+    await p.dispatch(x);
+    await read("create", JSON.stringify(value), false);
+  } else {
+    if (t.step === "delete") {
+      if (x.relations.length) throw new Error("inventory_incomplete");
+      await go(policies);
+      await lookup();
+      await read("policy");
+      await read("deleteDraft");
+    } else {
+      await go(roleURL());
+      const rows = await read("bindings");
+      if (canonical(rows) !== canonical(x.bindings)) throw new Error("inventory_incomplete");
+      if (t.step === "attach") {
+        await read("authorize", "", false);
+        await lookup(true);
+        await read("select");
+      } else if (t.step === "detach") await read("detachDraft");
+      else throw new Error("navigation_changed");
+    }
+    await read("confirmCheck", t.step);
+    await p.dispatch(x);
+    await read("confirm", t.step, false);
+  }
+  await delay(1300);
+  // Every effect is read independently from the original role and policy lists.
+  return observe();
+}
+function accepts(t: AuthorityTicket) {
+  return (
+    t.vendor === "tencent" &&
+    t.start === start &&
+    t.target === roles &&
+    t.login === "https://cloud.tencent.com/login" &&
+    /^rexyn-grant-[a-z0-9_]{5,48}$/.test(t.policy.name) &&
+    /^[1-9]\d{4,31}$/.test(t.policy.account) &&
+    (!t.roleId || /^[1-9]\d+$/.test(t.roleId)) &&
+    (!t.owned.id || /^[1-9]\d+$/.test(t.owned.id))
+  );
+}
+export const camAuthority = { id: "cam-role-v1", site, accepts, run };

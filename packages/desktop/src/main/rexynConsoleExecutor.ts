@@ -2,7 +2,13 @@ import { BrowserWindow, net, webContents, type WebContents } from "electron";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
 import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
-import { executeManagedReview, guestIsVisible } from "./rexyn-console-takeover/review.js";
+import {
+  executeAuthority,
+  parseAuthorityTicket,
+  type AuthorityTicket,
+  executeManagedReview,
+  guestIsVisible,
+} from "./rexyn-console-takeover/review.js";
 import { consoleLocation, parseReviewTicket, type ReviewTicket } from "./consoleWorkflows.js";
 import type { ReviewReport } from "./consoleWiring.js";
 
@@ -94,7 +100,7 @@ async function bridge(
     headers,
     body: wire,
     redirect: "error",
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(path.startsWith(authorityPath) ? 20000 : 6000),
   });
   if (!response.ok || response.status === 204) {
     await response.body?.cancel();
@@ -116,6 +122,17 @@ async function pollLoop(ex: Executor): Promise<void> {
         if (stopping) return;
         if (ticket) {
           await review(ex, ticket, status.pid);
+          continue;
+        }
+        const task = parseAuthorityTicket(
+          await bridge(
+            authorityPath + "claim",
+            { sessions: [...new Set(localSessions.values())] },
+            ex.supervisor,
+          ),
+        );
+        if (task && !stopping) {
+          await authority(ex, task, status.pid);
           continue;
         }
       }
@@ -302,6 +319,52 @@ async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void>
       );
     }
     if (live()) await bridge(path + "report", { ...ref, ...result }, ex.supervisor);
+  } finally {
+    pending.delete(t.id);
+  }
+}
+
+const authorityPath = "/api/v2/access/workspace/console/authority/";
+async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
+  const live = () =>
+    !stopping && ex.supervisor.status().pid === pid && ex.supervisor.status().running;
+  const ref = {
+    deploymentId: t.deploymentId,
+    id: t.id,
+    version: t.version,
+    digest: t.digest,
+    step: t.step,
+  };
+  try {
+    const win = await openReview(ex, t, live);
+    const guest = win
+      ? await waitForGuest(ex, win, t.start, t.session, t.expiresAt, t.login, t.target)
+      : undefined;
+    const result =
+      win && guest && guestIsVisible(win, guest)
+        ? await executeAuthority(
+            t,
+            win,
+            guest,
+            ex.manager,
+            async (observation) => {
+              const v = (await bridge(
+                authorityPath + "begin",
+                { ...ref, observation },
+                ex.supervisor,
+              )) as { version: number } | undefined;
+              if (v?.version !== t.version + 1) return false;
+              ref.version = v.version;
+              return true;
+            },
+            () =>
+              live() &&
+              !win.isDestroyed() &&
+              ex.main(win.webContents.id) &&
+              localSessions.get(win.webContents.id) === t.session,
+          )
+        : { result: guest ? "window_inactive" : "panel_unavailable" };
+    if (live()) await bridge(authorityPath + "report", { ...ref, ...result }, ex.supervisor);
   } finally {
     pending.delete(t.id);
   }
