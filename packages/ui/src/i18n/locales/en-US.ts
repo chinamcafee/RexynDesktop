@@ -4583,6 +4583,7 @@ const enUS: Record<string, string> = {
   "rexyn.time.seconds": "{s} s",
   "rexyn.time.minutes": "{m} min {s} s",
   "rexyn.time.hours": "{h} h {m} min {s} s",
+  "rexyn.intake.changed": "The previous request ended or changed. Review the current scope.",
   "rexyn.retirement.permissionCheck": "Permissions to verify",
   "rexyn.retirement.help.identity": "Verify the original cloud identity, session and permissions.",
   "rexyn.retirement.help.shared": "Check dependencies or grants from other projects. Shared resources are protected.",

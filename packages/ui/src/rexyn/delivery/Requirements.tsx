@@ -13,7 +13,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog.js";
 import { bridge, errorText } from "../bridge.js";
-import { focusDelivery, type Delivery } from "./useDelivery.js";
+import type { Delivery } from "./useDelivery.js";
 
 type Item = { id: string; label: string };
 type Card = {
@@ -131,7 +131,15 @@ function Toggles({
   );
 }
 
-function Form({ card, onDone }: { card: Card; onDone: (id?: string) => void }) {
+function Form({
+  card,
+  onDone,
+  writing,
+}: {
+  card: Card;
+  onDone: (id?: string) => void;
+  writing: { current: boolean };
+}) {
   const t = useText();
   const [billing, bill] = useState(""),
     [period, months] = useState(""),
@@ -147,7 +155,14 @@ function Form({ card, onDone }: { card: Card; onDone: (id?: string) => void }) {
   const [failure, fail] = useState(""),
     [round, refresh] = useState(0);
   const [expired, expire] = useState(false);
-  const submitting = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      writing.current = false;
+    };
+  }, [writing]);
   const { id, session } = card;
   const periodMonths = Number(period),
     limitCents = cents(budget);
@@ -165,10 +180,13 @@ function Form({ card, onDone }: { card: Card; onDone: (id?: string) => void }) {
     (!hasTerm || !!periodMonths) &&
     !!limitCents &&
     !!identityId &&
+    card.identities?.some((item) => item.id === identityId) &&
     !!region &&
+    catalog.regions.some((item) => item.id === region) &&
     !!zone &&
+    catalog.zones.some((item) => item.id === zone) &&
     methods.includes(sshMethod) &&
-    (sshMethod !== "local_existing" || !!localKeyId);
+    (sshMethod !== "local_existing" || card.ssh.localKeys?.some((item) => item.id === localKeyId));
   useEffect(() => {
     const timer = setTimeout(
       () => expire(true),
@@ -201,8 +219,8 @@ function Form({ card, onDone }: { card: Card; onDone: (id?: string) => void }) {
     };
   }, [identityId, region, round, session, id, t]);
   const submit = async (accept: boolean) => {
-    if (submitting.current || (accept && !ready)) return;
-    submitting.current = true;
+    if (!mounted.current || writing.current || (accept && !ready)) return;
+    writing.current = true;
     setBusy(true);
     fail("");
     try {
@@ -229,12 +247,14 @@ function Form({ card, onDone }: { card: Card; onDone: (id?: string) => void }) {
       });
       if (x?.id !== id || x.state !== (accept ? "accepted" : "cancelled"))
         throw new Error(t("invalid"));
-      onDone(accept ? id : undefined);
+      if (mounted.current) onDone(accept ? id : undefined);
     } catch (e) {
-      fail(errorText(e));
+      if (mounted.current) fail(errorText(e));
     } finally {
-      submitting.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        writing.current = false;
+        setBusy(false);
+      }
     }
   };
   return (
@@ -410,8 +430,15 @@ export function RequirementsInbox({
 }: {
   session?: string;
   id?: string;
-  onDone?: (id?: string) => void;
+  onDone?: (id?: string, issue?: string) => void;
 }) {
+  const t = useText();
+  const writing = useRef(false);
+  const completed = useRef("");
+  const complete = useRef(onDone);
+  useEffect(() => {
+    complete.current = onDone;
+  }, [onDone]);
   const explicit = useExplicitChoice((v) => v.id);
   useEffect(() => {
     if (!id) return;
@@ -424,29 +451,46 @@ export function RequirementsInbox({
   const [issue, fail] = useState("");
   useEffect(() => {
     if (!session && !id) return;
+    set(undefined);
+    fail("");
     let live = true,
       timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
+        if (writing.current) return;
         const row = await bridge<Card & { state: string }>(
           path +
             "?" +
             new URLSearchParams({ ...(session ? { session } : {}), ...(id ? { id } : {}) }),
         );
-        if (!live) return;
+        if (!live || writing.current) return;
         if (
           row?.state === "waiting" &&
+          row.id !== completed.current &&
           row.id &&
           row.billing &&
-          row.ssh &&
+          Array.isArray(row.ssh?.methods) &&
           (!session || row.session === session) &&
           (!id || row.id === id)
         ) {
           set(row);
           fail("");
-        } else set(undefined);
+        } else {
+          set(undefined);
+          // 另一窗口关闭、退役切换或过期都可能让卡片消失。只解除等待，不能据此直接发起交付。
+          if (id) {
+            live = false;
+            complete.current?.(undefined, t("changed"));
+          }
+        }
       } catch (e) {
-        if (live && id) fail(errorText(e));
+        if (live && id && !writing.current) {
+          live = false;
+          set(undefined);
+          const message = errorText(e);
+          fail(message);
+          complete.current?.(undefined, message);
+        }
       } finally {
         if (live) timer = setTimeout(() => void poll(), 2500);
       }
@@ -456,15 +500,17 @@ export function RequirementsInbox({
       live = false;
       clearTimeout(timer);
     };
-  }, [session, id]);
+  }, [session, id, t]);
   if (!id && explicit) return null;
   if (!card || (session && card.session !== session) || (id && card.id !== id))
     return issue ? <p role="alert">{issue}</p> : null;
   return (
     <Form
-      key={card.id + "-" + card.version}
+      key={JSON.stringify([card.id, card.session, card.version, card.digest])}
+      writing={writing}
       card={card}
       onDone={(x) => {
+        completed.current = card.id;
         set(undefined);
         onDone?.(x);
       }}
@@ -480,6 +526,7 @@ export async function draftDelivery(projectId: string, environmentId: string) {
     sourceDeploymentId: string;
   }>("/api/v2/workspace/delivery-preflight?" + query);
   if (!v?.structuredIntake || v.action !== "plan_new") return;
+  if (!v.sourceDeploymentId) throw new Error("requirements_changed");
   const result = await bridge<{ id: string; state: string }>(path, "POST", {
     projectId,
     environmentId,
@@ -487,22 +534,38 @@ export async function draftDelivery(projectId: string, environmentId: string) {
   });
   if (!result.id || !["accepted", "waiting"].includes(result.state))
     throw new Error("requirements_changed");
-  return result;
+  return { ...result, sourceDeploymentId: v.sourceDeploymentId };
 }
-export async function submitIntake(
-  projectId: string,
-  environmentId: string,
-  requirementsId: string,
-  mode: string,
-  application: string,
-) {
+export type IntakePlan = {
+  projectId: string;
+  environmentId: string;
+  sourceDeploymentId: string;
+  requirementsId: string;
+  mode: string;
+  application: string;
+};
+export async function submitIntake(target: IntakePlan) {
+  const { projectId, environmentId, sourceDeploymentId, requirementsId, mode, application } =
+    target;
   const result = await bridge<Delivery>(root + "deliveries", "POST", {
     projectId,
     environmentId,
+    sourceDeploymentId,
     requirementsId,
     mode,
     application,
   });
-  if (!result?.job?.id) throw new Error("delivery_missing");
-  focusDelivery(result.job.id);
+  const intent = result?.job?.intent;
+  if (
+    !result?.job?.id ||
+    !intent ||
+    intent.sourceDeploymentId !== sourceDeploymentId ||
+    intent.projectId !== projectId ||
+    intent.environmentId !== environmentId ||
+    intent.mode !== mode ||
+    intent.application !== application ||
+    intent.requirementsId !== requirementsId
+  )
+    throw new Error("delivery_missing");
+  return result.job.id;
 }

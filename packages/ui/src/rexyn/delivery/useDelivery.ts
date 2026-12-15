@@ -17,6 +17,7 @@ type StageState =
 type Scope = { projectId: string; environmentId: string };
 type Intent = Scope & {
   sourceDeploymentId: string;
+  requirementsId?: string;
   application: string;
   projectName: string;
   stageName: string;

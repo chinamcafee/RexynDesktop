@@ -57,7 +57,10 @@ try {
  import {RexynWorkbenchPage} from "@/rexyn/workbench/RexynWorkbenchPage";
  import {RexynPurchaseApproval} from "@/rexyn/RexynPurchaseApproval";
  import {ElicitationDialog} from "@/ElicitationDialog";
+ import {ProjectDeliveryPanel} from "@/rexyn/delivery/ProjectDeliveryPanel";
  import {RequirementsInbox} from "@/rexyn/delivery/Requirements";
+ import {REXYN_TOOL_CATALOG} from "@/rexyn/toolCatalog";
+ window.availableMcp=REXYN_TOOL_CATALOG.filter(x=>x.group==="mcp").map(x=>x.name);
  import {bindDeploymentTimes,observeDeploymentFact,observeDeploymentQuestions} from "@/rexyn/sessionTiming";
  window.emitCost=()=>{
   const first=Date.now()-10000, path="/fixture/home";
@@ -91,6 +94,10 @@ try {
    return {key,phase,evidence:key==="offers"?[{driver:"sdk",action:"ListOffers",result:"ok",count:4,requests:4},{driver:"cli",action:"PrepareOffers",result:"ok",count:4}]:active && state==="blocked"?[{driver:"sdk",action:"control.bind",result:"rejected",requestId:"req-sample",cloudCode:"AccessDenied",permissionAction:"example:Bind",count:1}]:[],state:state==="complete"?"complete":state==="review"?"pending":active?state:pending?"pending":"complete"};
   }));
   const facts={instanceType:"2C4G",eligible:5,excluded:1,compared:4,hourlyCents:31,projectedCents:22630,comparedAt:"2026-12-14T00:20:00Z",verified:state==="complete"?23:state==="blocked"?0:15,total:23,machineId:"vm-example",installationId:"dep-demo",checks:state==="complete"?["docker","helm","raw"]:[],...(state==="complete"?{localPort:18362,entryId:"entry-1",leaseId:"lease-1",serviceId:"service-1",leaseExpiresAt:"2099-01-02T04:00:00Z"}:{})};
+  if(window.nativeIntake&&window.intakeChoice&&state==="review"){
+    const choice=window.intakeChoice;
+    return {job:{id:"job-1",version:1,digest:"snapshot1",intent:{...intent,requirementsId:"choice-demo",identityId:choice.identityId,region:choice.region,compute:{...intent.compute,hourlyLimitCents:choice.limitCents,zone:choice.zone,sshMethod:choice.sshMethod}},tasks,state,current:"",code:"",facts:{},updatedAt:"2026-12-14T00:24:00Z"}};
+  }
   if(window.egressMode)return {egressEligible:true,job:{id:"job-1",version:4+(window.egress?1:0),digest:"snapshot1",intent,tasks,state:"blocked",current:"purchase",code:window.egress?.state==="submitted"?"ssh_egress_unconfirmed":"ssh_egress_changed",facts:{...facts,egress:window.egress},updatedAt:"2026-12-14T00:24:00Z"}};
   return {canRequestConsole:state==="blocked"&&!assistance&&!window.unknown,proof:{registered:true,sshVerified:true,readerVerified:state==="complete",published:state==="complete",pendingWrite:!!window.unknown,liveAccess:state==="complete"&&!window.expired,drivers:{cli:4,sdk:4,...(assistance?{browser:1,computer:1}:{})},requests:4},job:{console:assistance,id:"job-1",version:4,digest:"snapshot1",intent,tasks,state,current:state==="complete"||state==="review"?"":current,code:state==="blocked"?"storage_grant_authorization":"",facts:state==="review"?{}:facts,updatedAt:"2026-12-14T00:24:00Z"},providerPlan:{resources:{Group:"sg-example",Key:"key-example",Machine:"vm-example"},storage:{managementPolicy:"control-example",workloadPolicy:"read-write-example",managementDocument:"approved control",workloadDocument:"approved objects",trust:"trusted service"}}};
  }
@@ -105,12 +112,18 @@ try {
     return reply({deploymentId:"source-a",projectId:"project-a",environmentId:"env-a",report:{startMs:100,endMs:300100,totalMs:300000,nonHumanMs:210000,overlapMs:25670,unattributedMs:10000,intervals:165,byKind:{operator:90000,model:40000,cloud:120000,retry:10000,execution:30000},stages:[{step:"network",durationMs:120000},{step:"dialog.model",durationMs:40000},{step:"install",durationMs:30000},{step:"release",durationMs:10000}]}});
   }
   if(q.path==="/api/v2/access/workspace/inbox")return reply({items:[]});
-  if(q.path.startsWith("/api/v2/workspace/delivery-preflight"))return reply({action:"plan_new",structuredIntake:false});
+  if(q.path.startsWith("/api/v2/workspace/delivery-preflight"))return reply({action:"plan_new",structuredIntake:!!window.nativeIntake,sourceDeploymentId:"source-a"});
   if(q.path.startsWith("/api/v2/access/workspace/requirements")){
+    if(q.path==="/api/v2/access/workspace/requirements" && q.method==="POST"){
+      if(q.body.deploymentId!=="source-a"||q.body.projectId!=="project-a"||q.body.environmentId!=="env-a")throw Error("bad request scope");
+      window.intake=true;
+      return reply({id:"choice-demo",state:"waiting",cloudWrite:false});
+    }
     if(!window.intake)return reply({state:"idle"});
     if(q.path.endsWith("decide")){
       if(q.body.session!=="session-card"||q.body.digest!=="draft-v1"||q.body.version!==1)throw Error("wrong intake");
       window.intakeChoice=q.body.selection;window.intake=false;
+      if(window.lateConfirm)await new Promise(resolve=>window.endConfirm=resolve);
       return reply({id:"choice-demo",state:q.body.action==="accept"?"accepted":"cancelled"});
     }
     const params=new URL(q.path,"https://example.invalid").searchParams;
@@ -186,6 +199,11 @@ try {
  window.showAccounts=()=>{root.render(<ZCodeIntlProvider initialLocale="zh-CN"><main className="bg-background p-4"><RexynCloudPanel embedded initialVendor="fourth"/></main></ZCodeIntlProvider>)};
  window.showDrivers=()=>{
   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="p-4 min-h-screen bg-background text-foreground"><CloudToolsPanel/></div></ZCodeIntlProvider>);
+ };
+ window.openOriginal=late=>{
+   window.nativeIntake=true;window.intake=false;window.scenario="empty";window.proposals=[];window.tamper=false;window.toolsError=false;window.lateConfirm=late;
+   root.render(<ZCodeIntlProvider key={"start-"+late} initialLocale="zh-CN"><main className="p-4"><RexynDeliveryInbox/>
+    <ProjectDeliveryPanel projectId="project-a" environments={[{id:"env-a",name:"dev",provider:"Example Cloud"}]} onAsk={()=>{throw Error("unexpected extra question")}}/></main></ZCodeIntlProvider>);
  };
  window.showIntake=(keys)=>{
    window.intake=true;window.useKeys=keys;window.intakeChoice=undefined;
@@ -274,6 +292,20 @@ try {
     await wait("一键交付");
     await wait("3.1.2");
     await shot("D01-empty");
+    await page.evaluate(()=>window.nativeIntake=true);
+    await button("一键交付").click();
+    await wait("确认新购需求");
+    // Another window closed this card. A missing card is never accepted.
+    await page.evaluate(()=>{window.intake=false;window.nativeIntake=false});
+    await page.getByRole("dialog").waitFor({state:"hidden",timeout:6500});
+    assert(await button("一键交付").isEnabled(),"stale intake blocked next action");
+    await wait("原需求已结束或范围已变化，请重新核对。");
+    assert.equal(await page.evaluate(()=>window.proposals.length),0);
+    await shot("C01-retired-card");
+    const names=await page.evaluate(()=>window.availableMcp);
+    for (const name of ["rexyn_delivery_intake","rexyn_order_reconcile","rexyn_lifecycle_timing","rexyn_workspace_list","rexyn_workspace_orders"])
+      assert.equal(names.filter(n=>n===name).length,1,name);
+    console.log("expired workbench intake released and tools discoverable");
     await page.evaluate(() => (window.retirementFrozen = true));
     await wait("退役已开始，请在部署项目中查看进度");
     assert.equal(await button("一键交付").count(), 0);
@@ -650,6 +682,34 @@ try {
     await shot("D24-no-instances");
     await page.setViewportSize({ width: 390, height: 790 });
     await shot("D25-account-mobile");
+    await page.setViewportSize({width:1024,height:850});
+    for (const late of [true,false]) {
+      await page.evaluate((v)=>window.openOriginal(v),late);
+      await wait("3.1.2");
+      await button("一键交付").click();
+      await wait("确认新购需求");
+      await page.getByRole("radio",{name:"按量付费"}).click();
+      await page.getByRole("textbox").fill("0.34");
+      for(const [name,id] of [["云身份","operator"],["地域","area-b"],["可用区","zone-b"]]){
+        await page.getByRole("combobox",{name}).selectOption(id);
+      }
+      await page.getByRole("radio",{name:"本机新建密钥对"}).click();
+      await button("确认需求").click();
+      if(late){
+        await page.waitForFunction(()=>typeof window.endConfirm==="function");
+        await page.evaluate(()=>window.showDrivers());
+        await page.getByRole("dialog").waitFor({state:"hidden"});
+        await page.evaluate(async()=>{window.endConfirm();await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))});
+        assert.deepEqual(await page.evaluate(()=>window.proposals),[]);
+        continue;
+      }
+      await wait("确认交付范围");
+      assert.deepEqual(await page.evaluate(()=>window.proposals),[{projectId:"project-a",environmentId:"env-a",sourceDeploymentId:"source-a",mode:"all",requirementsId:"choice-demo",application:"kkrepo"}]);
+      const visiblePlan=await page.getByRole("alertdialog").innerText();
+      for (const fact of ["0.34 元/小时","area-b","zone-b","operator"]) assert(visiblePlan.includes(fact),fact);
+      await shot("C01-plan");
+    }
+    console.log("signed intake produces one scoped plan; late receipt after navigation ignored");
     assert.deepEqual(errors, []);
     console.log(
       "delivery template, approval, stale, pause, resume, decline, scopes, access and responsive locales OK",

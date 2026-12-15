@@ -4305,6 +4305,7 @@ const zhCN: Record<string, string> = {
   "rexyn.time.seconds": "{s} 秒",
   "rexyn.time.minutes": "{m} 分 {s} 秒",
   "rexyn.time.hours": "{h} 小时 {m} 分 {s} 秒",
+  "rexyn.intake.changed": "原需求已结束或范围已变化，请重新核对。",
   "rexyn.retirement.permissionCheck": "需核对的权限",
   "rexyn.retirement.help.identity": "核对原云身份、登录和所需权限后继续。",
   "rexyn.retirement.help.shared": "请先核对其它项目的依赖或授权，保留共享资源。",

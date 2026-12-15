@@ -10,11 +10,11 @@ import {
   Server,
   ShieldCheck,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button.js";
 import { Badge } from "@/components/ui/badge.js";
 import { cn } from "@/components/lib/utils.js";
-import { draftDelivery, RequirementsInbox, submitIntake } from "./Requirements.js";
+import { draftDelivery, RequirementsInbox, submitIntake, type IntakePlan } from "./Requirements.js";
 import { formatTime, errorText } from "../bridge.js";
 import { useCloudTools } from "../providers.js";
 import { DeliveryTool, DeliveryEvidence, ReviewStatus } from "./DeliveryEvidence.js";
@@ -214,9 +214,30 @@ function DeliveryBody({
   );
   const actions = useDeliveryAction();
   const [selected, setSelected] = useState("");
-  const [intake, setIntake] = useState<{ id: string; mode: string }>();
+  const [intake, setIntake] = useState<IntakePlan>();
   const [preparing, setPreparing] = useState(false);
   const [problem, setProblem] = useState("");
+  // 需求卡按来源和环境隔离。迟到的回执只留在原范围，不打开新工作台的审批框。
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const openPlan = async (plan: IntakePlan) => {
+    if (!mounted.current) return;
+    setPreparing(true);
+    setProblem("");
+    try {
+      const target = await submitIntake(plan);
+      if (mounted.current) focusDelivery(target);
+    } catch (e) {
+      if (mounted.current) setProblem(errorText(e));
+    } finally {
+      if (mounted.current) setPreparing(false);
+    }
+  };
   const item = rows.find((row) => row.job.id === selected) ?? rows[0];
   const job = item?.job;
   const tools = useCloudTools();
@@ -245,10 +266,18 @@ function DeliveryBody({
         setProblem("");
         try {
           const start = await draftDelivery(projectId, environmentId);
+          if (!mounted.current) return;
           if (start) {
-            if (start.state === "accepted")
-              await submitIntake(projectId, environmentId, start.id, mode, "kkrepo");
-            else setIntake({ mode, id: start.id });
+            const plan = {
+              projectId,
+              environmentId,
+              sourceDeploymentId: start.sourceDeploymentId,
+              mode,
+              requirementsId: start.id,
+              application: "kkrepo",
+            };
+            if (start.state === "accepted") await openPlan(plan);
+            else setIntake(plan);
             return;
           }
         } catch (e) {
@@ -313,13 +342,12 @@ function DeliveryBody({
       >
         {intake ? (
           <RequirementsInbox
-            id={intake.id}
-            onDone={(id) => {
+            id={intake.requirementsId}
+            onDone={(id, issue) => {
+              if (!mounted.current) return;
               setIntake(undefined);
-              if (id)
-                void submitIntake(projectId, environmentId, id, intake.mode, "kkrepo").catch((e) =>
-                  setProblem(errorText(e)),
-                );
+              if (issue) setProblem(issue);
+              else if (id === intake.requirementsId) void openPlan(intake);
             }}
           />
         ) : null}
@@ -519,7 +547,12 @@ export function ProjectDeliveryPanel({ environments, ...props }: Props) {
         </label>
       )}
       {env ? (
-        <DeliveryBody key={env.id} {...props} environmentId={env.id} vendor={env.provider} />
+        <DeliveryBody
+          key={JSON.stringify([props.projectId, env.id])}
+          {...props}
+          environmentId={env.id}
+          vendor={env.provider}
+        />
       ) : null}
     </section>
   );
