@@ -29,6 +29,8 @@ Do not ask about passwords, private keys, console cookies, or credentials. Do no
 
 Call the **`RexynProjectCreate`** tool exactly once with the confirmed values:
 
+- Before managed purchase, check `rexyn_cloud_identities`. On `identity_required`, verify existing bindings first. Use `rexyn_console_takeover` only when needed and authorized. On `identity_inventory_unavailable` restore read access without creating another identity.
+- For managed new compute set `collect_compute=true`. Wait for the original desktop to collect the billing method, term, unit budget, identity, placement and SSH. Return the signed `requirements_id` to the managed delivery tool. Do not ask again or override these values. A cancellation stops creation. Omit this flag for reuse and manual drafts.
 - `name` (user-provided project display name)
 - `application_name` (user-supplied deployment target, or the project name; never a built-in preset)
 - `environment` (`dev|test|staging|prod`)

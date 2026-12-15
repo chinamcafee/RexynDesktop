@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { verifyRetirement } from "./rexyn-retirement-checks.mjs";
 import { _electron } from "playwright-core";
 import { createServer } from "vite";
 import tailwind from "@tailwindcss/vite";
@@ -54,6 +55,24 @@ try {
  window.reads=0;
  window.detachedRequests=[];
  window.rexyn={request:async q=>{
+  if(q.path.startsWith("/api/v2/access/workspace/finish")){
+   const f=window.localEvidence;
+   if(q.method==="POST"){
+    const b=q.body;
+    if(b.session!==f.session||b.deploymentId!==f.deploymentId||b.digest!==f.digest||b.confirm!==true||b.confirmName!=="演练部署"||b.workspacePath)throw Error("foreign target");
+    window.finishCalls.push(b.action+"."+b.mode);
+    if(b.action==="report"&&window.dropFinish){window.dropFinish=false;return reply({error:{message:"模拟回执丢失"}},503)}
+    if(b.action==="begin"){f.proof=b.proof;f.mode=b.mode;f.operationId="operation-"+b.mode;f.state="submitted";f.expiresAt=new Date(Date.now()+300000).toISOString()}
+    else if(b.action==="report"&&b.operationId===f.operationId&&b.mode===f.mode&&!b.lastInWorkspace)f.state=b.outcome;
+    else throw Error("wrong action");
+    f.version++;f.digest="ticket"+f.version;
+   }
+   return reply(f)
+  }
+  if(q.path==="/api/v2/access/workspace/inbox"){
+    if(window.inboxLate){const old=window.inboxItems;await new Promise(r=>window.respondInbox=r);return reply({items:old})}
+    return reply({items:window.inboxItems||[]})
+  }
   if(window.scenario==="remove"){
    const project={id:"original",application_id:"sample",name:"示例服务",provider:"cloud-a",status:"DRAFT",environment:"dev"};
    const record={deploymentId:project.id,projectId:"scope-a",environmentId:"env-a",name:project.name,provider:project.provider,environment:project.environment,linked:true,revision:"version-2"};
@@ -62,6 +81,16 @@ try {
     if(window.readConflict)return reply({error:{message:"工作台暂时不可读",nextStep:"请重新核对",details:"private-marker"}},503);
     if(window.legacy)return reply({deployments:[{...record,linked:false,projectId:"",environmentId:""}]});
     return reply({deployments:[{...record,deploymentId:"same-name",projectId:"wrong"},record]});
+   }
+   if(q.path==="/api/v2/access/workspace/orders/reconcile"){
+     if(q.body.deploymentId!==record.deploymentId||q.body.projectId!==record.projectId||q.body.environmentId!==record.environmentId)throw Error("wrong order");
+     return reply({checks:{"plan-demo":"order_partial"},cloudWrite:false});
+   }
+   if(q.path.startsWith("/api/v2/access/workspace/authority")){
+     if(q.method==="GET")return reply({supported:true,items:window.grant?[window.grant]:[]});
+     if(q.body.deploymentId!=="original"||q.body.projectId!=="scope-a"||q.body.job!==window.grant?.job)throw new Error("grant scope");
+     window.grantCommand=q.body;
+     return reply({...window.grant,state:"queued"});
    }
    if(q.path.startsWith("/api/v2/access/workspace/retirements")){
     const scope={deploymentId:record.deploymentId,projectId:record.projectId,environmentId:record.environmentId};
@@ -186,6 +215,29 @@ try {
   throw Error("unexpected route");
  }};
  const wrap=child=><ZCodeIntlProvider key={window.uiLocale||"zh-CN"} initialLocale={window.uiLocale||"zh-CN"}><div className="min-h-screen p-4 bg-background text-foreground">{child}</div></ZCodeIntlProvider>;
+ window.showFinish=async(mode)=>{
+   const {FinishContent}=await import("@/rexyn/retirement/LocalFinishDialog");
+   const id="sess_example",dir="/sample/source";
+   const project={id:"original",name:"演练部署",provider:"example",environment:"dev",source_session_id:id,source_workspace_path:dir};
+   const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(dir))),v=>v.toString(16).padStart(2,"0")).join("");
+   window.localEvidence={deploymentId:"original",projectId:"p",environmentId:"e",workspaceDigest:digest,session:id,retirementId:"retired",digest:"ticket0",version:0,state:"ready",preserveDebugLog:true,cloudWrite:false};
+   window.dropFinish=false;window.finishCalls=[];window.localActions=[];window.moved=false;window.purged=false;
+   const meta={taskId:id,workspacePath:dir,title:"演练记录",updatedAt:202612,createdAt:202611,traceId:"v1",status:"completed"};
+   const pinned={...meta,taskId:"another"};
+   const service={
+     listActiveTaskIds:async()=>mode==="running"?[id]:[],
+     listTasks:async()=>window.moved?[]:[meta],
+     listPinnedTasks:async()=>[pinned],
+     listArchivedTasks:async()=>window.moved&&!window.purged?[meta]:[],
+     listPermanentlyDeletedTaskIds:async()=>window.purged?[id]:[],
+     getTaskMeta:async()=>meta,
+     archiveTask:async p=>{if(p.taskId!==id||p.workspacePath!==dir||window.moved)throw Error("archive");window.localActions.push("archive");window.moved=true;return meta},
+     previewArchivedTaskDeletions:async()=>({results:[{preview:{sessionId:id,revision:"a".repeat(64),sessionIds:mode==="children"?[id,"other"]:[id],deletedFiles:2,retainedArtifacts:[{fileName:"shared"}],incomplete:false}}]}),
+     permanentlyDeleteArchivedTask:async p=>{if(p.taskId!==id||p.workspacePath!==dir||!window.moved||window.purged||p.operationId!=="operation-delete"||p.revision!=="a".repeat(64))throw Error("wrong owner");window.localActions.push("delete");window.purged=true;return {sessionId:id,status:"deleted",sessionIds:[id],retainedArtifacts:1}}
+   };
+   window.uiLocale="zh-CN";
+   root.render(wrap(<FinishContent key={mode} project={project} tasks={mode==="remote"?[{...meta,sourceServerId:"remote"}]:[]} service={service} refresh={async()=>{}} close={()=>window.doneFinish=true} remove={()=>window.wantsRemoval=true}/>));
+ };
  window.showRemoval=async()=>{
   window.scenario="remove";window.removed=false;window.writes=[];window.confirm=()=>true;
   const {RexynProjectSections}=await import("@/rexyn/RexynProjectSections");
@@ -320,174 +372,6 @@ try {
     assert.equal(await page.evaluate(() => window.writes[0].path), "/api/projects?id=original");
     assert.deepEqual(errors, []);
     console.log("deployment removal: cancel, signed scope, error, retry, pending, legacy passed");
-  };
-  const verifyRetirement = async () => {
-    await page.waitForFunction(() => typeof window.showRemoval === "function");
-    const reset = async (properties = {}) => {
-      await page.evaluate((properties) => {
-        Object.assign(window, {
-          legacy: false,
-          readConflict: false,
-          allowRemoval: false,
-          stillPresent: false,
-          scopeDrift: false,
-          retirement: null,
-          projectRetirement: undefined,
-          retireWrites: [],
-          uiLocale: "zh-CN",
-          ...properties,
-        });
-        return window.showRemoval();
-      }, properties);
-    };
-    const menu = button("部署项目「示例服务」操作");
-    const open = async (label = "退役与回收") => {
-      await menu.click();
-      await page.getByRole("menuitem", { name: label, exact: true }).click();
-    };
-    const next = async (state) => {
-      await page.evaluate((state) => {
-        const j = window.retirement;
-        j.state = state;
-        j.version++;
-        j.code = state === "blocked" ? "release_pending" : "";
-        j.canRemove = state === "complete";
-        j.completed = j.canRemove ? j.actions.length : 3;
-        for (const [i, item] of j.actions.entries())
-          item.state = i < j.completed ? "done" : "pending";
-      }, state);
-    };
-    await page.setViewportSize({ width: 1200, height: 830 });
-    await page.evaluate(() => (document.documentElement.className = "dark theme-zai-dark"));
-    const reviewWith = (code) => ({
-      deploymentId:"original", projectId:"scope-a",environmentId:"env-a", id:"retire-before",
-      version:3, digest:"review-before", state:"review", mode:"reconcile",code:"",
-      canPause:code==="execution_busy",canApprove:!code,canRemove:false,completed:0,
-      cloudWrite:false,blockers:code?[code]:[],expiresAt:new Date(Date.now()+600000).toISOString(),
-      actions:[{kind:"network",id:"network-original",effect:"retain",reason:"verification_required",state:"pending"}],
-    });
-    await reset({projectRetirement:"check_order",retirement:reviewWith("purchase_unknown")});
-    const orderButton=button("核对订单与退役");
-    await orderButton.waitFor({timeout:2500});
-    await shot("R10-sidebar-order");
-    await orderButton.click();
-    await page.getByRole("alert").first().waitFor();
-    assert.equal(await button("核对并继续").count(),0);
-    assert.equal(await button("确认退役").count(),0);
-    await shot("R11-unresolved-order");
-    await button("重新核对").click();
-    await button("核对并继续").waitFor();
-    assert.deepEqual(await page.evaluate(()=>window.retireWrites.map(q=>q.action||q.mode)),["reconcile"]);
-    await page.keyboard.press("Escape");
-    await reset({projectRetirement:"pause",retirement:reviewWith("execution_busy")});
-    await button("暂停并核对退役").click();
-    await button("暂停交付并核对").waitFor();
-    await shot("R12-pause");
-    await button("暂停交付并核对").click();
-    await button("核对并继续").waitFor();
-    await wait("待审批的采购");
-    await wait("撤销待审报价");
-    await shot("R13-updated");
-    assert.deepEqual(await page.evaluate(()=>window.retireWrites.map(q=>q.action)),["pause"]);
-    await page.keyboard.press("Escape");
-    const denied = {
-      ...reviewWith("permission_required"),
-      permissionActions: ["example:ListReferences"],
-    };
-    await reset({ projectRetirement: "recheck", retirement: denied });
-    await button("重新核对退役").click();
-    await wait("需核对的权限");
-    await wait("example:ListReferences");
-    assert.equal(await button("核对并继续").count(), 0);
-    await shot("R14-permission");
-    assert.equal(await page.evaluate(() => window.retireWrites.length), 0);
-    await page.keyboard.press("Escape");
-    await reset({projectRetirement:"review",retirement:reviewWith("")});
-    await button("审核退役清单").click();
-    await button("核对并继续").waitFor();
-    await page.keyboard.press("Escape");
-    await reset();
-    await button("发起退役").click();
-    await button("核对已释放资源").waitFor();
-    assert.equal(await page.evaluate(()=>window.retireWrites.length),0);
-    await page.keyboard.press("Escape");
-    console.log("retirement side button: blocked order, refresh, pause, signed review and idle passed");
-    await open("删除部署项目");
-    await button("确认删除").click();
-    await button("退役与回收").click();
-    await button("核对已释放资源").click();
-    await button("核对并继续").waitFor();
-    await shot("R01-reconcile");
-    await button("核对并继续").click();
-    assert(await button("确认退役").isDisabled());
-    await page.getByRole("textbox").fill("示例服务");
-    await button("确认退役").click();
-    await wait("回收中");
-    await next("complete");
-    await button("删除部署登记").waitFor();
-    await shot("R02-complete");
-    assert.equal(await page.evaluate(() => window.writes.length), 1);
-    await button("删除部署登记").click();
-    await button("确认删除").waitFor();
-    await button("取消").click();
-    assert.equal(await page.evaluate(() => window.writes.length), 1);
-    await reset({ stillPresent: true });
-    await open();
-    await button("核对已释放资源").click();
-    await wait("云端资源仍在使用");
-    assert.equal(await button("核对并继续").count(), 0);
-    await shot("R03-still-live");
-    await button("回收专用云资源").click();
-    await button("核对并继续").click();
-    await page.getByRole("textbox").fill("示例服务");
-    assert(await button("确认退役并释放").isDisabled());
-    await page.getByRole("checkbox").click();
-    await shot("R04-destroy");
-    await button("确认退役并释放").click();
-    await wait("回收中");
-    await next("blocked");
-    await button("继续核对").waitFor();
-    await shot("R05-blocked");
-    await button("继续核对").click();
-    await page.getByRole("textbox").fill("示例服务");
-    await page.getByRole("checkbox").click();
-    await button("确认退役并释放").click();
-    await wait("回收中");
-    assert.deepEqual(
-      await page.evaluate(() => window.retireWrites.map((q) => q.mode || q.action)),
-      ["reconcile", "destroy", "approve", "resume"],
-    );
-    await next("complete");
-    await button("删除部署登记").waitFor();
-    await page.keyboard.press("Escape");
-    await page.setViewportSize({ width: 390, height: 748 });
-    await page.evaluate(() => (document.documentElement.className = "light theme-zai-light"));
-    await reset();
-    await open();
-    await button("回收专用云资源").click();
-    await button("核对并继续").waitFor();
-    await shot("R06-narrow");
-    await button("取消计划").click();
-    await button("核对已释放资源").waitFor();
-    assert.equal(await page.evaluate(() => window.retireWrites.at(-1).action), "reject");
-    await page.evaluate(() => (window.scopeDrift = true));
-    await button("核对已释放资源").click();
-    await page.getByRole("alert").waitFor();
-    assert.equal(await button("核对并继续").count(), 0);
-    await shot("R07-source-drift");
-    await page.keyboard.press("Escape");
-    await reset({ uiLocale: "en-US" });
-    await open("Retire deployment");
-    await button("Review cloud release").click();
-    await button("Review and continue").waitFor();
-    await shot("R08-en-light");
-    await button("Review and continue").click();
-    await page.getByRole("textbox").waitFor();
-    await shot("R09-en-confirm");
-    assert.deepEqual(errors, []);
-    console.log(
-      "retirement: menu, old deletion block, reconcile, cloud consent, resume, retention, identity drift and independent removal passed",
-    );
   };
   await wait("应用节点");
   await wait("1/1");
@@ -728,7 +612,54 @@ try {
     "machine pool, structured errors, guarded targets, recovery and access navigation passed",
   );
   await verifyRemoval();
-  await verifyRetirement();
+  await verifyRetirement({ page, button, wait, shot, errors });
+  await page.setViewportSize({width:392,height:760});
+  await page.evaluate(()=>window.showFinish("remote"));
+  await wait("存在其它来源或关联会话，已停止");
+  assert.equal(await button("归档原会话").count(),0);
+  await page.evaluate(()=>window.showFinish("running"));
+  await wait("原会话仍有任务在运行或等待确认");
+  assert.deepEqual(await page.evaluate(()=>window.finishCalls),[]);
+  await page.evaluate(()=>window.showFinish("active"));
+  await wait("原会话 · 已保留");
+  await button("保留并关闭").click();
+  assert.deepEqual(await page.evaluate(()=>window.localActions),[]);
+  const archive=async()=>{
+   await button("归档原会话").click();
+   assert(await button("归档原会话").isDisabled());
+   await page.getByRole("checkbox").check();
+   await button("归档原会话").click();
+  };
+  await page.evaluate(()=>window.showFinish("children"));
+  await archive();
+  await wait("存在其它来源或关联会话，已停止");
+  assert.equal(await button("永久删除原会话").count(),0);
+  await page.evaluate(()=>window.showFinish("primary"));
+  await wait("原会话 · 已保留");
+  await shot("D03-keep");
+  await archive();
+  await wait("原会话 · 已归档");
+  await button("永久删除原会话").click();
+  await page.getByRole("checkbox").check();
+  await page.getByRole("textbox").fill("另一部署");
+  assert(await button("永久删除原会话").isDisabled());
+  await page.getByRole("textbox").fill("演练部署");
+  await shot("D03-delete");
+  await page.evaluate(()=>window.dropFinish=true);
+  await button("永久删除原会话").click();
+  await button("重新核对").click();
+  await button("核对本机回执").click();
+  await shot("D03-recover");
+  await page.getByRole("checkbox").check();
+  await button("核对本机回执").click();
+  await wait("原会话 · 已永久删除");
+  assert.deepEqual(await page.evaluate(()=>window.localActions),["archive","delete"]);
+  assert.deepEqual(await page.evaluate(()=>window.finishCalls),["begin.archive","report.archive","begin.delete","report.delete","report.delete"]);
+  assert(!await page.evaluate(()=>window.wantsRemoval));
+  await button("核对登记删除范围").click();
+  assert(await page.evaluate(()=>window.wantsRemoval));
+  console.log("finish session isolation: original archive, exact purge, receipt loss, separate removal passed");
+  assert.deepEqual(errors,[]);
 } finally {
   await app?.close();
   await server.close();

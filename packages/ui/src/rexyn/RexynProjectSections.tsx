@@ -26,12 +26,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog.js";
+import { LifecycleInbox } from "./LifecycleInbox.js";
+import { AUTHORITY_FOCUS } from "./AuthorityPanel.js";
+import { LocalFinishDialog } from "./retirement/LocalFinishDialog.js";
 import { RetirementDialog } from "./retirement/RetirementDialog.js";
 import { useRetirementText } from "./retirement/useRetirement.js";
 import { bridge, errorText } from "@/rexyn/bridge.js";
 import { DEPLOYMENT_REMOVED } from "@/rexyn/useDeploymentProjects.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { ProjectTaskRow } from "@/project-sidebar/ProjectTaskRows.js";
+import { parseRemoteWorkspaceIdentity } from "@/project-sidebar/contract.js";
 import type { ProjectSidebarProps } from "@/project-sidebar/contract.js";
 import type { ProjectTask } from "@/project-sidebar/contract.js";
 import { getCloudProvider, useCloudProviders } from "@/rexyn/providers.js";
@@ -314,6 +318,7 @@ export function RexynProjectSections({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const t = useRetirementText();
   const [retireProject, setRetireProject] = useState<DeploymentProject>();
+  const [finishProject, setFinishProject] = useState<DeploymentProject>();
   const [removeProject, setRemoveProject] = useState<DeploymentProject>();
 
   const groups = useMemo(() => {
@@ -385,6 +390,36 @@ export function RexynProjectSections({
     }
     return map;
   }, [tasks]);
+  useEffect(() => {
+    function open(e: Event) {
+      const request = (e as CustomEvent<{ deploymentId: string; session: string }>).detail;
+      if (
+        !request?.session ||
+        !projects.some(
+          (p) => p.id === request.deploymentId && p.source_session_id === request.session,
+        )
+      )
+        return;
+      const candidates = tasks.filter(
+        (x) =>
+          !x.archived &&
+          x.taskId === request.session &&
+          !!x.workspacePath &&
+          !parseRemoteWorkspaceIdentity(x.workspaceIdentity ?? ""),
+      );
+      const item = candidates[0];
+      if (candidates.length === 1 && item)
+        onSelectTask?.(
+          item.workspacePath,
+          item.taskId,
+          item.workspaceIdentity,
+          undefined,
+          item.unreadAt,
+        );
+    }
+    window.addEventListener(AUTHORITY_FOCUS, open);
+    return () => window.removeEventListener(AUTHORITY_FOCUS, open);
+  }, [tasks, projects, onSelectTask]);
 
   return (
     <div className="flex flex-col gap-3 px-2 py-3">
@@ -423,6 +458,29 @@ export function RexynProjectSections({
         </div>
       </div>
 
+      <LifecycleInbox
+        projects={projects}
+        retire={setRetireProject}
+        select={(session) => {
+          const eligible = tasks.filter(
+            (x) =>
+              !x.archived &&
+              x.taskId === session &&
+              !!x.workspacePath &&
+              !parseRemoteWorkspaceIdentity(x.workspaceIdentity ?? ""),
+          );
+          const row = eligible[0];
+          if (eligible.length !== 1 || !row || !onSelectTask) return false;
+          onSelectTask(
+            row.workspacePath,
+            row.taskId,
+            row.workspaceIdentity,
+            undefined,
+            row.unreadAt,
+          );
+          return true;
+        }}
+      />
       {error ? <div className="px-1 text-xs text-destructive">{error}</div> : null}
 
       {projects.length === 0 && !error ? (
@@ -667,9 +725,29 @@ export function RexynProjectSections({
         </div>
       ) : null}
 
+      {finishProject ? (
+        <LocalFinishDialog
+          key={finishProject.id}
+          project={finishProject}
+          tasks={tasks}
+          refresh={refreshTasks}
+          close={() => {
+            setFinishProject(undefined);
+            void onReload();
+          }}
+          remove={() => {
+            setFinishProject(undefined);
+            setRemoveProject(finishProject);
+          }}
+        />
+      ) : null}
       {retireProject ? (
         <RetirementDialog
           project={retireProject}
+          finish={() => {
+            setRetireProject(undefined);
+            setFinishProject(retireProject);
+          }}
           key={retireProject.id}
           close={() => {
             setRetireProject(undefined);

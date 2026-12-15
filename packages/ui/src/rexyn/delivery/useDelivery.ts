@@ -81,6 +81,8 @@ export interface DeliveryProof {
   drivers?: Record<string, number>;
 }
 export interface Delivery {
+  egressEligible?: boolean;
+  managedAuthority?: boolean;
   consolePanel?: { session: string; url: string; state: string };
   proof?: DeliveryProof;
   canRequestConsole?: boolean;
@@ -121,6 +123,16 @@ export interface Delivery {
     current?: string;
     updatedAt: string;
     facts: {
+      effectiveSSHCidr?: string;
+      egress?: {
+        digest: string;
+        state: "review" | "submitted" | "failed" | "verified";
+        before: { source: string; port: number; version: string };
+        group?: string;
+        after: string;
+        expiresAt: string;
+        jobVersion: number;
+      };
       machineId?: string;
       instanceId?: string;
       instanceType?: string;
@@ -328,6 +340,21 @@ export function useDeliveryAction() {
   return {
     busy,
     error,
+    egress: (job: Delivery["job"], action: "preview" | "approve" | "recheck") =>
+      submit(
+        "/egress",
+        {
+          id: job.id,
+          version: job.version,
+          digest: job.digest,
+          projectId: job.intent.projectId,
+          environmentId: job.intent.environmentId,
+          action,
+          egressDigest: job.facts.egress?.digest,
+          confirm: action === "approve",
+        },
+        true,
+      ),
     reviewConsole: (job: Delivery["job"]) =>
       submit(
         "/console",

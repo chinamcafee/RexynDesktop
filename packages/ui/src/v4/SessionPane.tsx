@@ -154,6 +154,7 @@ import {
 } from "@/components/workflow-timeline/workflowRunSettings.js";
 import { useWorkflowRunJournalSummaries } from "@/hooks/useWorkflowRunJournalSummaries.js";
 import { usePlanIdentitySnapshot } from "@/hooks/usePlanIdentitySnapshot.js";
+import { observeDeploymentQuestions } from "@/rexyn/sessionTiming.js";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { selectGenUiModelContext } from "@zcode/shared/gen-ui";
 import { useWorkspaceHomePath } from "@/hooks/useWorkspaceHomePath.js";
@@ -802,6 +803,31 @@ export function SessionPane({
   const [lease, setLease] = useSessionPaneLease(sessionId, layer);
   const state = useConversationProjection(lease);
   const snapshot = state.snapshot;
+  useEffect(() => {
+    if (
+      !sessionId ||
+      !lease ||
+      lease.sessionId !== sessionId ||
+      remoteSessionId ||
+      readOnly ||
+      selectionSideChat ||
+      (workspaceIdentity && workspaceIdentity !== workspacePath) ||
+      state.status !== "live" ||
+      !snapshot?.pendingInteractions
+    )
+      return;
+    observeDeploymentQuestions(workspacePath, sessionId, snapshot.pendingInteractions, Date.now());
+  }, [
+    sessionId,
+    lease,
+    remoteSessionId,
+    readOnly,
+    selectionSideChat,
+    workspaceIdentity,
+    workspacePath,
+    state.status,
+    snapshot?.pendingInteractions,
+  ]);
   useEffect(() => {
     if (!lease || lease.sessionId !== sessionId || readOnly || selectionSideChat || !onRefreshGit)
       return;

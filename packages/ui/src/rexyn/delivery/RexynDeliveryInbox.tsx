@@ -1,3 +1,6 @@
+import { EgressReview } from "./EgressReview.js";
+import { RequirementsInbox } from "./Requirements.js";
+import { OrderReconcile } from "../retirement/OrderReconcile.js";
 import { ShieldCheck } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
@@ -9,6 +12,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog.js";
 import { Button } from "@/components/ui/button.js";
+import { AuthorityPanel } from "../AuthorityPanel.js";
 import { ReviewStatus } from "./DeliveryEvidence.js";
 import {
   heldReview,
@@ -33,7 +37,8 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
   const { intent: i, facts } = job;
   const c = i.compute;
   const t = useDeliveryText();
-  const { busy, error, decide } = useDeliveryAction();
+  const { busy, error, decide, egress } = useDeliveryAction();
+  const [verified, setVerified] = useState(false);
   const pricing = c && !facts.machineId;
   const monthly = c?.billing === "PREPAID";
   const limit = monthly ? c.monthlyLimitCents : c?.hourlyLimitCents;
@@ -45,7 +50,13 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
     (monthly
       ? Number.isSafeInteger(months) && months > 0 && !c.hourlyLimitCents
       : c?.billing === "POSTPAID" && !months && !c.monthlyLimitCents);
-  const locked = heldReview(job);
+  const locked = heldReview(job) || facts.egress?.state === "submitted";
+  const changing =
+    !!item.egressEligible &&
+    (facts.egress?.state === "review" ||
+      job.code === "ssh_egress_changed" ||
+      job.code === "ssh_egress_unverified" ||
+      locked);
   const uncertain = pendingReconciliation(item);
   const names = providerPlan?.resources;
   const modes = {
@@ -61,9 +72,25 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
         if (!open && !busy) dismiss();
       }}
     >
-      <AlertDialogContent className="flex max-h-[90dvh] w-[calc(100vw-2rem)] sm:max-w-2xl flex-col gap-3 overflow-hidden p-5">
+      <AlertDialogContent
+        onOpenAutoFocus={
+          item.egressEligible
+            ? (event) => {
+                event.preventDefault();
+                (event.currentTarget as HTMLElement | null)
+                  ?.querySelector<HTMLElement>("[data-egress-top]")
+                  ?.focus({ preventScroll: true });
+              }
+            : undefined
+        }
+        className="flex max-h-[90dvh] w-[calc(100vw-2rem)] sm:max-w-2xl flex-col gap-3 overflow-hidden p-5"
+      >
         <AlertDialogHeader>
-          <AlertDialogTitle className="flex items-center gap-2">
+          <AlertDialogTitle
+            data-egress-top
+            tabIndex={-1}
+            className="flex items-center gap-2 outline-none"
+          >
             <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
             {t("reviewTitle")}
           </AlertDialogTitle>
@@ -78,7 +105,31 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
               {job.current ? t("step." + job.current) : t("blocked")} · {job.code}
             </p>
           ) : null}
+          {[
+            "purchase_unknown",
+            "review_original_order",
+            "order_partial",
+            "order_pending",
+            "registration_required",
+            "purchase_declined",
+          ].includes(job.code ?? "") ? (
+            <OrderReconcile origin={{ ...i, deploymentId: i.sourceDeploymentId }} />
+          ) : null}
           {job.state === "blocked" ? <ReviewStatus item={item} busy={busy} /> : null}
+          {item.egressEligible ? <EgressReview job={job} busy={busy} onAction={egress} /> : null}
+          {item.managedAuthority || job.code?.startsWith("authority_") ? (
+            <AuthorityPanel
+              trigger="delivery"
+              origin={{
+                ...job,
+                projectId: i.projectId,
+                environmentId: i.environmentId,
+                deploymentId: i.sourceDeploymentId,
+              }}
+              onGate={setVerified}
+              onOpen={dismiss}
+            />
+          ) : null}
           {pricing ? (
             <div className="rounded-xl border border-border bg-surface px-3 py-2.5">
               <div className="text-sm font-semibold">
@@ -140,8 +191,8 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
               {pricing ? (
                 <>
                   <div>
-                    {c.sshCidr} · {providerPlan?.sshPort ? "TCP " + providerPlan.sshPort : "SSH"} ·{" "}
-                    {c.user}
+                    {facts.effectiveSSHCidr ?? c.sshCidr} ·{" "}
+                    {providerPlan?.sshPort ? "TCP " + providerPlan.sshPort : "SSH"} · {c.user}
                   </div>
                   <div>
                     {t(c.sshMethod ? "ssh." + c.sshMethod : "ssh.missing")}
@@ -154,7 +205,7 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
                   <div>{t("firstPin")}</div>
                 </>
               ) : (
-                t("noIngress")
+                (facts.effectiveSSHCidr ?? facts.egress?.before.source ?? t("noIngress"))
               )}
             </Field>
             {i.fingerprint ? (
@@ -252,7 +303,7 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
           >
             {t("decline")}
           </Button>
-          {job.code !== "purchase_rejected" && job.code !== "purchase_declined" ? (
+          {!changing && job.code !== "purchase_rejected" && job.code !== "purchase_declined" ? (
             <Button
               type="button"
               size="sm"
@@ -260,6 +311,7 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
               disabled={
                 busy ||
                 locked ||
+                (item.managedAuthority && !verified) ||
                 (pricing && (!i.pricing?.currency || !c.sshMethod || !validBilling))
               }
             >
@@ -338,5 +390,7 @@ export function RexynDeliveryInbox({
       item={selection}
       dismiss={dismiss}
     />
+  ) : sessionId ? (
+    <RequirementsInbox session={sessionId} />
   ) : null;
 }

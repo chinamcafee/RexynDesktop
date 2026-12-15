@@ -62,11 +62,13 @@ const NOTICE_TTL_MS = 6_000;
 
 function formatCost(cents: number, currency: string): string {
   const amount = (cents / 100).toFixed(2);
-  return currency === "CNY" || !currency
-    ? `¥${amount}`
-    : `${amount} ${currency}`;
+  return currency === "CNY" || !currency ? `¥${amount}` : `${amount} ${currency}`;
 }
 
+const FOCUS_FEE = "rexyn:focus-purchase";
+export function focusPurchase(request: string) {
+  window.dispatchEvent(new CustomEvent(FOCUS_FEE, { detail: request }));
+}
 export function RexynPurchaseApproval() {
   const { intl } = useZCodeIntl();
   const [request, setRequest] = useState<PurchaseApprovalRequest | null>(null);
@@ -77,24 +79,50 @@ export function RexynPurchaseApproval() {
   const [notice, setNotice] = useState("");
   const snoozedUntil = useRef(0);
   const polling = useRef(false);
+  const decision = useRef(false);
+  const revision = useRef(0);
+  const selected = useRef("");
+  const [expired, setExpired] = useState(false);
 
   const load = useCallback(async () => {
-    if (!window.rexyn || polling.current || Date.now() < snoozedUntil.current)
-      return;
+    if (!window.rexyn || polling.current || Date.now() < snoozedUntil.current) return;
+    if (decision.current) return;
+    const current = revision.current;
     polling.current = true;
     try {
       const payload = await bridge<{ requests?: PurchaseApprovalRequest[] }>(
         "/api/cloud/compute/approve",
       );
-      const next = payload.requests?.[0] ?? null;
+      if (current !== revision.current) return;
+      const next = selected.current
+        ? (payload.requests?.find((r) => r.id === selected.current) ?? null)
+        : (payload.requests?.[0] ?? null);
+      if (!next && selected.current) {
+        selected.current = "";
+        setNotice(intl.formatMessage({ id: "rexyn.inbox.stale" }));
+      }
       // 同一时刻只展示一张卡片；队列里还有的会在决定后立刻补上。
-      setRequest(next);
+      if (current === revision.current && !decision.current) setRequest(next);
     } catch {
       // Bridge 不在线时静默：这个卡片是增强能力，不该打断正常使用。
     } finally {
       polling.current = false;
     }
-  }, []);
+  }, [intl]);
+
+  useEffect(() => {
+    const open = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (typeof id !== "string" || !id || decision.current) return;
+      revision.current++;
+      snoozedUntil.current = 0;
+      selected.current = id;
+      setRequest(null);
+      void load();
+    };
+    window.addEventListener(FOCUS_FEE, open);
+    return () => window.removeEventListener(FOCUS_FEE, open);
+  }, [load]);
 
   useEffect(() => {
     void load();
@@ -102,9 +130,24 @@ export function RexynPurchaseApproval() {
     return () => clearInterval(timer);
   }, [load]);
 
+  useEffect(() => {
+    setError("");
+    setExpired(false);
+    if (!request?.expires_at) return;
+    const remaining = Date.parse(request.expires_at) - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0) {
+      setExpired(true);
+      return;
+    }
+    const timer = setTimeout(() => setExpired(true), remaining);
+    return () => clearTimeout(timer);
+  }, [request?.expires_at, request?.id]);
+
   const decide = useCallback(
     async (approved: boolean) => {
-      if (!request) return;
+      if (!request || decision.current || !(Date.now() < Date.parse(request.expires_at))) return;
+      decision.current = true;
+      revision.current++;
       setDeciding(true);
       setError("");
       try {
@@ -113,17 +156,17 @@ export function RexynPurchaseApproval() {
           approved,
           actor: OPERATOR_ACTOR,
         });
+        selected.current = "";
         setNotice(
           intl.formatMessage({
-            id: approved
-              ? "rexyn.approval.approved"
-              : "rexyn.approval.rejected",
+            id: approved ? "rexyn.approval.approved" : "rexyn.approval.rejected",
           }),
         );
         setRequest(null);
       } catch (cause) {
         setError(errorText(cause));
       } finally {
+        decision.current = false;
         setDeciding(false);
       }
     },
@@ -131,6 +174,8 @@ export function RexynPurchaseApproval() {
   );
 
   const snooze = useCallback(() => {
+    revision.current++;
+    selected.current = "";
     snoozedUntil.current = Date.now() + SNOOZE_MS;
     setRequest(null);
   }, []);
@@ -155,10 +200,7 @@ export function RexynPurchaseApproval() {
         className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4"
       >
         <div className="pointer-events-auto flex max-w-[min(92vw,32rem)] items-center gap-2 rounded-full border border-emerald-500/30 bg-surface px-3 py-1.5 text-ui-sm text-foreground shadow-lg">
-          <CheckCircle2
-            className="size-4 shrink-0 text-emerald-600"
-            aria-hidden="true"
-          />
+          <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
           <span className="min-w-0 truncate">{notice}</span>
           <button
             type="button"
@@ -186,6 +228,8 @@ export function RexynPurchaseApproval() {
     !hours &&
     !coverage?.hourlyLimitCents;
   const feeValid =
+    !expired &&
+    Date.now() < Date.parse(request.expires_at) &&
     Number.isSafeInteger(request.cost_cents) &&
     request.cost_cents > 0 &&
     !!request.currency &&
@@ -209,10 +253,7 @@ export function RexynPurchaseApproval() {
       >
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
-            <ShieldCheck
-              className="size-4 text-foreground"
-              aria-hidden="true"
-            />
+            <ShieldCheck className="size-4 text-foreground" aria-hidden="true" />
             {intl.formatMessage({ id: "rexyn.approval.title" })}
           </AlertDialogTitle>
           <AlertDialogDescription>
@@ -227,10 +268,7 @@ export function RexynPurchaseApproval() {
                 {prepaid
                   ? t("totalTerm", { months })
                   : hours
-                    ? intl.formatMessage(
-                        { id: "rexyn.approval.projection" },
-                        { hours },
-                      )
+                    ? intl.formatMessage({ id: "rexyn.approval.projection" }, { hours })
                     : intl.formatMessage({ id: "rexyn.approval.cost" })}
               </span>
               <span className="text-lg font-semibold tabular-nums">
@@ -257,8 +295,7 @@ export function RexynPurchaseApproval() {
                   { id: "rexyn.approval.hourly" },
                   {
                     amount: hourlyAmount(request.cost_cents, hours),
-                    currency:
-                      request.currency === "CNY" ? t("yuan") : request.currency,
+                    currency: request.currency === "CNY" ? t("yuan") : request.currency,
                   },
                 )}
               </p>
@@ -274,9 +311,7 @@ export function RexynPurchaseApproval() {
                 </span>
                 <span>
                   {t(prepaid ? "monthlyPrice" : "price", {
-                    amount: (
-                      (prepaid ? monthCap : coverage.hourlyLimitCents) / 100
-                    ).toFixed(2),
+                    amount: ((prepaid ? monthCap : coverage.hourlyLimitCents) / 100).toFixed(2),
                     currency: request.currency,
                   })}
                 </span>
@@ -284,8 +319,7 @@ export function RexynPurchaseApproval() {
               </div>
             ) : null}
             <p className="mt-1 text-[11px] text-foreground-subtle [overflow-wrap:anywhere]">
-              {intl.formatMessage({ id: "rexyn.approval.plan" })} ·{" "}
-              {request.plan_id}
+              {intl.formatMessage({ id: "rexyn.approval.plan" })} · {request.plan_id}
             </p>
           </div>
 
@@ -318,7 +352,7 @@ export function RexynPurchaseApproval() {
         {/* 付款资料可滚动，失效原因必须始终与禁用按钮同屏。 */}
         {!feeValid ? (
           <p className="text-ui-sm text-destructive" role="alert">
-            {t("driver.incomplete")}
+            {t(expired ? "driver.quoteExpired" : "driver.incomplete")}
           </p>
         ) : null}
         {error ? (
@@ -331,33 +365,19 @@ export function RexynPurchaseApproval() {
         ) : null}
 
         <AlertDialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={deciding}
-            onClick={snooze}
-          >
+          <Button type="button" variant="ghost" disabled={deciding} onClick={snooze}>
             {intl.formatMessage({ id: "rexyn.approval.snooze" })}
           </Button>
           <Button
             type="button"
             variant="outline"
-            disabled={deciding}
+            disabled={deciding || expired}
             onClick={() => void decide(false)}
           >
             {intl.formatMessage({ id: "rexyn.approval.reject" })}
           </Button>
-          <Button
-            type="button"
-            disabled={deciding || !feeValid}
-            onClick={() => void decide(true)}
-          >
-            {deciding ? (
-              <LoaderCircle
-                className="size-4 animate-spin"
-                aria-hidden="true"
-              />
-            ) : null}
+          <Button type="button" disabled={deciding || !feeValid} onClick={() => void decide(true)}>
+            {deciding ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : null}
             {intl.formatMessage({ id: "rexyn.approval.approve" })}
           </Button>
         </AlertDialogFooter>

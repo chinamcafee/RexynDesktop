@@ -14,9 +14,11 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button.js";
 import { Badge } from "@/components/ui/badge.js";
 import { cn } from "@/components/lib/utils.js";
-import { formatTime } from "../bridge.js";
+import { draftDelivery, RequirementsInbox, submitIntake } from "./Requirements.js";
+import { formatTime, errorText } from "../bridge.js";
 import { useCloudTools } from "../providers.js";
 import { DeliveryTool, DeliveryEvidence, ReviewStatus } from "./DeliveryEvidence.js";
+import { DeploymentTiming } from "../DeploymentTiming.js";
 import { Panel } from "../ui.js";
 import {
   focusDelivery,
@@ -212,6 +214,9 @@ function DeliveryBody({
   );
   const actions = useDeliveryAction();
   const [selected, setSelected] = useState("");
+  const [intake, setIntake] = useState<{ id: string; mode: string }>();
+  const [preparing, setPreparing] = useState(false);
+  const [problem, setProblem] = useState("");
   const item = rows.find((row) => row.job.id === selected) ?? rows[0];
   const job = item?.job;
   const tools = useCloudTools();
@@ -225,16 +230,36 @@ function DeliveryBody({
   const disabled = Boolean(
     error ||
     actions.busy ||
+    preparing ||
+    intake ||
     loading ||
     engaged ||
     held ||
     reconcile ||
     ["blocked", "failed"].includes(rows[0]?.job.state ?? ""),
   );
-  const request = (mode: Phase | "all") => {
+  const request = async (mode: Phase | "all") => {
     if (mode === "install" || mode === "all") {
+      if (!job) {
+        setPreparing(true);
+        setProblem("");
+        try {
+          const start = await draftDelivery(projectId, environmentId);
+          if (start) {
+            if (start.state === "accepted")
+              await submitIntake(projectId, environmentId, start.id, mode, "kkrepo");
+            else setIntake({ mode, id: start.id });
+            return;
+          }
+        } catch (e) {
+          setProblem(errorText(e));
+          return;
+        } finally {
+          setPreparing(false);
+        }
+      }
       onAsk?.(
-        `当前环境 ${environmentId}，先用 rexyn_delivery_preflight 核对现状，通过 rexyn_delivery_start 提交 kkRepo 受管交付，mode=${mode}。先核对现有任务、工作台归属和回执，已有目标不再采购。新购第一题询问按量付费或包年包月。按量以元/小时询问预算，包年包月先选购买时长再按元/月询问上限。前期必须单选 SSH 登录方式，按预检提供本机新建、云端新建、本机已有（有候选时）和密码。按原任务 rexyn_delivery_status 核对终态，不另行购买、执行脚本或手开隧道。`,
+        `当前环境 ${environmentId}，先用 rexyn_delivery_preflight 核对现状，通过 rexyn_delivery_start 提交 kkRepo 受管交付，mode=${mode}。先核对现有任务、工作台归属和回执，已有目标不再采购。需要采购时调用 rexyn_delivery_intake 等待结构化需求卡。已确认后只传 requirements_id。按原任务 rexyn_delivery_status 核对终态，不另行购买、执行脚本或手开隧道。`,
       );
       return;
     }
@@ -286,6 +311,23 @@ function DeliveryBody({
           </div>
         }
       >
+        {intake ? (
+          <RequirementsInbox
+            id={intake.id}
+            onDone={(id) => {
+              setIntake(undefined);
+              if (id)
+                void submitIntake(projectId, environmentId, id, intake.mode, "kkrepo").catch((e) =>
+                  setProblem(errorText(e)),
+                );
+            }}
+          />
+        ) : null}
+        {problem ? (
+          <p className="text-ui-sm text-destructive" role="alert">
+            {problem}
+          </p>
+        ) : null}
         <DeliveryTool tool={tool} loading={tools.loading} error={tools.error} />
         {loading ? (
           <p role="status" className="py-3 text-ui-sm text-foreground-subtle">
@@ -363,6 +405,13 @@ function DeliveryBody({
           ))}
         </div>
         {item ? <DeliveryEvidence item={item} /> : null}
+        {job ? (
+          <DeploymentTiming
+            projectId={projectId}
+            environmentId={environmentId}
+            deploymentId={job.intent.sourceDeploymentId}
+          />
+        ) : null}
         {job && blocked ? (
           <div
             role="alert"

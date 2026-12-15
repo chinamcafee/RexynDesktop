@@ -15,7 +15,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 ## 受管交付分支
 
-模板或工作台请求受管交付时，本节优先。先使用 `rexyn_delivery_preflight` 核对版本、镜像、仓库清单与原资源。已有安装、未完成订单、可见性未知和确认缺失四种情况不得混用。保留旧记录，禁止用 Shell 查找密钥、手工加载 ssh-agent 或重建副本。使用 `rexyn_delivery_start` 的工作台项目与环境编号。默认 `mode=all`，仅明确选了独立阶段才用 install、initialize 或 access。新购计算参数来自发现和已确认的意图，指定云身份，新购第一题用 AskUserQuestion 单选计费方式（按量付费或包年包月），不代选。按量付费用元/小时，包年包月先选期限再用元/月问单台上限，最多两位小数。私有桶按获准范围由适配器处理。已有目标不传 compute，安装编号取自制品源回执的 installationId。不得用来源编号、机器名或地址代替安装编号。
+模板或工作台请求受管交付时，本节优先。先使用 `rexyn_delivery_preflight` 核对版本、镜像、仓库清单与原资源。已有安装、未完成订单、可见性未知和确认缺失四种情况不得混用。保留旧记录，禁止用 Shell 查找密钥、手工加载 ssh-agent 或重建副本。使用 `rexyn_delivery_start` 的工作台项目与环境编号。默认 `mode=all`，仅明确选了独立阶段才用 install、initialize 或 access。受管新购只传本人签署的 requirements_id。计费方式、时长、单价预算、云身份、地域、可用区和 SSH 由桌面采集，勿重复询问或再传计算参数。
 
 同一任务执行云端网络、按量采购、主机信任、仓库配置与受管访问。用 `rexyn_delivery_status` 读取原任务。在 review、running 和 waiting 时继续长轮询，不另发采购命令，不做独立网络变更。确认是外部权限缺口后，限原身份、原范围按下文专用存储或云授权流程操作。补权须用 `rexyn_cloud_grant` 传当前 `delivery_id`、`identity_id` 和厂商，按返回的范围逐条核对。只使用原任务的 `rexyn_delivery_resume`。若控制台要求本人登录或验证但未明确通过，必须暂停。无人回答、超时和拒绝都不允许选择其它通道、另建策略或修改权限绕过。手工隧道与旧服务标签不能作为成功证据。
 
@@ -26,8 +26,8 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 ## 原任务的云执行与控制台交接
 
 - 只使用当前安装包的受管能力。`rexyn_cloud_tools` 自检不代表在线身份有效。工具声明、API 实际权限、桌面登录和预算分别核对。不要用 Bash、系统安装的 CLI、云厂商配置文件或另一个身份替代执行路径。
-- 新购只传已确认的地域、可用区、小时上限和用户指定的约束。系统镜像、网络及子网可交给厂商生成提案，先读回计划。禁止因缺少价格或网络而改走另一条购买路径。工具返回 `check_driver`、`quote_incomplete`、`pendingWrite` 或订单未确认时保留原任务，先读回。
-- 只有当前交付明确出现授权缺口时，调用 `rexyn_cloud_grant` 并提供原任务号和原身份。桌面只接收已批准的站点和辅助控件，先核对当前账号，浏览器在明确未发送且画面有效时才可短暂交给图形通道。提交后的超时先回读，不重复点击。严禁自动输入本人验证码、发送 Cookie、扩大授权或代批费用。只要存在不明结果，停止写入并核对原回执。
+- 新购从原需求回执生成提案。先审网络范围再审批价格。报价过期、工具不可用、操作未核实或订单待对账时只按原任务的下一步执行。
+- 出现受管授权任务时在原会话核对授权范围，等待本人审批或登录，禁止并行提权、代填验证码、读取 Cookie、整表回写或重试原写入。其它授权仅按独立控制台方案办理。
 - 查看凭据、订单或授权只走只读路径。确认策略已生效后仅同步实际授权，再用 `rexyn_delivery_status` 获取最新版本和摘要，在原会话 `rexyn_delivery_resume`。控制台打开不代表授权完成，以原主体 SDK 再次核验为准。历史任务完成但 `liveAccess=false` 时，在原安装上启动独立访问阶段，不购买新机。
 
 
@@ -35,7 +35,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 1. 项目创建之前，先读 `rexyn_workspace_list`、`rexyn_delivery_preflight`、`rexyn_cloud_vendors`。按返回的 `cloudTools` 检查当前应用的交付能力。已有项目用工作台两个编号再做一次预检。不要把只有盘点能力的厂商当成可全自动采购。缺完整性证明时在「账号与设备 → 云账号」核对安装包，不改用 PATH、别的厂商或私有配置。
 2. `follow_job` 只跟踪 `latest.id`，`review_original` 按原任务处理，`reconcile_order`、`review_orphan`、`verify_machine` 和 `verify_installation` 须查清旧记录。已有机器或已有安装不能再传 `compute`。`select_target` 只问一次目标。`plan_new` 时合并询问尚缺的项目、环境、云、地域、可用区和预算，沿用已选模板。确认来源和身份环境相符。
-3. 新购在建项前通过 AskUserQuestion 的「SSH 登录方式」单选卡取得明确决定，和环境、地域、预算一起前置。按预检 sshOptions 提供本机新建密钥对、由所选厂商创建密钥对、本机已有密钥对（仅 localKeys 非空时）、密码（自动生成入保险箱，首登配置受管公钥）。映射到 `compute.ssh_method` 的 `local_new`、`cloud_new`、`local_existing`、`password`。已有密钥传 `local_key_id`，多把时按公钥指纹再选，禁止传私钥、文件路径或密码。不得代选或跳过。新购传 `region`、`compute.zone`。按量付费选 `compute.billing=POSTPAID` 和 `compute.hourly_limit_yuan`（如 0.50 元/小时）。包年包月选 `compute.billing=PREPAID`，仅按 billingOptions 中支持的月份选择 `period_months`，再问 `monthly_limit_yuan`（如 100.00 元/月），展示月均费用、整期应付、到期不自动续费。禁止混传两种限额。用户未指定的 `image_id`、`network`、`subnet`、CIDR 和 `instance_type` 省略。默认按可用库存和配方筛选、同口径比价、推荐独立私网和子网。明确指定的网络或镜像必须原样验证。不要自行决定接受涨价。网络、密钥、角色、存储和访问范围以桌面计划为准。一次 `rexyn_delivery_start` 提交所有阶段，禁止并行调用独立采购、建网和初始化。
+3. 在原会话用 `rexyn_cloud_identities` 核对当前云、环境与绑定。`identity_required` 先核对现有身份，必要时经本人授权用 `rexyn_console_takeover` 接管，验证后继续。`identity_inventory_unavailable` 先恢复原清单，禁止重建。新建项目由 RexynProjectCreate(collect_compute=true) 在落盘前展示结构化需求卡。已建空环境走 rexyn_delivery_intake，收到 waiting 后只传同一 id 等待。计费、期限、预算、SSH 均无默认选择，本机已有密钥仅列出可用公钥指纹。取消或过期停止。确认后引用 requirements_id，禁止提交覆盖字段。
 4. 主机、存储权限和专用私有桶、清单配置和验证、发布与受管访问由 Bridge 连续推进。`rexyn_delivery_status` 接受原任务 id，长轮询期间无需另发聊天。`console.state` 为 `queued/claimed/inspecting` 时只查状态。`reviewed` 仅代表已核对页面。原身份未复验前不能宣布授权成功。`outcome_unknown` 时先核对结果，禁止补点、重建或换入口。`pendingWrite` 等待原身份对账。拒绝后停止。
 5. 交接返回 panel_unavailable 或历史 operator_required 时只提示原会话「打开控制台」，window_inactive 时先切回。仅 login_required 表示已显示登录页。未见页面不得请求确认已验证。只按 `job.state`、`job.facts`、`job.proof` 汇报。比价显示可选、核实、排除及时间、单位。完整交付要求 `complete`、主机与制品源登记、SSH 复验、全部清单和内容验证、只读凭据验证、发布、有效访问租约和本机端口。访问已过期时明确区分历史验证，按需在原安装上选择 `mode=access`。不手建转发、不读取私钥、不代人审核。不把 CLI 准备记录当云端写入凭证。
 
@@ -163,3 +163,15 @@ bash scripts/headlamp-install.sh \
 - 新购必须提供已经确认的顶层 `region` 和 `compute.zone`。拒绝或需要对账时只读任务、原订单、调用方、回执与工具给出的 `job.diagnosis`。不读取产品日志、数据库、程序文件、令牌或私钥，不通过反编译、查二进制或截图代替实际回执。
 - `grant_advice.deniedAction` 是本次需要核实的动作。`remainingCandidates` 只是未完成步骤的待核实候选，不授予任何权限。已记录但仍拒绝时，核查主体与资源条件。按目标角色、地域、资源条件和完整动作集一次展示，通配资源单独标明。无权扩大授权、自动替换动作或扩大资源。只读身份验证不是策略变更。优先通过原登录页完成本人验证，只允许原窗口重新核对，不得循环接管。权限写入后重新核对实际内容和换票。
 - `purchase_declined` 表示云端明确拒绝，不能复用审批或要求为普通购买开通特殊资格。`purchase_unknown` 只读核实受理结果。未见账单不宣称未扣款。用户决定退役后停止交付续跑。只提交一次计划并读回 `canPause`、`canApprove` 与清单。不可批准时说明原因和下一步，不要求在聊天中确认、不切换模式反复提交。审批在侧栏该项目的按钮中进行，完成以退役回执为准。
+
+## 原任务临时授权
+
+受管交付或退役明确缺权时，通过原任务的「临时授权」核对角色和剩余范围，使用受管页面回读。到期时间、通配资源和实际动作由桌面单独批准。模型不得手写策略、代签、重复发起原写入或整表同步临时权限。等待本人登录和操作结果，复验通过后原任务续办。任务结束或过期时核对独占策略撤销回执，未核销前保留原身份和登记。
+
+
+### 以受管任务的下一动作为准
+
+- 预检、交付、退役和权限面板返回 `nextAction`。`actor=desktop` 表示正在执行，使用原任务 `id` 和 `version` 查询，默认等待 18 秒。相同版本不重复发起计划，不开并行工具和替代脚本。`actor=operator` 由本人在受管桌面完成，无须在聊天中重复确认，不能用截图或应答代签。
+- `follow_retirement` 立即转到 `rexyn_retirement_status`，使用退役的 `taskId` 和 `version`。申请回收专用资源后禁止续跑采购。`reconcile_order` 仅用 `rexyn_order_reconcile` 核对原单一次；无新增证据就保留原任务，禁止反复提交续跑。`verify_release` 由用户核准回查，不重复释放。
+- `review_egress` 和 `verify_egress` 只在原桌面核对精确 SSH 来源。禁止代填出口、放宽网段和改其它规则。`review_authority` 按原部署的待办操作，不自行生成同名策略。
+- `terminal=true` 读取回执和保留项。局部回收、申请已提交、权限到期都不能视为全部核销。部署登记和会话保留方式由本人另行选择，保留调试资料。

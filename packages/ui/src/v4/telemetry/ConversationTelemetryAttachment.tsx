@@ -1,3 +1,4 @@
+import { observeDeploymentFact } from "@/rexyn/sessionTiming.js";
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import type { ConversationTelemetryInput } from "@zcode/shared/zcode-protocol-v4";
 import { resolveWorkspaceTelemetryDetail, type IPlatformService } from "@zcode/shared";
@@ -165,9 +166,14 @@ function ensureSupervisorSubscription(
     workspacePath: scope.workspacePath,
     ...(scope.workspaceIdentity ? { workspaceIdentity: scope.workspaceIdentity } : {}),
   });
-  entry.subscription = factEvent((fact: ConversationTelemetryInput) =>
-    entry.supervisor.handleFact(fact),
-  );
+  entry.subscription = factEvent((fact: ConversationTelemetryInput) => {
+    entry.supervisor.handleFact(fact);
+    if (
+      !scope.remoteSessionId &&
+      (!scope.workspaceIdentity || scope.workspaceIdentity === scope.workspacePath)
+    )
+      observeDeploymentFact(scope.workspacePath, fact);
+  });
 }
 
 const ConversationTelemetryAttachmentContext =

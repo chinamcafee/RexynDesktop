@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { bindDeploymentTimes } from "./sessionTiming.js";
 import { bridge, errorText } from "./bridge.js";
 
 export const DEPLOYMENT_REMOVED = "rexyn:deployment-removed";
@@ -18,6 +19,7 @@ export interface DeploymentProject {
   resources?: DeploymentResource[];
   workspaceComputeCount?: number;
   retirementState?:
+    | "partial"
     | "review"
     | "running"
     | "blocked"
@@ -85,6 +87,7 @@ export function useDeploymentProjects(refreshToken?: number) {
       const payload = await bridge<Partial<DeploymentProjectsPayload>>("/api/projects");
       // 旧轮询的回包不能把刚删除的登记放回侧栏。
       if (request !== generation.current) return;
+      bindDeploymentTimes(payload.projects ?? []);
       setProjects(
         (payload.projects ?? []).map((project) => ({
           ...project,

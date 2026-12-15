@@ -57,6 +57,22 @@ try {
  import {RexynWorkbenchPage} from "@/rexyn/workbench/RexynWorkbenchPage";
  import {RexynPurchaseApproval} from "@/rexyn/RexynPurchaseApproval";
  import {ElicitationDialog} from "@/ElicitationDialog";
+ import {RequirementsInbox} from "@/rexyn/delivery/Requirements";
+ import {bindDeploymentTimes,observeDeploymentFact,observeDeploymentQuestions} from "@/rexyn/sessionTiming";
+ window.emitCost=()=>{
+  const first=Date.now()-10000, path="/fixture/home";
+  const captured={kind:"model.request.status",status:"model_request_completed",durationMs:1000,occurredAt:first+1000,sessionId:"sess_demo",querySource:"main_turn",requestId:"private-marker"};
+  observeDeploymentFact(path,captured);
+  observeDeploymentFact(path,{...captured,sessionId:"sess_foreign"});
+  observeDeploymentFact(path,{...captured,querySource:"session_title"});
+  observeDeploymentQuestions(path,"sess_demo",[{interactionId:"input",kind:"userInput",createdAt:first+1300}],first+1300);
+  observeDeploymentQuestions(path,"sess_demo",[],first+3300);
+  observeDeploymentFact(path,{...captured,status:"model_retry_scheduled",occurredAt:first+4000});
+  observeDeploymentFact(path,{...captured,status:"model_request_started",occurredAt:first+5000});
+  bindDeploymentTimes([{id:"source-a",source_workspace_path:path,source_session_id:"sess_demo"}]);
+ };
+ import {focusDelivery} from "@/rexyn/delivery/useDelivery";
+ window.openEgress=()=>{window.scenario="blocked";window.egressMode=true;window.showPanel();focusDelivery("job-1")};
  import {RexynDeliveryInbox} from "@/rexyn/delivery/RexynDeliveryInbox";
  import {REXYN_KKREPO_DEPLOY_VIBE_PROMPT} from "@/rexyn/creationPrompt";
  const root=createRoot(document.getElementById("root"));
@@ -75,12 +91,36 @@ try {
    return {key,phase,evidence:key==="offers"?[{driver:"sdk",action:"ListOffers",result:"ok",count:4,requests:4},{driver:"cli",action:"PrepareOffers",result:"ok",count:4}]:active && state==="blocked"?[{driver:"sdk",action:"control.bind",result:"rejected",requestId:"req-sample",cloudCode:"AccessDenied",permissionAction:"example:Bind",count:1}]:[],state:state==="complete"?"complete":state==="review"?"pending":active?state:pending?"pending":"complete"};
   }));
   const facts={instanceType:"2C4G",eligible:5,excluded:1,compared:4,hourlyCents:31,projectedCents:22630,comparedAt:"2026-12-14T00:20:00Z",verified:state==="complete"?23:state==="blocked"?0:15,total:23,machineId:"vm-example",installationId:"dep-demo",checks:state==="complete"?["docker","helm","raw"]:[],...(state==="complete"?{localPort:18362,entryId:"entry-1",leaseId:"lease-1",serviceId:"service-1",leaseExpiresAt:"2099-01-02T04:00:00Z"}:{})};
+  if(window.egressMode)return {egressEligible:true,job:{id:"job-1",version:4+(window.egress?1:0),digest:"snapshot1",intent,tasks,state:"blocked",current:"purchase",code:window.egress?.state==="submitted"?"ssh_egress_unconfirmed":"ssh_egress_changed",facts:{...facts,egress:window.egress},updatedAt:"2026-12-14T00:24:00Z"}};
   return {canRequestConsole:state==="blocked"&&!assistance&&!window.unknown,proof:{registered:true,sshVerified:true,readerVerified:state==="complete",published:state==="complete",pendingWrite:!!window.unknown,liveAccess:state==="complete"&&!window.expired,drivers:{cli:4,sdk:4,...(assistance?{browser:1,computer:1}:{})},requests:4},job:{console:assistance,id:"job-1",version:4,digest:"snapshot1",intent,tasks,state,current:state==="complete"||state==="review"?"":current,code:state==="blocked"?"storage_grant_authorization":"",facts:state==="review"?{}:facts,updatedAt:"2026-12-14T00:24:00Z"},providerPlan:{resources:{Group:"sg-example",Key:"key-example",Machine:"vm-example"},storage:{managementPolicy:"control-example",workloadPolicy:"read-write-example",managementDocument:"approved control",workloadDocument:"approved objects",trust:"trusted service"}}};
  }
  const reply=(data,status=200)=>({body:JSON.stringify(data),status});
  window.apiCalls=[];
  window.rexyn={request:async q=>{
   window.apiCalls.push(q);
+  if(q.path==="/api/v2/access/workspace/timings"&&q.method==="POST"){window.duration=q.body;return reply({deploymentId:q.body.deploymentId,accepted:q.body.intervals.length})}
+  if(q.path.startsWith("/api/v2/access/workspace/timings?")){
+    const a=new URLSearchParams(q.path.split("?")[1]);
+    if(a.get("deploymentId")!=="source-a"||a.get("projectId")!=="project-a"||a.get("environmentId")!=="env-a")throw Error("wrong time scope");
+    return reply({deploymentId:"source-a",projectId:"project-a",environmentId:"env-a",report:{startMs:100,endMs:300100,totalMs:300000,nonHumanMs:210000,overlapMs:25670,unattributedMs:10000,intervals:165,byKind:{operator:90000,model:40000,cloud:120000,retry:10000,execution:30000},stages:[{step:"network",durationMs:120000},{step:"dialog.model",durationMs:40000},{step:"install",durationMs:30000},{step:"release",durationMs:10000}]}});
+  }
+  if(q.path==="/api/v2/access/workspace/inbox")return reply({items:[]});
+  if(q.path.startsWith("/api/v2/workspace/delivery-preflight"))return reply({action:"plan_new",structuredIntake:false});
+  if(q.path.startsWith("/api/v2/access/workspace/requirements")){
+    if(!window.intake)return reply({state:"idle"});
+    if(q.path.endsWith("decide")){
+      if(q.body.session!=="session-card"||q.body.digest!=="draft-v1"||q.body.version!==1)throw Error("wrong intake");
+      window.intakeChoice=q.body.selection;window.intake=false;
+      return reply({id:"choice-demo",state:q.body.action==="accept"?"accepted":"cancelled"});
+    }
+    const params=new URL(q.path,"https://example.invalid").searchParams;
+    if(params.has("identityId")){
+      const zone=params.has("region")&&params.get("region");
+      return reply({id:"choice-demo",options:[{id:zone?"zone-b":"area-b",label:zone?"可用区 B":"区域 B"}]});
+    }
+    return reply({state:"waiting",version:1,id:"choice-demo",session:"session-card",name:"Package Hub",vendor:"Example Cloud",stage:"dev",digest:"draft-v1",expiresAt:new Date(Date.now()+840000).toISOString(),
+      identities:[{id:"operator",label:"示例身份"}],billing:{hourly:true,periodMonths:[1,3,12]},ssh:{methods:["local_new","cloud_new","local_existing","password"],localKeys:window.useKeys?[{id:"pub_test",algorithm:"rsa",fingerprint:"fixture-fingerprint"}]:[]}});
+  }
   if(q.path==="/api/v2/workspace/ssh-options")return reply({profiles:[{label:"第四云",methods:["local_new","cloud_new",...(window.withKey?["local_existing"]:[]),"password"]}]});
   if(q.path==="/api/cloud/vendors"){
     return reply({vendors:["fourth","read"].map((id,k)=>({
@@ -115,6 +155,12 @@ try {
   if(q.path==="/api/v2/projects")return reply({projects:[{id:scope.projectId,kind:"standard",name:"Package Hub",template:"kkrepo",visibility:"private",createdAt:"2026-12-13T08:00:00Z"}]});
   if(q.path==="/api/v2/projects/project-a")return reply({environments:[{id:scope.environmentId,projectId:scope.projectId,name:"dev",provider:"Example Cloud",region:"example-region"}]});
   if(q.path==="/api/v2/workspace/scopes")return reply({scopes:[{workspace:{...scope,deploymentId:scope.sourceDeploymentId}}]});
+  if(q.path==="/api/v2/access/workspace/deliveries/egress"){
+   if(q.body.action==="preview")window.egress={digest:"sampledigest",state:"review",before:{source:"192.0.2.1/32",port:22,version:"13"},after:"203.0.113.2/32",group:"sg-example",expiresAt:new Date(Date.now()+180000).toISOString(),jobVersion:5};
+   if(q.body.action==="approve"){window.egressApproved=q.body;window.egress.state="submitted"}
+   if(q.body.action==="recheck"){window.egressChecked=q.body;window.scenario="empty";window.egressMode=false;window.egress=null;focusDelivery("");return reply({})}
+   return reply(makeView())
+  }
   if(q.path==="/api/v2/access/workspace/deliveries/decide"){
     window.decisions.push(q.body);
     if(window.stale)return reply({error:{code:"delivery_stale",message:"交付范围已变化",details:"private-marker"}},409);
@@ -141,6 +187,10 @@ try {
  window.showDrivers=()=>{
   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="p-4 min-h-screen bg-background text-foreground"><CloudToolsPanel/></div></ZCodeIntlProvider>);
  };
+ window.showIntake=(keys)=>{
+   window.intake=true;window.useKeys=keys;window.intakeChoice=undefined;
+   root.render(<ZCodeIntlProvider key={"intake-"+keys} initialLocale="zh-CN"><RequirementsInbox session="session-card"/></ZCodeIntlProvider>);
+ };
  window.showInput=(type,key=false)=>{
   window.withKey=key;
   const budget=type==="budget";
@@ -157,9 +207,9 @@ try {
    window.fourthPrompt=buildTakeoverPrompt({id:"fourth",name:"第四云"});
    root.render(<ZCodeIntlProvider initialLocale="zh-CN"><CreateEnvironmentDialog open projectName="Fixture" busy={false} onClose={()=>{}} onConfirm={v=>{window.env=v}} /></ZCodeIntlProvider>);
  };
- window.showFees=(monthly=false)=>{
+ window.showFees=(monthly=false,lifetime=900000)=>{
   const details=[["部署项目","project-example-1234567890abcdef1234567890abcdef"],["环境","dev"],["云身份","example:deploy"],["地域","example-region"],["可用区","zone-a"],["规格","Standard 2C4G"],["镜像","Ubuntu Server LTS"],["计费","按量计费"],["数量","1 台"],["系统盘","50 GB"],["公网带宽","5 Mbps"],["公网地址","true"],["网络","vpc-example"],["子网","subnet-example"],["安全组","[group-example]"],["公钥","[key-example]"],["登录用户","ubuntu"]];
-  window.fees={id:"example-fee",plan_id:"plan-example",vendor_id:"Example Cloud",cost_cents:22630,projection_hours:730,comparison:{eligible:5,compared:4,excluded:1,hourlyLimitCents:100,comparedAt:"2026-12-14T00:20:00Z"},currency:"CNY",expires_at:new Date(Date.now()+900000).toISOString(),details:details.map(([label,value])=>({label,value}))};
+  window.fees={id:"example-fee",plan_id:"plan-example",vendor_id:"Example Cloud",cost_cents:22630,projection_hours:730,comparison:{eligible:5,compared:4,excluded:1,hourlyLimitCents:100,comparedAt:"2026-12-14T00:20:00Z"},currency:"CNY",expires_at:new Date(Date.now()+lifetime).toISOString(),details:details.map(([label,value])=>({label,value}))};
   if(monthly){window.fees={...window.fees,id:"prepaid",cost_cents:11999,projection_hours:undefined,comparison:{...window.fees.comparison,hourlyLimitCents:0,monthlyLimitCents:1000,periodMonths:12},details:[{label:"计费",value:"包年包月"},{label:"时长",value:"12 个月"}]};}
   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><RexynPurchaseApproval key={window.fees.id}/></ZCodeIntlProvider>);
  };
@@ -333,6 +383,15 @@ try {
     await wait("查看受管访问");
     await wait("127.0.0.1:18362");
     await shot("D06-complete");
+    await page.evaluate(()=>window.emitCost());
+    await page.waitForFunction(()=>!!window.duration);
+    const observed=await page.evaluate(()=>window.duration);
+    assert.deepEqual(observed.intervals.map(r=>r.kind),["model","operator","retry"]);
+    assert(!JSON.stringify(observed).includes("private-marker"));
+    await page.getByTestId("deployment-timing").locator("summary").click();
+    await wait("非人工耗时");
+    await wait("3 分 30 秒");
+    await shot("E02-durations");
     await page.evaluate(() => {
       window.expired = true;
     });
@@ -346,6 +405,7 @@ try {
     await page.evaluate(() => (document.documentElement.className = "light theme-zai-light"));
     await page.setViewportSize({ width: 420, height: 800 });
     await shot("D07-narrow");
+    await shot("E02-narrow");
     await button("查看受管访问").click();
     assert.equal(
       await nav.getByRole("button", { name: "访问", exact: true }).getAttribute("aria-pressed"),
@@ -358,6 +418,9 @@ try {
       .click();
     await nav.getByRole("button", { name: "Delivery", exact: true }).click();
     await wait("View managed access");
+    await page.getByTestId("deployment-timing").locator("summary").click();
+    await wait("Time excluding user waits");
+    await shot("E02-en");
     await shot("D08-en");
     await page.evaluate(() => (window.scenario = "error"));
     await page
@@ -439,6 +502,36 @@ try {
     await wait("工具清单不可用");
     await shot("D19-no-tools");
     await page.setViewportSize({width:940,height:720});
+    for(const prepaid of [true,false]){
+     await page.setViewportSize(prepaid?{width:1040,height:900}:{width:389,height:830});
+     await page.evaluate((p)=>window.showIntake(p),prepaid);
+     await wait("确认新购需求");
+     assert.equal(await page.getByRole("textbox").count(),0);
+     assert.equal(await page.getByRole("radio",{checked:true}).count(),0);
+     assert.equal(await page.getByRole("radio").count(),prepaid?6:5);
+     assert(await button("确认需求").isDisabled());
+     await page.getByRole("radio",{name:prepaid?"包年包月":"按量付费"}).click();
+     if(prepaid){
+       assert.equal(await page.getByRole("textbox").count(),0);
+       await page.getByRole("combobox",{name:"购买时长"}).selectOption("12");
+     }
+     await page.getByRole("textbox").fill("0.001");
+     assert(await button("确认需求").isDisabled());
+     await page.getByRole("textbox").fill(prepaid?"20.99":"0.29");
+     await page.getByRole("combobox",{name:"云身份"}).selectOption("operator");
+     await page.getByRole("combobox",{name:"地域"}).selectOption("area-b");
+     await page.getByRole("combobox",{name:"可用区"}).selectOption("zone-b");
+     await page.getByRole("radio",{name:prepaid?"使用本机已有密钥对":"本机新建密钥对"}).click();
+     if(prepaid)await page.getByRole("combobox",{name:"本机公钥指纹"}).selectOption("pub_test");
+     await shot(prepaid?"C01-term":"C01-hour");
+     await button("确认需求").click();
+     await page.waitForFunction(()=>!!window.intakeChoice);
+     const sel=await page.evaluate(()=>window.intakeChoice);
+     assert.deepEqual(sel,{billing:prepaid?"PREPAID":"POSTPAID",periodMonths:prepaid?12:0,limitCents:prepaid?2099:29,region:"area-b",zone:"zone-b",identityId:"operator",localKeyId:prepaid?"pub_test":"",sshMethod:prepaid?"local_existing":"local_new"});
+     await page.getByRole("dialog").waitFor({state:"hidden"});
+    }
+    console.log("signed intake UI hourly + subscription, identity, placement and SSH passed");
+    await page.setViewportSize({width:940,height:720});
     await page.evaluate(()=>window.showInput("billing"));
     await wait("按量付费");await wait("包年包月");await shot("K05-billing");
     await page.evaluate(()=>window.showInput("monthly"));
@@ -450,6 +543,29 @@ try {
     await page.getByText(/月均 9.9992 元/).first().waitFor();
     assert.doesNotMatch(await page.locator("body").innerText(),/小时|按量付费/);
     await shot("K07-term");
+    await page.evaluate(()=>{window.paymentDecision=null;window.showFees(false,1500)});
+    await button("批准并购买").waitFor();
+    await wait("报价已过期，等待重新比价");
+    assert(await button("批准并购买").isDisabled());
+    assert(await button("拒绝").isDisabled());
+    assert.equal(await page.evaluate(()=>window.paymentDecision),null);
+    await shot("C02-expired");
+    await page.evaluate(()=>window.openEgress());
+    await button("核对本机出口").click();
+    await wait("203.0.113.2/32");
+    const commit=button("确认调整并按原授权继续");
+    assert(await commit.isDisabled());
+    await page.getByRole("checkbox",{name:/仅替换本部署/}).check();
+    await commit.evaluate(el=>el.closest("section").scrollIntoView({block:"start"}));
+    await shot("C03-source");
+    await commit.click();
+    await wait("提交结果待核对，不会再次写入");
+    assert.equal(await page.evaluate(()=>window.egressApproved.egressDigest),"sampledigest");
+    assert.equal(await page.evaluate(()=>window.egressApproved.confirm),true);
+    await button("仅核对规则").evaluate(el=>el.closest("section").scrollIntoView({block:"start"}));
+    await shot("C03-readback");
+    await button("仅核对规则").click();
+    await page.waitForFunction(()=>window.egressChecked?.confirm===false);
     await page.evaluate(()=>window.showInput("budget"));
     await wait("0.50 元/小时");
     assert(!(await page.locator("body").innerText()).includes("分/小时"));

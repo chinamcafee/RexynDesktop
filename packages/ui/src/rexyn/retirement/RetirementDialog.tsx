@@ -1,3 +1,6 @@
+import { OrderReconcile } from "./OrderReconcile.js";
+import { DeploymentTiming } from "../DeploymentTiming.js";
+import { AuthorityPanel } from "../AuthorityPanel.js";
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -44,6 +47,9 @@ function PlanLine({ item }: { item: RetirementItem }) {
     "verify_billing",
     "verification_required",
     "purchase_declined",
+    "purchase_not_sent",
+    "dependency_pending",
+    "purchase_unknown",
     "execution_busy",
   ].includes(reason ?? "");
   const detail = ["sessions", "access", "ledger", "billing", "external", "workspace"].includes(kind)
@@ -63,6 +69,19 @@ function PlanLine({ item }: { item: RetirementItem }) {
             </span>
           )}
         </div>
+        {item.refund ? (
+          <div className="mt-1 tabular-nums">
+            <span className="font-medium">
+              {t("refund", {
+                amount: (item.refund.amountMinor / 100).toFixed(2),
+                currency: item.refund.currency,
+              })}
+            </span>
+            <p className="text-foreground-subtle">
+              {t("term", { time: new Date(item.refund.termEnd).toLocaleString() })}
+            </p>
+          </div>
+        ) : null}
         {info && <div className="mt-0.5 break-all text-foreground-subtle">{info}</div>}
         {human && <div className="mt-0.5 text-foreground-subtle">{t("reason." + reason)}</div>}
       </div>
@@ -121,22 +140,42 @@ function PlanItems({ plan, confirming }: { plan: RetirementPlan; confirming: boo
   );
 }
 
-type Props = { project: DeploymentProject; close: () => void; remove: () => void };
-export function RetirementDialog({ project, close, remove }: Props) {
+type Props = {
+  finish?: () => void;
+  project: DeploymentProject;
+  close: () => void;
+  remove: () => void;
+};
+export function RetirementDialog({ project, close, remove, finish }: Props) {
   const t = useRetirementText();
   const { busy, failure, plan, run } = useRetirement(project);
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
   const [checked, setChecked] = useState(false);
   const [expired, setExpired] = useState(false);
+  const [verified, setVerified] = useState(false);
+  useEffect(() => {
+    setConfirming(false);
+    setChecked(false);
+    setTyped("");
+    setVerified(false);
+  }, [plan?.id, plan?.digest, plan?.version, project.id]);
+  const grantGate = plan?.code === "permission_required" && !!plan.permissionActions?.length;
+  const showGrant =
+    grantGate ||
+    plan?.blockers.includes("permission_required") ||
+    plan?.code?.startsWith("authority_");
   const review = plan?.state === "review";
   const resume = plan?.state === "blocked";
   const running = plan?.state === "running";
   const released = plan?.state === "complete";
   const conflicts = plan?.blockers ?? [];
+  const hasRefund = plan?.actions.some((a) => a.refund && a.effect === "release");
   const canDecide =
     !!plan &&
+    !plan.reprice &&
     conflicts.length === 0 &&
+    (!grantGate || verified) &&
     ((review && plan.canApprove !== false && !expired) || resume);
   const canPause = review && plan?.canPause === true && !expired && !plan.cloudWrite;
   const challenge = confirming && canDecide;
@@ -151,6 +190,7 @@ export function RetirementDialog({ project, close, remove }: Props) {
     const remaining = Date.parse(plan.expiresAt) - Date.now();
     setExpired(remaining <= 0);
     if (remaining <= 0) return;
+    if (remaining > 2147483647) return;
     const timer = window.setTimeout(() => setExpired(true), remaining);
     return () => window.clearTimeout(timer);
   }, [plan]);
@@ -161,6 +201,13 @@ export function RetirementDialog({ project, close, remove }: Props) {
   };
   const decide = () => {
     if (!plan || !challenge || typed !== project.name || (plan.cloudWrite && !checked)) return;
+    if (review && !(Date.now() < Date.parse(plan.expiresAt))) {
+      setExpired(true);
+      setChecked(false);
+      setTyped("");
+      setConfirming(false);
+      return;
+    }
     setConfirming(false);
     void run({
       type: "decide",
@@ -172,7 +219,10 @@ export function RetirementDialog({ project, close, remove }: Props) {
   };
   const status = plan?.state;
   const label = plan?.canRemove ? t("ready") : status ? t(status) : "";
-  const notices = [...conflicts, ...(plan?.code ? [plan.code] : [])];
+  const notices = [
+    ...conflicts,
+    ...(plan?.code && plan.code !== "batch_complete" ? [plan.code] : []),
+  ];
   return (
     <Dialog
       open
@@ -292,6 +342,47 @@ export function RetirementDialog({ project, close, remove }: Props) {
                   </p>
                 )}
                 {released && <p>{t("completeHint")}</p>}
+                {plan.batch ? (
+                  <div className="rounded-lg bg-warning-surface p-2 text-ui-sm text-warning-surface-foreground">
+                    <p>{t("batchHint")}</p>
+                    <code className="break-all">{plan.batch.reasons.join(" · ")}</code>
+                  </div>
+                ) : null}
+                {plan.history?.length ? (
+                  <details>
+                    <summary className="cursor-pointer">
+                      {t("prev", { count: plan.history.length })}
+                    </summary>
+                    {plan.history.map((h) => (
+                      <div
+                        className="mt-1 break-all text-ui-caption text-foreground-subtle"
+                        key={h.id}
+                      >
+                        {h.id} · {h.completed} · {h.digest}
+                      </div>
+                    ))}
+                  </details>
+                ) : null}
+                {conflicts.some((k) =>
+                  ["order_pending", "order_conflict", "purchase_unknown"].includes(k),
+                ) ? (
+                  <OrderReconcile key={plan.id} origin={plan} />
+                ) : null}
+                {review &&
+                !challenge &&
+                plan.mode === "destroy" &&
+                !plan.batch &&
+                conflicts.length > 0 &&
+                !canPause ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={active}
+                    onClick={() => void run({ type: "plan", mode: "destroy", batch: true })}
+                  >
+                    {t("batchChoice")}
+                  </Button>
+                ) : null}
                 {!plan.cloudWrite && review && (
                   <p className="text-foreground-subtle">{t("safe")}</p>
                 )}
@@ -321,8 +412,30 @@ export function RetirementDialog({ project, close, remove }: Props) {
                   </div>
                 ))}
               </div>
+              {showGrant ? (
+                <div hidden={challenge}>
+                  <AuthorityPanel
+                    trigger="retirement"
+                    origin={plan}
+                    onGate={setVerified}
+                    onOpen={close}
+                  />
+                </div>
+              ) : null}
+              {hasRefund ? (
+                <p className="rounded-lg border border-border bg-surface p-2 text-ui-sm">
+                  {t("refundTerms")}
+                </p>
+              ) : null}
               {challenge && <p>{t("impact")}</p>}
               <PlanItems plan={plan} confirming={challenge} />
+              {!challenge ? (
+                <DeploymentTiming
+                  projectId={plan.projectId}
+                  environmentId={plan.environmentId}
+                  deploymentId={plan.deploymentId}
+                />
+              ) : null}
               {plan.actions.some((a) => a.kind === "billing" || a.kind === "compute") && (
                 <p className="break-words text-foreground-subtle">{t("billing")}</p>
               )}
@@ -447,11 +560,37 @@ export function RetirementDialog({ project, close, remove }: Props) {
                     {t("destroy")}
                   </Button>
                 )}
+              {plan?.state === "partial" ? (
+                <Button
+                  disabled={active}
+                  onClick={() => void run({ type: "plan", mode: "destroy" })}
+                >
+                  {t("batchNext")}
+                </Button>
+              ) : null}
+              {!challenge && plan && (plan.reprice || (review && hasRefund && plan.canApprove)) ? (
+                <Button
+                  variant="outline"
+                  disabled={active}
+                  onClick={() => void run({ type: "plan", mode: plan.mode, batch: !!plan.batch })}
+                >
+                  {t("reprice")}
+                </Button>
+              ) : null}
               {canDecide && (
                 <Button disabled={active} onClick={choose}>
                   {t(resume ? "resume" : "next")}
                 </Button>
               )}
+              {released &&
+              plan?.canRemove &&
+              finish &&
+              project.source_session_id &&
+              project.source_workspace_path ? (
+                <Button disabled={active} variant="outline" onClick={finish}>
+                  {t("finish.title")}
+                </Button>
+              ) : null}
               {released && plan?.canRemove && (
                 <Button disabled={active} onClick={remove}>
                   {t("delete")}

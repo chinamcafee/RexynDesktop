@@ -41,12 +41,15 @@ export type RetirementItem = {
   identityId?: string;
   vendor?: string;
   parent?: string;
+  refund?: { currency: string; amountMinor: number; termEnd: string };
 };
 export type RetirementPlan = Scope & {
   id: string;
   digest: string;
   version: number;
-  state: "review" | "running" | "blocked" | "complete" | "rejected";
+  state: "review" | "running" | "blocked" | "complete" | "partial" | "rejected";
+  batch?: { reasons: string[] } | null;
+  history?: { id: string; digest: string; completed: number; updatedAt: string }[];
   completed: number;
   mode: RetirementMode;
   actions: RetirementItem[];
@@ -57,6 +60,7 @@ export type RetirementPlan = Scope & {
   canRemove: boolean;
   canApprove?: boolean;
   canPause?: boolean;
+  reprice?: boolean;
   expiresAt: string;
 };
 const base = "/api/v2/access/workspace/";
@@ -64,7 +68,7 @@ const endpoint = base + "retirements";
 type RequestKind = "load" | "planning" | "saving";
 type Command =
   | { type: "load"; poll?: boolean }
-  | { type: "plan"; mode: RetirementMode }
+  | { type: "plan"; mode: RetirementMode; batch?: boolean }
   | {
       type: "decide";
       plan: RetirementPlan;
@@ -84,13 +88,22 @@ function validPlan(row: RetirementPlan, scope: Scope) {
     !!row.digest &&
     Number.isSafeInteger(row.version) &&
     row.version > 0 &&
-    ["review", "running", "blocked", "complete", "rejected"].includes(row.state) &&
+    ["review", "running", "blocked", "complete", "partial", "rejected"].includes(row.state) &&
     ["reconcile", "destroy"].includes(row.mode) &&
     typeof row.code === "string" &&
     Number.isFinite(Date.parse(row.expiresAt)) &&
     typeof row.cloudWrite === "boolean" &&
     (row.canApprove === undefined || typeof row.canApprove === "boolean") &&
     (row.canPause === undefined || typeof row.canPause === "boolean") &&
+    (!row.batch ||
+      (Array.isArray(row.batch.reasons) &&
+        row.batch.reasons.every((x) => typeof x === "string") &&
+        row.mode === "destroy" &&
+        !row.canRemove)) &&
+    (row.state !== "partial" || !!row.batch) &&
+    (row.history === undefined ||
+      (Array.isArray(row.history) &&
+        row.history.every((x) => typeof x?.id === "string" && typeof x?.digest === "string"))) &&
     Array.isArray(row.blockers) &&
     row.blockers.every((v) => typeof v === "string") &&
     (row.permissionActions === undefined ||
@@ -107,6 +120,12 @@ function validPlan(row: RetirementPlan, scope: Scope) {
         typeof item.id === "string" &&
         !!item.id &&
         effects.includes(item.effect) &&
+        (!item.refund ||
+          (item.kind === "compute" &&
+            Number.isSafeInteger(item.refund.amountMinor) &&
+            item.refund.amountMinor >= 0 &&
+            /^[A-Z]{3}$/.test(item.refund.currency) &&
+            Number.isFinite(Date.parse(item.refund.termEnd)))) &&
         ["pending", "submitted", "done"].includes(item.state) &&
         [item.vendor, item.region, item.identityId, item.parent, item.reason].every(
           (v) => v === undefined || typeof v === "string",
@@ -171,7 +190,11 @@ export function useRetirement(project: DeploymentProject) {
             endpoint + "?" + new URLSearchParams(scope),
           );
         } else if (command.type === "plan") {
-          result = await bridge<RetirementPlan>(endpoint, "POST", { ...scope, mode: command.mode });
+          result = await bridge<RetirementPlan>(endpoint, "POST", {
+            ...scope,
+            mode: command.mode,
+            ...(command.batch ? { batch: true } : {}),
+          });
         } else {
           const p = command.plan;
           if (
@@ -276,6 +299,15 @@ export function retirementHelp(code: string) {
     case "order_pending":
     case "installation_busy":
       return "order";
+    case "refund_review":
+    case "refund_changed":
+    case "refund_unavailable":
+    case "not_returnable":
+      return "refund";
+    case "authority_attention":
+    case "authority_storage":
+    case "authority_cleanup":
+      return "authority";
     case "billing_scope":
     case "stop_required":
     case "protected_assets":
