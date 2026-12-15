@@ -3,13 +3,21 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { type RexynBridgeSupervisor, resolveBridgeDataDir, resolveBridgeOrigin } from "./rexynBridgeSupervisor.js";
+import {
+  type RexynBridgeSupervisor,
+  resolveBridgeDataDir,
+  resolveBridgeOrigin,
+} from "./rexynBridgeSupervisor.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { mainProcessOnly } from "./consoleWorkflows.js";
 import type { RexynConsoleOpenPayload } from "./rexynConsoleExecutor.js";
-import { readPrepackagedSkillsStatus, restorePrepackagedSkills, type PrepackagedSkillsResult } from "./prepackagedSkills.js";
+import {
+  readPrepackagedSkillsStatus,
+  restorePrepackagedSkills,
+  type PrepackagedSkillsResult,
+} from "./prepackagedSkills.js";
 
 const CONSOLE_CHANNEL = "rexyn:console:request";
 const OPEN_OPS_CHANNEL = "rexyn:open-ops";
@@ -84,7 +92,12 @@ export function registerRexynBridgeIpc(
     }
     if (route === "/api/v2/access/workspace/worker") {
       const parent = BrowserWindow.fromWebContents(event.sender);
-      if (!parent || request.method !== "POST" || request.path !== route || Object.keys(request.body ?? {}).length) {
+      if (
+        !parent ||
+        request.method !== "POST" ||
+        request.path !== route ||
+        Object.keys(request.body ?? {}).length
+      ) {
         return { status: 403, body: "" };
       }
       const choice = await dialog.showOpenDialog(parent, {
@@ -92,9 +105,17 @@ export function registerRexynBridgeIpc(
         filters: [{ name: "客户端配置", extensions: ["json"] }],
         properties: ["openFile", "dontAddToRecent"],
       });
-      if (choice.canceled || !choice.filePaths[0] || parent.isDestroyed() ||
-        event.sender.isDestroyed() || !trusted(event.sender.id, event.sender.getURL())) {
-        return { status: 409, body: JSON.stringify({ error: { code: "cancelled", message: "未登记执行器" } }) };
+      if (
+        choice.canceled ||
+        !choice.filePaths[0] ||
+        parent.isDestroyed() ||
+        event.sender.isDestroyed() ||
+        !trusted(event.sender.id, event.sender.getURL())
+      ) {
+        return {
+          status: 409,
+          body: JSON.stringify({ error: { code: "cancelled", message: "未登记执行器" } }),
+        };
       }
       request.body = { profilePath: choice.filePaths[0] };
     }
@@ -125,7 +146,8 @@ export function registerRexynBridgeIpc(
       const wire = request.method !== "GET" ? JSON.stringify(request.body ?? {}) : undefined;
       if (access) {
         const proof = supervisor.sign(request.method, request.path, wire);
-        if (!proof) return { status: 403, body: JSON.stringify({ error: { code: "desktop_required" } }) };
+        if (!proof)
+          return { status: 403, body: JSON.stringify({ error: { code: "desktop_required" } }) };
         headers["X-Rexyn-Access"] = proof;
       }
       const response = await net.fetch(url, {
@@ -141,16 +163,21 @@ export function registerRexynBridgeIpc(
       }
       if (access && request.path === "/api/v2/access/capabilities" && response.ok) {
         const runtime = await availableClients();
-        return { status: 200, body: JSON.stringify({ ...JSON.parse(body), desktopClients: runtime }) };
+        return {
+          status: 200,
+          body: JSON.stringify({ ...JSON.parse(body), desktopClients: runtime }),
+        };
       }
       if (
         access &&
         response.ok &&
-        (decodeURIComponent(request.path.split("?")[0] ?? "").endsWith("/launch") || body.includes('"browserProof"'))
+        (decodeURIComponent(request.path.split("?")[0] ?? "").endsWith("/launch") ||
+          body.includes('"browserProof"'))
       ) {
         try {
           const receipt = JSON.parse(body);
-          if (!request.path.endsWith("/bindings/" + receipt.bindingId + "/launch")) throw Error("invalid_launch");
+          if (!request.path.endsWith("/bindings/" + receipt.bindingId + "/launch"))
+            throw Error("invalid_launch");
           const bindingPath = request.path.slice(0, -7);
           const verify = async () => {
             const signed = supervisor.sign("GET", bindingPath);
@@ -180,7 +207,11 @@ export function registerRexynBridgeIpc(
             const res = await net.fetch(origin + uri, {
               redirect: "error",
               method: "POST",
-              headers: { Authorization: "Bearer " + token, "X-Rexyn-Access": signed, "Content-Type": "application/json" },
+              headers: {
+                Authorization: "Bearer " + token,
+                "X-Rexyn-Access": signed,
+                "Content-Type": "application/json",
+              },
               body: payload,
               signal: AbortSignal.timeout(2500),
             });
@@ -191,7 +222,9 @@ export function registerRexynBridgeIpc(
         } catch {
           return {
             status: 409,
-            body: JSON.stringify({ error: { code: "launch_failed", nextStep: "检查受控客户端是否可用，或使用只读检查" } }),
+            body: JSON.stringify({
+              error: { code: "launch_failed", nextStep: "检查受控客户端是否可用，或使用只读检查" },
+            }),
           };
         }
       }
@@ -209,16 +242,31 @@ function parseConsoleRequest(raw: unknown): ConsoleRequest | { error: string } {
   const input = raw as Record<string, unknown>;
   const path = typeof input["path"] === "string" ? input["path"] : "";
   const method =
-    input["method"] === "POST" || input["method"] === "PUT" || input["method"] === "PATCH" || input["method"] === "DELETE"
+    input["method"] === "POST" ||
+    input["method"] === "PUT" ||
+    input["method"] === "PATCH" ||
+    input["method"] === "DELETE"
       ? input["method"]
       : "GET";
-  if (!path.startsWith("/") || path.startsWith("//") || path.includes("..") || path.includes("\\")) {
+  if (
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    path.includes("..") ||
+    path.includes("\\")
+  ) {
     return { error: "invalid Bridge path" };
   }
   // `/local/` covers the device-local surface: project vault, server session,
   // knowledge proxy and cross-device handoff. All of it is token-guarded on the
   // Bridge side; this list is about blast radius, not authentication.
-  if (!(path === "/healthz" || path.startsWith("/api/") || path.startsWith("/v1/") || path.startsWith("/local/"))) {
+  if (
+    !(
+      path === "/healthz" ||
+      path.startsWith("/api/") ||
+      path.startsWith("/v1/") ||
+      path.startsWith("/local/")
+    )
+  ) {
     return { error: "Bridge path is not allowed" };
   }
   return { path, method, body: input["body"] };
@@ -260,7 +308,9 @@ function isMainWindowURL(raw: string, rendererFile: string, devServer?: string):
     return (
       (url.protocol === "http:" || url.protocol === "https:") &&
       ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) &&
-      !url.username && !url.password && url.href === expected.href
+      !url.username &&
+      !url.password &&
+      url.href === expected.href
     );
   } catch {
     return false;
@@ -273,8 +323,13 @@ function isMainWindowURL(raw: string, rendererFile: string, devServer?: string):
  * 安装器本身在启动时跑过一次；这里只提供两个动作：查状态（有哪些被移除）、
  * 恢复（清空移除记录后重装）。渲染层拿不到文件系统，也不该知道路径。
  */
-export function registerPrepackagedSkillsIpc(paths: { packRoot: string | null; statePath: string }): void {
-  ipcMain.handle("rexyn:prepackaged-skills:status", () => readPrepackagedSkillsStatus(paths.statePath));
+export function registerPrepackagedSkillsIpc(paths: {
+  packRoot: string | null;
+  statePath: string;
+}): void {
+  ipcMain.handle("rexyn:prepackaged-skills:status", () =>
+    readPrepackagedSkillsStatus(paths.statePath),
+  );
   ipcMain.handle(
     "rexyn:prepackaged-skills:restore",
     async (): Promise<{ result: PrepackagedSkillsResult; removed: string[] }> => {
@@ -355,15 +410,25 @@ let debugLogIpcRegistered = false;
  * 渲染层拿不到文件系统，只把"已经排好版的一段 Markdown + 结构化条目"交过来；
  * 开关判断、目录创建、去重与落盘都在主进程做。
  */
-export function registerRexynDebugLogIpc(options: { rexynRoot: string; settingsFile: string }): void {
+export function registerRexynDebugLogIpc(options: {
+  rexynRoot: string;
+  settingsFile: string;
+}): void {
   if (debugLogIpcRegistered) return;
   debugLogIpcRegistered = true;
-  ipcMain.handle("rexyn:debug-log:append", async (_event, payload: unknown) => {
+  ipcMain.handle("rexyn:debug-log:append", async (event, payload: unknown) => {
+    if (
+      event.senderFrame !== event.sender.mainFrame ||
+      event.sender.session !== session.defaultSession ||
+      !registeredWindow?.(event.sender.id, event.sender.getURL())
+    )
+      return { ok: false, reason: "untrusted" };
+
     try {
       const { appendRendererDebugEntries } = await import("./desktopSessionDebugLog.js");
       return await appendRendererDebugEntries(options, (payload ?? {}) as Record<string, unknown>);
-    } catch (error) {
-      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    } catch {
+      return { ok: false, reason: "journal_unavailable" };
     }
   });
 }
@@ -412,7 +477,8 @@ async function launchAccessClient(
     !(Date.parse(input.expiresAt) > Date.now())
   )
     throw Error("invalid lease");
-  if (!(await availableClients()).includes(input.kind) || !(await verify())) throw Error("unavailable");
+  if (!(await availableClients()).includes(input.kind) || !(await verify()))
+    throw Error("unavailable");
   const endpoint = "http://127.0.0.1:" + input.port;
   if (input.kind === "browser") {
     const proof = input.browserProof;
@@ -433,7 +499,11 @@ async function launchAccessClient(
     const allowed = (url: string) => {
       try {
         const u = new URL(url);
-        return !u.username && !u.password && (u.origin === endpoint || u.origin === endpoint.replace("http:", "ws:"));
+        return (
+          !u.username &&
+          !u.password &&
+          (u.origin === endpoint || u.origin === endpoint.replace("http:", "ws:"))
+        );
       } catch {
         return false;
       }
@@ -446,7 +516,9 @@ async function launchAccessClient(
     isolated.on("will-download", (event) => event.preventDefault());
     isolated.setPermissionRequestHandler((_, __, callback) => callback(false));
     isolated.setPermissionCheckHandler(() => false);
-    isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !allowed(details.url) }));
+    isolated.webRequest.onBeforeRequest((details, callback) =>
+      callback({ cancel: !allowed(details.url) }),
+    );
     isolated.webRequest.onBeforeSendHeaders((details, callback) => {
       if (!allowed(details.url) || Date.now() >= Date.parse(input.expiresAt)) {
         callback({ cancel: true });
@@ -510,7 +582,12 @@ async function launchAccessClient(
     return;
   }
   if (input.protocol !== "kubernetes") throw Error("unsupported");
-  const config = path.resolve(resolveBridgeDataDir(), "access", "clients", input.bindingId + ".yaml");
+  const config = path.resolve(
+    resolveBridgeDataDir(),
+    "access",
+    "clients",
+    input.bindingId + ".yaml",
+  );
   const info = await fs.promises.lstat(config);
   if (
     !info.isFile() ||
@@ -522,16 +599,27 @@ async function launchAccessClient(
   )
     throw Error("invalid material");
   if (input.kind === "ide") {
-    await open("/usr/bin/open", ["-na", macApps.ide, "--env", "KUBECONFIG=" + config, "--args", "--new-window"]);
+    await open("/usr/bin/open", [
+      "-na",
+      macApps.ide,
+      "--env",
+      "KUBECONFIG=" + config,
+      "--args",
+      "--new-window",
+    ]);
     return;
   }
   if (input.kind !== "terminal") throw Error("unsupported");
   const cmd = config + "." + randomUUID() + ".command";
   const safe = "'" + config.replaceAll("'", "'\\''") + "'";
-  await fs.promises.writeFile(cmd, "#!/bin/sh\nexport KUBECONFIG=" + safe + "\nexec /bin/zsh -f\n", {
-    mode: 0o700,
-    flag: "wx",
-  });
+  await fs.promises.writeFile(
+    cmd,
+    "#!/bin/sh\nexport KUBECONFIG=" + safe + "\nexec /bin/zsh -f\n",
+    {
+      mode: 0o700,
+      flag: "wx",
+    },
+  );
   try {
     await open("/usr/bin/open", ["-a", macApps.terminal, cmd]);
   } finally {

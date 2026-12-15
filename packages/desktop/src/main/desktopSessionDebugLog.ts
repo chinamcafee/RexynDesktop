@@ -14,7 +14,10 @@
  * 关闭时不读不写，连轮询都会停。
  */
 import { createReadStream } from "node:fs";
-import { appendFile, copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { debugJournal, oldKey } from "./rexyn-debug-journal/index.js";
+import type { JournalAsset, JournalEntry } from "./rexyn-debug-journal/contract.js";
+import { readFile, readdir, lstat, open } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import keyFormats from "./rexyn-cloud-adapters/key-formats.json" with { type: "json" };
@@ -37,6 +40,8 @@ export interface SessionDebugLogOptions {
 
 interface FileCursor {
   offset: number;
+  ino?: number;
+  anchor?: string;
 }
 
 interface LogState {
@@ -62,6 +67,7 @@ export class SessionDebugLog {
   /** 启动时刻：只镜像此后仍活跃的会话，避免把几个月的历史一次性搬进 80MB。 */
   private readonly startedAtMs = Date.now();
   private stateLoaded = false;
+  private lastCursor = "";
 
   constructor(options: SessionDebugLogOptions) {
     this.options = options;
@@ -74,7 +80,6 @@ export class SessionDebugLog {
   async start(): Promise<void> {
     if (this.running) return;
     this.running = true;
-    await this.loadState();
     this.schedule(0);
     this.options.logger?.info("[debug-log] 已启动", this.root);
   }
@@ -109,9 +114,10 @@ export class SessionDebugLog {
   private async tick(): Promise<void> {
     if (!(await this.enabled())) return;
     try {
+      if (!this.stateLoaded) await this.loadState();
       await this.flushAll();
-    } catch (error) {
-      this.options.logger?.warn("[debug-log] 轮询失败（下轮继续）", error);
+    } catch {
+      this.options.logger?.warn("[debug-log] 轮询失败（下轮继续）");
     }
   }
 
@@ -127,11 +133,19 @@ export class SessionDebugLog {
         if (!agent.isDirectory() || !agent.name.startsWith("agent_")) continue;
         const transcript = join(sessionDir, agent.name, "transcript.jsonl");
         if (!existsSync(transcript)) continue;
-        await this.flushFile(session.name, transcript);
+        try {
+          await this.flushFile(session.name, transcript);
+        } catch {
+          this.options.logger?.warn("[debug-log] 单个会话未完成，保留原游标");
+        }
       }
     }
     if (!this.stateLoaded) return;
-    await writeFile(this.statePath(), JSON.stringify(this.state, null, 2), { mode: 0o600 });
+    const current = JSON.stringify(this.state);
+    if (this.lastCursor !== current) {
+      await debugJournal.saveCursor(this.root, current);
+      this.lastCursor = current;
+    }
   }
 
   private statePath(): string {
@@ -140,57 +154,101 @@ export class SessionDebugLog {
 
   private async loadState(): Promise<void> {
     try {
+      if (!(await lstat(this.root)).isDirectory() || !(await lstat(this.statePath())).isFile())
+        throw new Error("unsafe debug cursor");
       const raw = await readFile(this.statePath(), "utf8");
       this.state = JSON.parse(raw) as LogState;
       if (!this.state.files) this.state.files = {};
     } catch {
       this.state = { files: {} };
     }
+    if ((await debugJournal.recover(this.root)) > 0)
+      this.options.logger?.warn("[debug-log] 上轮存在未解决的追加冲突，保留写前记录");
     this.stateLoaded = true;
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
   }
 
   private async flushFile(sessionName: string, transcriptPath: string): Promise<void> {
-    const info = await stat(transcriptPath);
-    const known = this.state.files[transcriptPath]?.offset ?? 0;
-    // 历史上从未跟踪、且最后一次写入早于本次启动：属于旧会话，跳过。
-    // 需要回填时删掉对应目录并重启应用即可（显式动作，不要默认搬全量）。
-    if (known === 0 && info.mtimeMs < this.startedAtMs - 60_000) return;
-    // 文件被截断/轮转：从头重读，宁可重复也不要漏掉最新事实。
-    const start = info.size < known ? 0 : known;
+    const info = await lstat(transcriptPath);
+    if (!info.isFile() || info.nlink !== 1) return;
+    const cursor = this.state.files[transcriptPath];
+    const known = cursor?.offset ?? 0;
+    if (known === 0 && info.mtimeMs < this.startedAtMs - 60000) return;
+    const anchor = async (end: number) =>
+      sha(await readRange(transcriptPath, Math.max(0, end - 256), end));
+    // 轮转后路径相同、文件甚至更长。以原偏移之前的内容核对真实起点。
+    const start =
+      known > 0 &&
+      known <= info.size &&
+      (!cursor?.ino || cursor.ino === info.ino) &&
+      (!cursor?.anchor || (await anchor(known)) === cursor.anchor)
+        ? known
+        : 0;
     if (info.size === start) return;
-
-    const delta = await readRange(transcriptPath, start, Math.min(info.size, start + MAX_READ_BYTES));
-    const lines = delta.split("\n");
-    // 最后一行可能不完整：把游标停在它之前，下轮重读。
-    const tail: string[] = [];
-    if (!delta.endsWith("\n")) {
-      tail.push(lines.pop() ?? "");
+    let end = Math.min(info.size, start + MAX_READ_BYTES);
+    let delta = await readRange(transcriptPath, start, end);
+    while (!delta.includes("\n") && end < info.size && end - start < 32 * 1024 * 1024) {
+      end = Math.min(info.size, end + MAX_READ_BYTES);
+      delta = await readRange(transcriptPath, start, end);
     }
-
-    const sessionId = sessionName;
-    const agentName = basename(dirname(transcriptPath));
-    const sessionRoot = join(this.root, sessionId);
-    await mkdir(sessionRoot, { recursive: true, mode: 0o700 });
-
-    let markdown = "";
-    for (const line of lines) {
-      const trimmed = safeEventLine(line.trim());
-      if (!trimmed) continue;
-      await appendFile(join(sessionRoot, "events.jsonl"), `${trimmed}\n`, { mode: 0o600 });
-      const rendered = await this.renderLine(sessionId, agentName, trimmed, sessionRoot);
-      if (rendered) markdown += rendered;
-    }
-    if (markdown) {
-      if (!existsSync(join(sessionRoot, "transcript.md"))) {
-        await appendFile(join(sessionRoot, "transcript.md"), this.header(sessionId), { mode: 0o600 });
+    const complete = delta.slice(0, delta.lastIndexOf("\n") + 1);
+    if (!complete) {
+      // 单行超过解析窗口时仍定位下一条完整记录；不把正文或截断片段写入日志。
+      if (end < info.size) {
+        let skipped = end;
+        const input = createReadStream(transcriptPath, { start: end, end: info.size - 1 });
+        for await (const bytes of input) {
+          const buf = bytes as Buffer;
+          const at = buf.indexOf(10);
+          if (at < 0) {
+            skipped += buf.length;
+            continue;
+          }
+          const cursor = skipped + at + 1;
+          const key = sha(
+            JSON.stringify([
+              "oversize",
+              basename(dirname(transcriptPath)),
+              start,
+              cursor,
+              sha(delta),
+            ]),
+          );
+          await debugJournal.append(this.root, sessionName, this.header(sessionName), [
+            {
+              key,
+              line: JSON.stringify({ type: "oversize_event", bytes: cursor - start }),
+              markdown: "\n（单行过大，只记录长度）\n",
+            },
+          ]);
+          this.state.files[transcriptPath] = {
+            offset: cursor,
+            ino: info.ino,
+            anchor: await anchor(cursor),
+          };
+          break;
+        }
       }
-      await appendFile(join(sessionRoot, "transcript.md"), markdown, { mode: 0o600 });
+      return;
     }
-
-    // 重新读完整行后再推进游标：比按行长度累加可靠。
-    const consumed = delta.length - (tail.length > 0 ? (tail[0]?.length ?? 0) : 0);
-    this.state.files[transcriptPath] = { offset: start + Buffer.byteLength(delta.slice(0, consumed), "utf8") };
+    const agent = basename(dirname(transcriptPath));
+    let offset = start;
+    const rows: JournalEntry[] = [];
+    for (const raw of complete.split("\n").slice(0, -1)) {
+      const line = safeEventLine(raw.trim());
+      if (line) {
+        const event = JSON.parse(line) as { id?: unknown; sequenceNumber?: number };
+        const key = sha(
+          JSON.stringify(["cli", agent, event?.id ?? event?.sequenceNumber ?? offset, line]),
+        );
+        const assets: JournalAsset[] = [];
+        rows.push({ line, key, markdown: await this.renderLine(agent, line, assets), assets });
+      }
+      offset += Buffer.byteLength(raw) + 1;
+    }
+    const digest = await anchor(offset);
+    if (rows.length)
+      await debugJournal.append(this.root, sessionName, this.header(sessionName), rows);
+    this.state.files[transcriptPath] = { offset, ino: info.ino, anchor: digest };
   }
 
   private header(sessionId: string): string {
@@ -203,17 +261,24 @@ export class SessionDebugLog {
     ].join("\n");
   }
 
-  private async renderLine(sessionId: string, agentName: string, line: string, sessionRoot: string): Promise<string> {
+  private async renderLine(
+    agentName: string,
+    line: string,
+    assets: JournalAsset[],
+  ): Promise<string> {
     let event: { type?: string; timestamp?: string; payload?: Record<string, unknown> };
     try {
       event = JSON.parse(line) as typeof event;
+      if (!event || typeof event !== "object") return "";
     } catch {
       return `> 无法解析的事件行（保留在 events.jsonl）\n\n`;
     }
     const type = event.type ?? "";
     if (!MARKDOWN_TYPES.has(type)) return "";
 
-    const at = event.timestamp ? new Date(event.timestamp).toLocaleString("zh-CN", { hour12: false }) : "";
+    const at = event.timestamp
+      ? new Date(event.timestamp).toLocaleString("zh-CN", { hour12: false })
+      : "";
     const heading = TYPE_HEADINGS[type] ?? type;
     const agentTag = agentName.startsWith("agent_") ? `agent=${agentName.slice(-6)}` : agentName;
     const payload = event.payload ?? {};
@@ -235,11 +300,36 @@ export class SessionDebugLog {
         out.push(`**${name || "unknown"}**`);
         const input = payload["input"];
         if (input !== undefined) out.push(this.codeBlock(summarize(input)));
-        await this.captureImages(sessionRoot, input);
+        for (const path of collectImagePaths(input).slice(0, 24)) {
+          try {
+            const info = await lstat(path);
+            if (!info.isFile() || info.nlink !== 1 || info.size > MAX_FILE) continue;
+            const f = await open(path, "r");
+            try {
+              const st = await f.stat();
+              if (st.ino !== info.ino || st.size > MAX_FILE) continue;
+              const a = prepareAsset(
+                await f.readFile(),
+                "image/" + extname(path).slice(1).toLowerCase(),
+              );
+              if (a) {
+                assets.push(a);
+                out.push("![截图](assets/" + a.name + ")");
+              }
+            } finally {
+              await f.close();
+            }
+          } catch {
+            out.push("（图像不可读）");
+          }
+        }
         break;
       }
       case "tool_batch_complete": {
-        out.push(`成功 ${String(payload["successCount"] ?? "?")} / 失败 ${String(payload["errorCount"] ?? "?")}`, "");
+        out.push(
+          `成功 ${String(payload["successCount"] ?? "?")} / 失败 ${String(payload["errorCount"] ?? "?")}`,
+          "",
+        );
         break;
       }
       case "turn_complete": {
@@ -259,23 +349,6 @@ export class SessionDebugLog {
     if (!text) return "（空）\n";
     const fence = text.includes("```") ? "````" : "```";
     return `${fence}\n${text}\n${fence}\n`;
-  }
-
-  /** 工具入参里出现本地图片路径时，复制一份到 assets/，方便回看截图类证据。 */
-  private async captureImages(sessionRoot: string, input: unknown): Promise<void> {
-    const paths = collectImagePaths(input);
-    if (paths.length === 0) return;
-    const assetsDir = join(sessionRoot, "assets");
-    for (const path of paths) {
-      if (!existsSync(path)) continue;
-      try {
-        await mkdir(assetsDir, { recursive: true, mode: 0o700 });
-        const target = join(assetsDir, basename(path));
-        if (!existsSync(target)) await copyFile(path, target);
-      } catch {
-        // 图拷不进来不影响文本记录。
-      }
-    }
   }
 }
 
@@ -323,11 +396,15 @@ function summarize(value: unknown): string {
 function collectImagePaths(value: unknown, depth = 0): string[] {
   if (depth > 4 || value === null || value === undefined) return [];
   if (typeof value === "string") {
-    return IMAGE_EXTENSIONS.has(extname(value).toLowerCase()) && value.startsWith("/") ? [value] : [];
+    return IMAGE_EXTENSIONS.has(extname(value).toLowerCase()) && value.startsWith("/")
+      ? [value]
+      : [];
   }
   if (Array.isArray(value)) return value.flatMap((item) => collectImagePaths(item, depth + 1));
   if (typeof value === "object") {
-    return Object.values(value as Record<string, unknown>).flatMap((item) => collectImagePaths(item, depth + 1));
+    return Object.values(value as Record<string, unknown>).flatMap((item) =>
+      collectImagePaths(item, depth + 1),
+    );
   }
   return [];
 }
@@ -344,103 +421,160 @@ interface RendererDebugEntry {
   kind?: string;
   rowId?: string;
   text?: string;
+  source?: string;
+  createdAt?: number;
+  seq?: number;
+  startedAt?: number;
+  endedAt?: number;
+  assets?: RendererDebugAsset[];
+}
+const MAX_FILE = 20 * 1024 * 1024;
+const labels: Record<string, string> = {
+  userInput: "用户输入",
+  assistantText: "助手回复",
+  reasoning: "思考过程",
+  toolCall: "工具调用",
+  artifact: "产物",
+  subagent: "子代理",
+  hookInvocation: "Hook",
+  turnHeader: "轮次",
+  timelineMarker: "时间线标记",
+};
+function sha(bytes: string | Uint8Array) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+function prepareAsset(raw: Buffer, mime: string): JournalAsset | undefined {
+  if (!raw.length || raw.length > MAX_FILE) return;
+  let bytes = raw;
+  let ext = "";
+  if (mime === "text/plain" || mime === "application/json" || mime === "text/markdown") {
+    const text = new TextDecoder("utf8", { fatal: true }).decode(bytes);
+    if (accessEvent.test(text)) return;
+    bytes = Buffer.from(redactSecrets(text));
+    ext = "txt";
+    mime = "text/plain";
+  } else if (mime.startsWith("image/")) {
+    const start = raw.subarray(0, 12).toString("hex");
+    if (start.startsWith("89504e470d0a1a0a")) ext = "png";
+    else if (start.startsWith("ffd8ff")) ext = "jpg";
+    else if (start.startsWith("474946383761") || start.startsWith("474946383961")) ext = "gif";
+    else if (/^52494646.{8}57454250$/.test(start)) ext = "webp";
+    else if (start.startsWith("424d")) ext = "bmp";
+    if (!ext) return;
+    mime = "image/" + (ext === "jpg" ? "jpeg" : ext);
+  } else return;
+  return { name: sha(bytes) + "." + ext, bytes, mime };
+}
+function cleanAsset(asset: RendererDebugAsset) {
+  if (
+    !asset ||
+    typeof asset.name !== "string" ||
+    !asset.name ||
+    asset.name.length > 160 ||
+    /[\\/]|\p{Cc}|\.\./u.test(asset.name) ||
+    typeof asset.mime !== "string" ||
+    typeof asset.base64 !== "string" ||
+    asset.base64.length > 4 * Math.ceil(MAX_FILE / 3) ||
+    !/^[\w+/]+={0,2}$/.test(asset.base64)
+  )
+    return;
+  try {
+    return prepareAsset(Buffer.from(asset.base64, "base64"), asset.mime);
+  } catch {
+    return;
+  }
+}
+function stamp(value: unknown) {
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    value < 8640000000000000
+    ? value
+    : undefined;
 }
 
-/**
- * 追加渲染层镜像的条目。
- *
- * 为什么要有这条路径：新运行时不把会话落成 transcript.jsonl（那是旧 CLI 的布局），
- * 磁盘上根本没有可跟踪的文件。唯一完整的事实源是渲染层已经解码好的会话投影。
- *
- * 关闭开关时直接丢弃：渲染层不需要知道开关状态，也不该多发一次 IPC 来问。
- */
 export async function appendRendererDebugEntries(
   options: { rexynRoot: string; settingsFile: string },
   payload: { sessionId?: unknown; markdown?: unknown; entries?: unknown; assets?: unknown },
-): Promise<{ ok: boolean; reason?: string }> {
-  const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
-  if (!/^sess_[A-Za-z0-9_-]+$/.test(sessionId)) {
+): Promise<{ ok: boolean; reason?: string; stored?: number }> {
+  const id = payload.sessionId;
+  if (typeof id !== "string" || !/^sess_[A-Za-z0-9_-]+$/.test(id) || id.length > 180)
     return { ok: false, reason: "invalid session id" };
-  }
-  let enabled = false;
   try {
-    const raw = await readFile(options.settingsFile, "utf8");
-    enabled = (JSON.parse(raw) as { sessionDebugLog?: unknown }).sessionDebugLog === true;
+    if (JSON.parse(await readFile(options.settingsFile, "utf8")).sessionDebugLog !== true)
+      return { ok: false, reason: "disabled" };
   } catch {
-    enabled = false;
+    return { ok: false, reason: "disabled" };
   }
-  if (!enabled) return { ok: false, reason: "disabled" };
-
-  // 调试镜像不是授权通道。访问批次仅保留类型，禁止复制未审查的附件或请求体。
-  const rawMarkdown = typeof payload.markdown === "string" ? payload.markdown : "";
-  const rawEntries = Array.isArray(payload.entries) ? (payload.entries as RendererDebugEntry[]) : [];
-  const protectedBatch =
-    accessEvent.test(rawMarkdown) ||
-    rawEntries.some((entry) => typeof entry?.text === "string" && accessEvent.test(entry.text));
-  const markdown = protectedBatch ? "受管访问操作（详情见项目记录）\n" : redactSecrets(rawMarkdown);
-  const entries = rawEntries.filter(Boolean).map((entry) => ({
-    at: typeof entry.at === "string" ? redactSecrets(entry.at) : undefined,
-    kind: typeof entry.kind === "string" ? redactSecrets(entry.kind) : undefined,
-    rowId: typeof entry.rowId === "string" ? redactSecrets(entry.rowId) : undefined,
-    text: protectedBatch ? "受管访问操作" : typeof entry.text === "string" ? redactSecrets(entry.text) : undefined,
-  }));
-  const assets = !protectedBatch && Array.isArray(payload.assets) ? (payload.assets as RendererDebugAsset[]) : [];
-  if (!markdown && entries.length === 0 && assets.length === 0) return { ok: true };
-
-  const sessionRoot = join(options.rexynRoot, "debugLog", sessionId);
-  await mkdir(sessionRoot, { recursive: true, mode: 0o700 });
-  const transcript = join(sessionRoot, "transcript.md");
-  if (!existsSync(transcript)) {
-    await appendFile(
-      transcript,
-      [
-        `# 会话 ${sessionId}`,
-        "",
-        "> 本文件由「日志调试模式」生成，供人 / 代码型 AI 复查。",
-        "> 内容来自渲染层已解码的会话投影（用户输入 / 回复 / 思考 / 工具调用及其输出）；",
-        "> 脱敏条目逐行保存在同目录 events.jsonl。",
-        `> 记录起点：${new Date().toLocaleString("zh-CN", { hour12: false })}。`,
-        "> 若会话在此之前已经开始，早期内容不在本文件内。",
-        "",
-      ].join("\n"),
-      { mode: 0o600 },
-    );
-  }
-  // 二进制先落盘再写正文：正文里的 assets/xxx 引用必须指向已存在的文件。
-  if (assets.length > 0) {
-    const assetsDir = join(sessionRoot, "assets");
-    await mkdir(assetsDir, { recursive: true, mode: 0o700 });
-    for (const asset of assets) {
-      const name = safeAssetName(asset?.name);
-      const base64 = typeof asset?.base64 === "string" ? asset.base64 : "";
-      if (!name || !base64) continue;
-      const target = join(assetsDir, name);
-      if (existsSync(target)) continue;
-      try {
-        await writeFile(target, Buffer.from(base64, "base64"), { mode: 0o600 });
-        await appendFile(
-          join(sessionRoot, "assets.jsonl"),
-          `${JSON.stringify({ name, mime: asset?.mime ?? "", bytes: Buffer.byteLength(base64, "base64") })}\n`,
-          { mode: 0o600 },
-        );
-      } catch {
-        // 单个资产失败不影响文本记录
+  const list: RendererDebugEntry[] = Array.isArray(payload.entries) ? payload.entries : [];
+  const legacyAssets: RendererDebugAsset[] = Array.isArray(payload.assets) ? payload.assets : [];
+  const legacyMarkdown = typeof payload.markdown === "string" ? payload.markdown : "";
+  if (!list.length && legacyMarkdown) list.push({ text: legacyMarkdown, kind: "assistantText" });
+  const guarded =
+    accessEvent.test(legacyMarkdown) ||
+    (legacyAssets.length > 0 &&
+      list.some((item) => typeof item?.text === "string" && accessEvent.test(item.text)));
+  const captured = Date.now();
+  const rows: JournalEntry[] = [];
+  for (const [i, item] of list.entries()) {
+    if (!item || typeof item.text !== "string") continue;
+    const kind =
+      typeof item.kind === "string" && Object.hasOwn(labels, item.kind) ? item.kind : "event";
+    const at =
+      typeof item.at === "string" && /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d$/.test(item.at)
+        ? item.at
+        : new Date(captured).toISOString();
+    const rowId =
+      typeof item.rowId === "string" && /^[\w.-]{1,100}$/.test(item.rowId)
+        ? redactSecrets(item.rowId)
+        : undefined;
+    const sourceAt = stamp(item.createdAt);
+    const source =
+      typeof item.source === "string" && item.source.length > 0 && item.source.length < 4096
+        ? item.source
+        : JSON.stringify([sourceAt, item.seq ?? null, rowId || i]);
+    const identity = sha(JSON.stringify(["mirror.v2", id, kind, source]));
+    const protect = guarded || accessEvent.test(item.text);
+    const raw = protect ? "受管访问操作" : redactSecrets(item.text);
+    let body = raw;
+    const assets: JournalAsset[] = [];
+    if (!protect)
+      for (const a of Array.isArray(item.assets) ? item.assets : legacyAssets) {
+        if (!a?.name || typeof a.name !== "string" || !raw.includes("assets/" + a.name)) continue;
+        const file = cleanAsset(a);
+        if (file) assets.push(file);
+        body = body.replaceAll("assets/" + a.name, file ? "assets/" + file.name : "#unavailable");
       }
-    }
+    // 旧 rowId 会在重连后重排。稳定来源、清洗后的正文和附件摘要共同决定一次修订。
+    const key = sha(JSON.stringify([identity, body, assets.map((a) => a.name)]));
+    const startedAt = stamp(item.startedAt),
+      endedAt = stamp(item.endedAt);
+    const validTime = startedAt && endedAt && endedAt >= startedAt;
+    const line = JSON.stringify({
+      kind,
+      at,
+      rowId,
+      text: body,
+      sourceAt,
+      capturedAt: captured,
+      sourceKey: identity,
+      ...(validTime ? { startedAt, endedAt } : {}),
+    });
+    const markdown = "\n### " + (labels[kind] ?? "事件") + " · " + at + "\n\n" + body + "\n";
+    rows.push({
+      key,
+      line,
+      markdown,
+      assets,
+      sourceAt,
+      legacy: assets.length ? undefined : oldKey(kind, raw),
+    });
   }
-  if (markdown) await appendFile(transcript, markdown, { mode: 0o600 });
-  if (entries.length > 0) {
-    const lines = entries.map((entry) => JSON.stringify(entry)).join("\n");
-    await appendFile(join(sessionRoot, "events.jsonl"), `${lines}\n`, { mode: 0o600 });
-  }
-  return { ok: true };
-}
-
-/** 只允许单段文件名：拒绝路径分隔符与 ..，避免渲染层把文件写到 assets/ 之外。 */
-function safeAssetName(name: unknown): string {
-  const raw = typeof name === "string" ? name.trim() : "";
-  if (!raw || raw.includes("/") || raw.includes("\\") || raw.includes("..")) return "";
-  return raw.slice(-120);
+  if (!rows.length) return { ok: true, stored: 0 };
+  const header =
+    "# 会话 " + id + "\n\n> 会话调试镜像。事件原时间与采集时间分别保存在 events.jsonl。\n";
+  const stored = await debugJournal.append(join(options.rexynRoot, "debugLog"), id, header, rows);
+  return { ok: true, stored };
 }
 
 /**
@@ -450,7 +584,8 @@ function safeAssetName(name: unknown): string {
  * （备份、同步、分享都会带走它）。这里做的是"已知形态一律打掉"，
  * 不做启发式：漏一个比多误伤一个严重得多，所以宁可把可疑长串一起redact。
  */
-const accessEvent = /rexyn_access_[a-z]+|\/api\/v2\/(?:projects\/[^/\s]+\/environments\/[^/\s]+\/)?access\//iu;
+const accessEvent =
+  /rexyn_access_[a-z]+|\/api\/v2\/(?:projects\/[^/\s]+\/environments\/[^/\s]+\/)?access\//iu;
 const secretField =
   /^(?:authorization|cookie|[a-z_-]*token|password|secret|secret[_-]?key|client-key-data|private[_-]?key|x-rexyn-(?:access(?:-session)?|local-token))$/iu;
 function safeEventLine(raw: string): string {
@@ -459,7 +594,10 @@ function safeEventLine(raw: string): string {
     const event = JSON.parse(raw) as { type?: unknown; timestamp?: unknown };
     if (accessEvent.test(raw))
       return JSON.stringify({
-        type: typeof event.type === "string" && MARKDOWN_TYPES.has(event.type) ? event.type : "access_event",
+        type:
+          typeof event.type === "string" && MARKDOWN_TYPES.has(event.type)
+            ? event.type
+            : "access_event",
         timestamp:
           typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
             ? new Date(event.timestamp).toISOString()
@@ -467,7 +605,11 @@ function safeEventLine(raw: string): string {
         payload: { toolName: "受管访问操作" },
       });
     return JSON.stringify(event, (key, value: unknown) =>
-      secretField.test(key) ? "[REDACTED]" : typeof value === "string" ? redactSecrets(value) : value,
+      secretField.test(key)
+        ? "[REDACTED]"
+        : typeof value === "string"
+          ? redactSecrets(value)
+          : value,
     );
   } catch {
     return JSON.stringify({ type: "invalid_event" });
@@ -491,7 +633,10 @@ const SECRET_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
 
 function redactSecrets(text: string): string {
   let output = text
-    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gu, "[REDACTED:KEY]")
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gu,
+      "[REDACTED:KEY]",
+    )
     .replace(/\bBearer[ \t]+[^\s"'\x60,;]+/giu, "Bearer [REDACTED]")
     .replace(
       /((?:x-rexyn-(?:access(?:-session)?|local-token)|client-key-data|cookie|(?:access|refresh|session)?[_-]?token|password|secret[_-]?key|secretid|private[_-]?key)["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s&;,}\]]+)/giu,

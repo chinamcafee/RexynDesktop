@@ -4,7 +4,10 @@ import { mkdtemp, mkdir, readFile, writeFile, readdir, rm } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { appendRendererDebugEntries, SessionDebugLog, redactSecretsInText } from "../src/main/desktopSessionDebugLog.ts";
+import {register} from "tsx/esm/api";
+const unregister=register();
+const {appendRendererDebugEntries,SessionDebugLog,redactSecretsInText}=await import("../src/main/desktopSessionDebugLog.ts");
+unregister();
 
 const root = await mkdtemp(join(tmpdir(), "rexyn-access-redact-"));
 const options = { rexynRoot: root, settingsFile: join(root, "settings.json"), agentStorageRoot: join(root, "runtime") };

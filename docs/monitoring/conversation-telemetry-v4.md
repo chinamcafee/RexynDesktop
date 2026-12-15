@@ -506,3 +506,16 @@ connection-scoped desktop-continuous 门禁与执行侧 remote owner 分流；�
 新增 `/event/report` 事件 `workflow_run_result`：`workflow.lifecycle(run-settled)` 每次结算报一条，带 run 终态、停止原因白名单值
 与子代理数，不依赖 run 有没有子代理；原有子代理汇总 step 不变。不改 CLI 协议与 fact union。
 字段见[业务质量监控](./business-monitoring.md#workflow-run-结果workflow_run_result2026-11-18)。
+
+
+### RexynDesktop 的本机部署耗时
+
+仅在已有的桌面连续连接、原本地工作区与已登记部署来源会话关联时，将请求状态和交互区间投影到本机 Bridge。窗口复用原工作区订阅，不开遥测网络出口，不改变既有 reporter。采集位置为 `ConversationTelemetryAttachment` 的已验证本机作用域。原始消息、headers、提供商名称、命令、参数、URL、附件、模型标识与令牌数不随计时投递。
+
+```text
+本机在场的 V4 请求与工具事实 → 短期会话区间缓冲
+受管部署来源、原会话与工作区 → 绑定、去重 → 签名上传时间和类型
+工作台或退役弹窗 → 读取原部署区间并集 → 阶段排名与未归因
+```
+
+远端和未绑定会话不会提交本机部署用时。首次建项前的历史只暂存有限数量，动态订阅未观察到的发生时间不推算。用户请求的实际处理窗口和本机所见确认等待分别记录，重连后的重复回报按同一区间合并。只有带足够时间信息的模型请求计为模型时间。测试覆盖并行、重试退避、缺失起点、关闭服务、范围变化与重复回报。

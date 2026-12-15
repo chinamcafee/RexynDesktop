@@ -327,7 +327,18 @@ contextBridge.exposeInMainWorld("rexyn", {
   debugLogAppend: (payload: {
     sessionId: string;
     markdown: string;
-    entries: Array<{ at: string; kind: string; rowId?: string; text?: string }>;
+    entries: Array<{
+      at: string;
+      kind: string;
+      rowId?: string;
+      text?: string;
+      source?: string;
+      createdAt?: number;
+      seq?: number;
+      startedAt?: number;
+      endedAt?: number;
+      assets?: Array<{ name: string; mime: string; base64: string }>;
+    }>;
     assets?: Array<{ name: string; mime: string; base64: string }>;
   }): Promise<{ ok: boolean; reason?: string }> =>
     ipcRenderer.invoke("rexyn:debug-log:append", payload),

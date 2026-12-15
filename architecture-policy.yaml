@@ -2091,6 +2091,18 @@ modules:
     layers:
       adapters: .
     owner: runtime
+  # rexyn-debug-journal：由 architecture:adopt 登记
+  - id: rexyn-debug-journal
+    roots:
+      - packages/desktop/src/main/rexyn-debug-journal
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/desktop/src/main/rexyn-debug-journal/index.ts
+      - packages/desktop/src/main/rexyn-debug-journal/contract.ts
+    layers:
+      adapters: .
+    owner: desktop
   # cli-debug-panels：由 architecture:adopt 登记
   - id: cli-debug-panels
     roots:
