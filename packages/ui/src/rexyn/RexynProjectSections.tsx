@@ -544,28 +544,32 @@ export function RexynProjectSections({
                   </DropdownMenu>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 pb-2 text-[10px] text-foreground-subtle">
-                  <span>
-                    {project.retirementState ? (
-                      <button
-                        type="button"
-                        className="rounded text-ui-sm font-medium hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={() => setRetireProject(project)}
-                      >
-                        {t("badge." + project.retirementState)}
-                      </button>
-                    ) : (
-                      resourceSummary || (project.cluster_id ? "已绑定集群" : "待添加计算资源")
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-2 text-ui-sm text-foreground-subtle">
+                  <span className="min-w-0 flex-1 truncate">
+                    {!project.retirementState && (
+                      <>
+                        {resourceSummary || (project.cluster_id ? "已绑定集群" : "待添加计算资源")}{" "}
+                        ·{" "}
+                      </>
                     )}
+                    {provider.label}
+                    {project.profile ? " · " + project.profile : ""}
                   </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{provider.label}</span>
-                  {project.profile ? (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="max-w-full truncate">{project.profile}</span>
-                    </>
-                  ) : null}
+                  {/* 只有可执行的清单才提示审核。核对和暂停与释放分开，不能靠状态文字暗示操作。 */}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="retirement-entry"
+                    className="h-7 max-w-full gap-1 rounded-lg px-2 text-ui-caption"
+                    aria-haspopup="dialog"
+                    onClick={() => setRetireProject(project)}
+                  >
+                    <ArchiveRestore aria-hidden className="size-3.5 shrink-0" />
+                    <span className="truncate">
+                      {t("badge." + (project.retirementState ?? "idle"))}
+                    </span>
+                  </Button>
                 </div>
 
                 <div className="border-t border-border/60 px-1 py-1">

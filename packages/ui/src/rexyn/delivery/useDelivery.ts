@@ -112,6 +112,8 @@ export interface Delivery {
         requests?: number;
         digest?: string;
         requestId?: string;
+        cloudCode?: string;
+        permissionAction?: string;
       }[];
       pendingWrite?: { action: string };
     }[];
@@ -161,9 +163,7 @@ export interface Delivery {
 }
 export function currentReview(job: Delivery["job"] | undefined) {
   const c = job?.console;
-  return c && c.step === job?.current && job.state === "blocked"
-    ? c
-    : undefined;
+  return c && c.step === job?.current && job.state === "blocked" ? c : undefined;
 }
 export function heldReview(job: Delivery["job"] | undefined) {
   const state = currentReview(job)?.state;
@@ -174,6 +174,7 @@ export function pendingReconciliation(row?: Delivery) {
     row?.proof?.pendingWrite === true ||
     [
       "purchase_unknown",
+      "purchase_declined",
       "review_original_order",
       "cloud_readback_required",
     ].includes(row?.job.code ?? "") ||
@@ -202,12 +203,10 @@ export function useDeliveryText() {
 }
 
 // 本地只保存弹窗选择和刷新编号。任务进度、审批与结果由 Bridge 持有。
-const useDeliverySelection = create<{ active: string; revision: number }>(
-  () => ({
-    active: "",
-    revision: 0,
-  }),
-);
+const useDeliverySelection = create<{ active: string; revision: number }>(() => ({
+  active: "",
+  revision: 0,
+}));
 export function focusDelivery(id: string) {
   useDeliverySelection.setState(({ revision }) => ({
     active: id,
@@ -283,8 +282,7 @@ export function useDeliveryApprovals(sessionId?: string) {
   const selection = rows.find(({ job }) =>
     active
       ? job.id === active && ["review", "blocked", "failed"].includes(job.state)
-      : job.state === "review" &&
-        !deferred.includes(job.id + "-" + job.version),
+      : job.state === "review" && !deferred.includes(job.id + "-" + job.version),
   );
   useEffect(() => {
     if (active && !selection && !loading && !error) focusDelivery("");
@@ -302,10 +300,7 @@ export function useDeliveryApprovals(sessionId?: string) {
     error: active ? error : undefined,
     dismiss: () => {
       if (selection)
-        setDeferred((ids) => [
-          ...ids.slice(-48),
-          selection.job.id + "-" + selection.job.version,
-        ]);
+        setDeferred((ids) => [...ids.slice(-48), selection.job.id + "-" + selection.job.version]);
       focusDelivery("");
     },
   };
@@ -314,20 +309,13 @@ export function useDeliveryAction() {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const submit = async (
-    path: string,
-    body: Record<string, unknown>,
-    review: boolean,
-  ) => {
+  const submit = async (path: string, body: Record<string, unknown>, review: boolean) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     setError("");
     try {
-      const url =
-        path === "/console"
-          ? "/api/v2/workspace/deliveries/console"
-          : endpoint + path;
+      const url = path === "/console" ? "/api/v2/workspace/deliveries/console" : endpoint + path;
       const result = await bridge<{ job?: Delivery["job"] }>(url, "POST", body);
       focusDelivery(review && result.job ? result.job.id : "");
     } catch (cause) {
@@ -372,9 +360,7 @@ export function useDeliveryAction() {
 }
 export function useProjectDelivery(projectId: string, environmentId?: string) {
   const results = useDeliveryList(
-    environmentId
-      ? "?" + new URLSearchParams({ projectId, environmentId })
-      : undefined,
+    environmentId ? "?" + new URLSearchParams({ projectId, environmentId }) : undefined,
   );
   return {
     ...results,

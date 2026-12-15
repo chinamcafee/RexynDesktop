@@ -112,6 +112,7 @@ export interface ReviewTicket {
   region: string;
   session: string;
   start: string;
+  login?: string;
   target: string;
   label: string;
   account: string;
@@ -154,7 +155,7 @@ export function parseReviewTicket(input: unknown): ReviewTicket | undefined {
     if (typeof value !== "string" || !/^[\w:@.-]{1,128}$/.test(value)) return;
   }
   if (
-    Object.keys(v).length !== 15 ||
+    Object.keys(v).length !== (Object.hasOwn(v, "login") ? 16 : 15) ||
     !Number.isSafeInteger(v.version) ||
     Number(v.version) <= 0 ||
     typeof v.session !== "string" ||
@@ -172,6 +173,10 @@ export function parseReviewTicket(input: unknown): ReviewTicket | undefined {
   const ttl = Date.parse(v.expiresAt) - Date.now();
   const start = trustedURL(v.start);
   const target = trustedURL(v.target);
+  if (Object.hasOwn(v, "login")) {
+    const login = typeof v.login === "string" ? trustedURL(v.login) : undefined;
+    if (!login || login.pathname === "/" || v.login === v.start || v.login === v.target) return;
+  }
   if (
     !start ||
     !target ||
@@ -184,7 +189,11 @@ export function parseReviewTicket(input: unknown): ReviewTicket | undefined {
 }
 
 // 站点相同只能作为屏幕就绪线索，身份及权限仍由 Bridge 验证。
-export function consoleLocation(start: string, raw: string): "same" | "login" | "other" {
+export function consoleLocation(
+  start: string,
+  raw: string,
+  login?: string,
+): "same" | "login" | "other" {
   try {
     const base = new URL(start);
     const u = new URL(raw);
@@ -194,11 +203,14 @@ export function consoleLocation(start: string, raw: string): "same" | "login" | 
       base.username ||
       base.password ||
       u.protocol !== "https:" ||
-      u.origin !== base.origin ||
       u.username ||
       u.password
     )
       return "other";
+    // 受信登录站点可能与控制台不同源。仅识别精确路径并交还本人，不允许读取或操作登录页。
+    const entry = login ? trustedURL(login) : undefined;
+    if (entry && u.origin === entry.origin && u.pathname === entry.pathname) return "login";
+    if (u.origin !== base.origin) return "other";
     const path = decodeURIComponent(u.pathname + u.hash);
     return /(?:^|[/#._-])(?:login|sign[-_]?in|passport|sso|mfa)(?:$|[/?._-])/i.test(path)
       ? "login"

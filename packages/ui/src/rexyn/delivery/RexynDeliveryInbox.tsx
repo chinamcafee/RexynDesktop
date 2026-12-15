@@ -23,20 +23,12 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid min-w-0 gap-1 border-b border-border py-2 text-ui-sm last:border-0 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:gap-3">
       <dt className="text-foreground-subtle">{label}</dt>
-      <dd className="min-w-0 space-y-0.5 break-words [overflow-wrap:anywhere]">
-        {children}
-      </dd>
+      <dd className="min-w-0 space-y-0.5 break-words [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
 }
 
-function ScopeDialog({
-  item,
-  dismiss,
-}: {
-  item: Delivery;
-  dismiss: () => void;
-}) {
+function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void }) {
   const { job, providerPlan } = item;
   const { intent: i, facts } = job;
   const c = i.compute;
@@ -77,20 +69,16 @@ function ScopeDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {i.projectName} · {i.stageName.toUpperCase()} ·{" "}
-            {i.application === "kkrepo" ? "kkRepo" : i.application} ·{" "}
-            {t(modes[i.mode])}
+            {i.application === "kkrepo" ? "kkRepo" : i.application} · {t(modes[i.mode])}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="min-h-0 space-y-3 overflow-y-auto pr-1">
           {job.code ? (
             <p className="rounded-lg bg-warning-surface p-2 text-ui-sm text-warning-surface-foreground">
-              {job.current ? t("step." + job.current) : t("blocked")} ·{" "}
-              {job.code}
+              {job.current ? t("step." + job.current) : t("blocked")} · {job.code}
             </p>
           ) : null}
-          {job.state === "blocked" ? (
-            <ReviewStatus item={item} busy={busy} />
-          ) : null}
+          {job.state === "blocked" ? <ReviewStatus item={item} busy={busy} /> : null}
           {pricing ? (
             <div className="rounded-xl border border-border bg-surface px-3 py-2.5">
               <div className="text-sm font-semibold">
@@ -152,11 +140,8 @@ function ScopeDialog({
               {pricing ? (
                 <>
                   <div>
-                    {c.sshCidr} ·{" "}
-                    {providerPlan?.sshPort
-                      ? "TCP " + providerPlan.sshPort
-                      : "SSH"}{" "}
-                    · {c.user}
+                    {c.sshCidr} · {providerPlan?.sshPort ? "TCP " + providerPlan.sshPort : "SSH"} ·{" "}
+                    {c.user}
                   </div>
                   <div>
                     {t(c.sshMethod ? "ssh." + c.sshMethod : "ssh.missing")}
@@ -195,9 +180,7 @@ function ScopeDialog({
                     </div>
                   ) : null}
                   <div>{i.storage.role}</div>
-                  <div className="text-foreground-subtle">
-                    {t("runtimeInfo")}
-                  </div>
+                  <div className="text-foreground-subtle">{t("runtimeInfo")}</div>
                 </Field>
               </>
             ) : null}
@@ -212,9 +195,7 @@ function ScopeDialog({
             ) : null}
           </dl>
           <details className="rounded-lg border border-border px-3 py-2">
-            <summary className="cursor-pointer text-ui-sm font-medium">
-              {t("policy")}
-            </summary>
+            <summary className="cursor-pointer text-ui-sm font-medium">{t("policy")}</summary>
             <dl>
               <Field label={t("audit")}>{job.id}</Field>
               <Field label={t("source")}>{i.sourceDeploymentId}</Field>
@@ -259,13 +240,7 @@ function ScopeDialog({
           </p>
         ) : null}
         <AlertDialogFooter className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={dismiss}
-            disabled={busy}
-          >
+          <Button type="button" size="sm" variant="ghost" onClick={dismiss} disabled={busy}>
             {t("later")}
           </Button>
           <Button
@@ -277,7 +252,7 @@ function ScopeDialog({
           >
             {t("decline")}
           </Button>
-          {job.code !== "purchase_rejected" ? (
+          {job.code !== "purchase_rejected" && job.code !== "purchase_declined" ? (
             <Button
               type="button"
               size="sm"
@@ -285,17 +260,10 @@ function ScopeDialog({
               disabled={
                 busy ||
                 locked ||
-                (pricing &&
-                  (!i.pricing?.currency || !c.sshMethod || !validBilling))
+                (pricing && (!i.pricing?.currency || !c.sshMethod || !validBilling))
               }
             >
-              {t(
-                busy
-                  ? "processing"
-                  : uncertain
-                    ? "driver.reconcile"
-                    : "approve",
-              )}
+              {t(busy ? "processing" : uncertain ? "driver.reconcile" : "approve")}
             </Button>
           ) : null}
         </AlertDialogFooter>

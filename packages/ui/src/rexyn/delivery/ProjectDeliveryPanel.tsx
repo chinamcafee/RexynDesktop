@@ -245,6 +245,7 @@ function DeliveryBody({
     reader_scope_conflict: "readerScope",
     output_vault_unavailable: "vaultError",
     purchase_rejected: "declined",
+    purchase_declined: "providerDeclined",
     purchase_unknown: "cannotOrder",
     recipe_database_image_failed: "databaseImage",
     "recipe_database-image_failed": "databaseImage",
@@ -415,7 +416,9 @@ function DeliveryBody({
                   {t("pause")}
                 </Button>
               ) : null}
-              {job.state === "review" || blocked ? (
+              {(job.state === "review" || blocked) &&
+              code !== "purchase_declined" &&
+              code !== "purchase_rejected" ? (
                 <Button
                   type="button"
                   size="sm"

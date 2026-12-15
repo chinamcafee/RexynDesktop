@@ -42,6 +42,9 @@ function PlanLine({ item }: { item: RetirementItem }) {
     "existing_or_unproven",
     "no_creation_receipts",
     "verify_billing",
+    "verification_required",
+    "purchase_declined",
+    "execution_busy",
   ].includes(reason ?? "");
   const detail = ["sessions", "access", "ledger", "billing", "external", "workspace"].includes(kind)
     ? ""
@@ -76,11 +79,13 @@ function PlanLine({ item }: { item: RetirementItem }) {
         )}
       >
         {state === "done" && <CircleCheck className="size-3.5" aria-hidden />}
-        {state === "submitted"
-          ? t("pending")
-          : state === "done"
-            ? t("result." + effect)
-            : t("effect." + effect)}
+        {kind === "order_approval"
+          ? t(state === "done" ? "quoteClosed" : "closeQuote")
+          : state === "submitted"
+            ? t("pending")
+            : state === "done"
+              ? t("result." + effect)
+              : t("effect." + effect)}
       </span>
     </li>
   );
@@ -129,7 +134,11 @@ export function RetirementDialog({ project, close, remove }: Props) {
   const running = plan?.state === "running";
   const released = plan?.state === "complete";
   const conflicts = plan?.blockers ?? [];
-  const canDecide = !!plan && ((review && !expired && conflicts.length === 0) || resume);
+  const canDecide =
+    !!plan &&
+    conflicts.length === 0 &&
+    ((review && plan.canApprove !== false && !expired) || resume);
+  const canPause = review && plan?.canPause === true && !expired && !plan.cloudWrite;
   const challenge = confirming && canDecide;
   const failed = !!failure;
   const active = !!busy;
@@ -271,6 +280,12 @@ export function RetirementDialog({ project, close, remove }: Props) {
                     <p className="text-foreground-subtle">{t("delay")}</p>
                   </>
                 )}
+                {review &&
+                  !expired &&
+                  !conflicts.length &&
+                  plan.actions.some((a) => a.kind === "order_check") && (
+                    <p className="text-foreground-subtle">{t("proofHint")}</p>
+                  )}
                 {review && expired && (
                   <p role="alert" className="text-warning">
                     {t("stale")}
@@ -378,13 +393,38 @@ export function RetirementDialog({ project, close, remove }: Props) {
                   {t("refresh")}
                 </Button>
               )}
-              {review && plan && (conflicts.length > 0 || expired) && (
+              {canPause && plan && (
                 <Button
-                  variant="outline"
+                  disabled={active}
+                  onClick={() =>
+                    void run({
+                      type: "decide",
+                      action: "pause",
+                      plan,
+                      name: project.name,
+                      acknowledged: false,
+                    })
+                  }
+                >
+                  {t("pause")}
+                </Button>
+              )}
+              {review && plan && (conflicts.length > 0 || expired || plan.canApprove === false) && (
+                <Button
+                  variant={canPause ? "outline" : "default"}
                   disabled={active}
                   onClick={() => void run({ type: "plan", mode: plan.mode })}
                 >
                   {t("refresh")}
+                </Button>
+              )}
+              {review && plan?.mode === "destroy" && !canPause && (
+                <Button
+                  variant="outline"
+                  disabled={active}
+                  onClick={() => void run({ type: "plan", mode: "reconcile" })}
+                >
+                  {t("reconcile")}
                 </Button>
               )}
               {review &&

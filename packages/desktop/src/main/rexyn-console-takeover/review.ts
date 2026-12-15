@@ -81,7 +81,8 @@ export async function executeManagedReview(
   const until = Date.parse(ticket.expiresAt);
   const foreground = () =>
     !cancelled && live() && Date.now() < until && guestIsVisible(window, guest);
-  if (!foreground() || consoleLocation(ticket.start, guest.getURL()) === "other") return refused();
+  if (!foreground() || consoleLocation(ticket.start, guest.getURL(), ticket.login) === "other")
+    return refused();
   const held = manager.reserveConsoleGuest(guest.id, window.id, ticket.session, foreground);
   if (!held) return refused();
   window.on("blur", cancel);
@@ -101,7 +102,7 @@ export async function executeManagedReview(
       do {
         if (!held.current()) throw new Error("review_interrupted");
         const raw = guest.getURL();
-        const site = consoleLocation(ticket.start, raw);
+        const site = consoleLocation(ticket.start, raw, ticket.login);
         if (site !== "same" || (raw !== ticket.start && raw !== ticket.target)) {
           return {
             page: site === "login" ? "login" : "other",

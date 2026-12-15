@@ -77,6 +77,8 @@ type Candidate = {
 };
 type Order = {
   planId: string;
+  refusalCode?: string;
+  refusalRequestId?: string;
   identityId: string;
   region: string;
   state: string;
@@ -421,12 +423,19 @@ export function ProjectMachineLink(props: LinkProps) {
                         <div>
                           {o.state === "released"
                             ? t("releasedOrder")
-                            : o.state === "registered"
-                              ? "登记完成"
-                              : o.state === "received"
-                                ? "已收到实例，核对机器登记"
-                                : "订单待核对，请勿重复购买"}{" "}
-                          · {o.instances?.join("、") || "待确认"}
+                            : o.state === "declined"
+                              ? t("declinedOrder")
+                              : o.state === "registered"
+                                ? "登记完成"
+                                : o.state === "received"
+                                  ? "已收到实例，核对机器登记"
+                                  : "订单待核对，请勿重复购买"}{" "}
+                          {o.instances?.length ? " · " + o.instances.join("、") : null}
+                          {o.refusalCode && (
+                            <p className="mt-1 break-all font-mono text-ui-sm text-foreground-subtle">
+                              {o.refusalCode} · {o.refusalRequestId}
+                            </p>
+                          )}
                         </div>
                       </div>
                     ))}

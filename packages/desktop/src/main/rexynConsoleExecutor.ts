@@ -1,19 +1,9 @@
 import { BrowserWindow, net, webContents, type WebContents } from "electron";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
-import {
-  resolveBridgeOrigin,
-  type RexynBridgeSupervisor,
-} from "./rexynBridgeSupervisor.js";
+import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
 import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
-import {
-  executeManagedReview,
-  guestIsVisible,
-} from "./rexyn-console-takeover/review.js";
-import {
-  consoleLocation,
-  parseReviewTicket,
-  type ReviewTicket,
-} from "./consoleWorkflows.js";
+import { executeManagedReview, guestIsVisible } from "./rexyn-console-takeover/review.js";
+import { consoleLocation, parseReviewTicket, type ReviewTicket } from "./consoleWorkflows.js";
 import type { ReviewReport } from "./consoleWiring.js";
 
 const POLL_INTERVAL_MS = 3000;
@@ -42,16 +32,10 @@ interface ConsoleTask {
 let started = false;
 let stopping = false;
 const localSessions = new Map<number, string>();
-const pending = new Map<
-  string,
-  { owner: number; payload: RexynConsoleOpenPayload }
->();
+const pending = new Map<string, { owner: number; payload: RexynConsoleOpenPayload }>();
 
 // 渲染层尚未挂载时只允许原窗口补取自己的开页通知。
-export function drainPendingConsoleOpens(
-  id: number,
-  session?: unknown,
-): RexynConsoleOpenPayload[] {
+export function drainPendingConsoleOpens(id: number, session?: unknown): RexynConsoleOpenPayload[] {
   if (stopping) return [];
   // 焦点可能仍在别的应用。只登记已验证主窗口内的本机会话，不以焦点替代会话归属。
   if (typeof session === "string" && /^[\w:@.-]{1,180}$/.test(session))
@@ -84,8 +68,7 @@ export function stopRexynConsoleExecutor(): void {
   localSessions.clear();
 }
 
-const delay = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function bridge(
   path: string,
@@ -128,11 +111,7 @@ async function pollLoop(ex: Executor): Promise<void> {
       const status = ex.supervisor.status();
       if (status.mode === "managed" && status.running && status.pid) {
         const ticket = parseReviewTicket(
-          await bridge(
-            "/api/v2/access/workspace/console/claim",
-            {},
-            ex.supervisor,
-          ),
+          await bridge("/api/v2/access/workspace/console/claim", {}, ex.supervisor),
         );
         if (stopping) return;
         if (ticket) {
@@ -162,15 +141,12 @@ function open(
 ): BrowserWindow | undefined {
   const focused = BrowserWindow.getFocusedWindow();
   const current =
-    focused && !focused.isDestroyed() && ex.main(focused.webContents.id)
-      ? focused
-      : undefined;
+    focused && !focused.isDestroyed() && ex.main(focused.webContents.id) ? focused : undefined;
   const target =
     owner ??
     current ??
     BrowserWindow.getAllWindows().find(
-      (win) =>
-        !win.isDestroyed() && win.isVisible() && ex.main(win.webContents.id),
+      (win) => !win.isDestroyed() && win.isVisible() && ex.main(win.webContents.id),
     );
   if (!target || target.isDestroyed() || !target.isVisible()) return;
   if (
@@ -180,11 +156,7 @@ function open(
     return;
   pending.set(payload.task_id, { owner: target.webContents.id, payload });
   const send = () => {
-    if (
-      target.isDestroyed() ||
-      pending.get(payload.task_id)?.payload !== payload
-    )
-      return;
+    if (target.isDestroyed() || pending.get(payload.task_id)?.payload !== payload) return;
     if (
       payload.session_id &&
       (localSessions.get(target.webContents.id) !== payload.session_id ||
@@ -193,8 +165,7 @@ function open(
       return;
     target.webContents.send(REXYN_CONSOLE_OPEN_CHANNEL, payload);
   };
-  if (target.webContents.isLoadingMainFrame())
-    target.webContents.once("did-finish-load", send);
+  if (target.webContents.isLoadingMainFrame()) target.webContents.once("did-finish-load", send);
   else send();
   return target;
 }
@@ -236,17 +207,15 @@ async function waitForGuest(
   url: string,
   session?: string,
   expires?: string,
+  login?: string,
+  target?: string,
 ): Promise<WebContents | undefined> {
-  const deadline = expires
-    ? Math.min(Date.parse(expires), Date.now() + 15000)
-    : Date.now() + 8000;
+  const deadline = expires ? Math.min(Date.parse(expires), Date.now() + 15000) : Date.now() + 8000;
   while (
     !stopping &&
     Date.now() < deadline &&
     !win.isDestroyed() &&
-    (session
-      ? localSessions.get(win.webContents.id) === session
-      : win.isFocused()) &&
+    (session ? localSessions.get(win.webContents.id) === session : win.isFocused()) &&
     ex.main(win.webContents.id)
   ) {
     const found = webContents
@@ -263,10 +232,11 @@ async function waitForGuest(
               guest.hostWebContents === win.webContents)) &&
           !guest.isLoadingMainFrame() &&
           ex.manager.isActiveLocalGuest(guest.id, win.id, session) &&
-          consoleLocation(url, guest.getURL()) !== "other" &&
+          consoleLocation(url, guest.getURL(), login) !== "other" &&
           (!session ||
             guest.getURL() === url ||
-            consoleLocation(url, guest.getURL()) === "login"),
+            guest.getURL() === target ||
+            consoleLocation(url, guest.getURL(), login) === "login"),
       );
     if (found.length > 1) return;
     if (found.length === 1) return found[0];
@@ -274,15 +244,9 @@ async function waitForGuest(
   }
 }
 
-async function review(
-  ex: Executor,
-  t: ReviewTicket,
-  pid: number,
-): Promise<void> {
+async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void> {
   const live = () =>
-    !stopping &&
-    ex.supervisor.status().pid === pid &&
-    ex.supervisor.status().running;
+    !stopping && ex.supervisor.status().pid === pid && ex.supervisor.status().running;
   if (!live()) return;
   const path = "/api/v2/access/workspace/console/";
   const ref = {
@@ -297,7 +261,7 @@ async function review(
   try {
     const win = await openReview(ex, t, live);
     const guest = win
-      ? await waitForGuest(ex, win, t.start, t.session, t.expiresAt)
+      ? await waitForGuest(ex, win, t.start, t.session, t.expiresAt, t.login, t.target)
       : undefined;
     let result: ReviewReport = {
       result: "panel_unavailable",
@@ -305,8 +269,7 @@ async function review(
       computer: 0,
     };
     // 失焦只允许把页面送到原面板，不取得网页控制权。
-    if (win && guest && !win.isDestroyed() && !win.isFocused())
-      result.result = "window_inactive";
+    if (win && guest && !win.isDestroyed() && !win.isFocused()) result.result = "window_inactive";
     else if (
       win &&
       guest &&
@@ -326,11 +289,7 @@ async function review(
             { ...ref, window, guest: guestId },
             ex.supervisor,
           )) as { version: number } | undefined;
-          if (
-            !next ||
-            !Number.isSafeInteger(next.version) ||
-            next.version !== t.version + 1
-          )
+          if (!next || !Number.isSafeInteger(next.version) || next.version !== t.version + 1)
             return false;
           Object.assign(ref, { window, guest: guestId, version: next.version });
           return true;
@@ -342,8 +301,7 @@ async function review(
           localSessions.get(win.webContents.id) === t.session,
       );
     }
-    if (live())
-      await bridge(path + "report", { ...ref, ...result }, ex.supervisor);
+    if (live()) await bridge(path + "report", { ...ref, ...result }, ex.supervisor);
   } finally {
     pending.delete(t.id);
   }

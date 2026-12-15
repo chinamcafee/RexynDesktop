@@ -57,7 +57,7 @@ try {
   if(window.scenario==="remove"){
    const project={id:"original",application_id:"sample",name:"示例服务",provider:"cloud-a",status:"DRAFT",environment:"dev"};
    const record={deploymentId:project.id,projectId:"scope-a",environmentId:"env-a",name:project.name,provider:project.provider,environment:project.environment,linked:true,revision:"version-2"};
-   if(q.path==="/api/projects")return reply({projects:window.removed?[]:[project],applications:[{id:"sample",name:project.name}]});
+   if(q.path==="/api/projects")return reply({retirementStates:window.projectRetirement?{original:window.projectRetirement}:{},projects:window.removed?[]:[project],applications:[{id:"sample",name:project.name}]});
    if(q.path==="/api/v2/access/workspace/deployments"){
     if(window.readConflict)return reply({error:{message:"工作台暂时不可读",nextStep:"请重新核对",details:"private-marker"}},503);
     if(window.legacy)return reply({deployments:[{...record,linked:false,projectId:"",environmentId:""}]});
@@ -74,6 +74,11 @@ try {
     window.retireWrites.push(q.body);
     if(q.path.endsWith("/decide")){
      if(!live||q.body.id!==live.id||q.body.digest!==live.digest||q.body.version!==live.version||q.body.confirmName!==project.name||q.body.confirm!==true||q.body.destroy!==live.cloudWrite)throw Error("wrong decision");
+     if(q.body.action==="pause"){
+       if(!live.canPause||q.body.destroy)throw Error("unexpected pause");
+       window.retirement={...live,id:"retire-after-pause",digest:"new-review-only",canApprove:true,canPause:false,blockers:[],actions:[{kind:"order_approval",id:"card-1",effect:"close",state:"pending"}]};
+       return reply(window.retirement,202);
+     }
      if(q.body.action==="reject"){window.retirement=null;return reply({...live,state:"rejected"})}
      if(q.body.action!==(live.state==="blocked"?"resume":"approve"))throw Error("unexpected action");
      live.version++;live.state="running";live.code="";live.completed=2;live.actions.forEach((item,i)=>item.state=i<2?"done":"pending");
@@ -327,6 +332,7 @@ try {
           stillPresent: false,
           scopeDrift: false,
           retirement: null,
+          projectRetirement: undefined,
           retireWrites: [],
           uiLocale: "zh-CN",
           ...properties,
@@ -353,7 +359,47 @@ try {
     };
     await page.setViewportSize({ width: 1200, height: 830 });
     await page.evaluate(() => (document.documentElement.className = "dark theme-zai-dark"));
+    const reviewWith = (code) => ({
+      deploymentId:"original", projectId:"scope-a",environmentId:"env-a", id:"retire-before",
+      version:3, digest:"review-before", state:"review", mode:"reconcile",code:"",
+      canPause:code==="execution_busy",canApprove:!code,canRemove:false,completed:0,
+      cloudWrite:false,blockers:code?[code]:[],expiresAt:new Date(Date.now()+600000).toISOString(),
+      actions:[{kind:"network",id:"network-original",effect:"retain",reason:"verification_required",state:"pending"}],
+    });
+    await reset({projectRetirement:"check_order",retirement:reviewWith("purchase_unknown")});
+    const orderButton=button("核对订单与退役");
+    await orderButton.waitFor({timeout:2500});
+    await shot("R10-sidebar-order");
+    await orderButton.click();
+    await page.getByRole("alert").first().waitFor();
+    assert.equal(await button("核对并继续").count(),0);
+    assert.equal(await button("确认退役").count(),0);
+    await shot("R11-unresolved-order");
+    await button("重新核对").click();
+    await button("核对并继续").waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.retireWrites.map(q=>q.action||q.mode)),["reconcile"]);
+    await page.keyboard.press("Escape");
+    await reset({projectRetirement:"pause",retirement:reviewWith("execution_busy")});
+    await button("暂停并核对退役").click();
+    await button("暂停交付并核对").waitFor();
+    await shot("R12-pause");
+    await button("暂停交付并核对").click();
+    await button("核对并继续").waitFor();
+    await wait("待审批的采购");
+    await wait("撤销待审报价");
+    await shot("R13-updated");
+    assert.deepEqual(await page.evaluate(()=>window.retireWrites.map(q=>q.action)),["pause"]);
+    await page.keyboard.press("Escape");
+    await reset({projectRetirement:"review",retirement:reviewWith("")});
+    await button("审核退役清单").click();
+    await button("核对并继续").waitFor();
+    await page.keyboard.press("Escape");
     await reset();
+    await button("发起退役").click();
+    await button("核对已释放资源").waitFor();
+    assert.equal(await page.evaluate(()=>window.retireWrites.length),0);
+    await page.keyboard.press("Escape");
+    console.log("retirement side button: blocked order, refresh, pause, signed review and idle passed");
     await open("删除部署项目");
     await button("确认删除").click();
     await button("退役与回收").click();

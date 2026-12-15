@@ -72,7 +72,7 @@ try {
   const tasks=Object.entries(stages).flatMap(([phase,keys])=>keys.map(key=>{
    const active=key===current;
    if(active)pending=true;
-   return {key,phase,evidence:key==="offers"?[{driver:"sdk",action:"ListOffers",result:"ok",count:4,requests:4},{driver:"cli",action:"PrepareOffers",result:"ok",count:4}]:[],state:state==="complete"?"complete":state==="review"?"pending":active?state:pending?"pending":"complete"};
+   return {key,phase,evidence:key==="offers"?[{driver:"sdk",action:"ListOffers",result:"ok",count:4,requests:4},{driver:"cli",action:"PrepareOffers",result:"ok",count:4}]:active && state==="blocked"?[{driver:"sdk",action:"control.bind",result:"rejected",requestId:"req-sample",cloudCode:"AccessDenied",permissionAction:"example:Bind",count:1}]:[],state:state==="complete"?"complete":state==="review"?"pending":active?state:pending?"pending":"complete"};
   }));
   const facts={instanceType:"2C4G",eligible:5,excluded:1,compared:4,hourlyCents:31,projectedCents:22630,comparedAt:"2026-12-14T00:20:00Z",verified:state==="complete"?23:state==="blocked"?0:15,total:23,machineId:"vm-example",installationId:"dep-demo",checks:state==="complete"?["docker","helm","raw"]:[],...(state==="complete"?{localPort:18362,entryId:"entry-1",leaseId:"lease-1",serviceId:"service-1",leaseExpiresAt:"2099-01-02T04:00:00Z"}:{})};
   return {canRequestConsole:state==="blocked"&&!assistance&&!window.unknown,proof:{registered:true,sshVerified:true,readerVerified:state==="complete",published:state==="complete",pendingWrite:!!window.unknown,liveAccess:state==="complete"&&!window.expired,drivers:{cli:4,sdk:4,...(assistance?{browser:1,computer:1}:{})},requests:4},job:{console:assistance,id:"job-1",version:4,digest:"snapshot1",intent,tasks,state,current:state==="complete"||state==="review"?"":current,code:state==="blocked"?"storage_grant_authorization":"",facts:state==="review"?{}:facts,updatedAt:"2026-12-14T00:24:00Z"},providerPlan:{resources:{Group:"sg-example",Key:"key-example",Machine:"vm-example"},storage:{managementPolicy:"control-example",workloadPolicy:"read-write-example",managementDocument:"approved control",workloadDocument:"approved objects",trust:"trusted service"}}};
@@ -291,6 +291,8 @@ try {
     await shot("D04-progress");
     await button("暂停任务").click();
     await wait("核对后继续");
+    await page.getByText(/AccessDenied/).first().waitFor();
+    assert.match(await page.locator("body").innerText(), /example:Bind/);
     await shot("D05-blocked");
     await button("只读核对控制台").click();
     await wait("正在核对控制台");

@@ -54,6 +54,8 @@ export type RetirementPlan = Scope & {
   code: string;
   cloudWrite: boolean;
   canRemove: boolean;
+  canApprove?: boolean;
+  canPause?: boolean;
   expiresAt: string;
 };
 const base = "/api/v2/access/workspace/";
@@ -65,7 +67,7 @@ type Command =
   | {
       type: "decide";
       plan: RetirementPlan;
-      action: "approve" | "reject" | "resume";
+      action: "approve" | "reject" | "resume" | "pause";
       name: string;
       acknowledged: boolean;
     };
@@ -86,6 +88,8 @@ function validPlan(row: RetirementPlan, scope: Scope) {
     typeof row.code === "string" &&
     Number.isFinite(Date.parse(row.expiresAt)) &&
     typeof row.cloudWrite === "boolean" &&
+    (row.canApprove === undefined || typeof row.canApprove === "boolean") &&
+    (row.canPause === undefined || typeof row.canPause === "boolean") &&
     Array.isArray(row.blockers) &&
     row.blockers.every((v) => typeof v === "string") &&
     Array.isArray(row.actions) &&
@@ -167,6 +171,7 @@ export function useRetirement(project: DeploymentProject) {
           if (
             !validPlan(p, scope) ||
             command.name !== name ||
+            (command.action === "pause" && (!p.canPause || p.cloudWrite || p.state !== "review")) ||
             (command.action !== "reject" && p.cloudWrite && !command.acknowledged)
           )
             throw new Error(t("invalid"));
@@ -190,7 +195,9 @@ export function useRetirement(project: DeploymentProject) {
           result?.state === "idle" ||
           !validPlan(result, scope) ||
           (command.type === "decide" &&
-            (result.id !== command.plan.id || result.digest !== command.plan.digest))
+            (command.action === "pause"
+              ? result.state !== "review" || result.mode !== command.plan.mode
+              : result.id !== command.plan.id || result.digest !== command.plan.digest))
         ) {
           throw new Error(t("invalid"));
         }
@@ -253,9 +260,14 @@ export function retirementHelp(code: string) {
     case "operation_unavailable":
     case "provider_unavailable":
       return "driver";
-    case "purchase_unknown":
-    case "order_pending":
     case "execution_busy":
+      return "busy";
+    case "write_unconfirmed":
+      return "write";
+    case "purchase_unknown":
+    case "order_conflict":
+      return "pendingOrder";
+    case "order_pending":
     case "installation_busy":
       return "order";
     case "billing_scope":

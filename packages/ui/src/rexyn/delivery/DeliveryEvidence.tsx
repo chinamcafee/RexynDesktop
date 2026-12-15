@@ -24,10 +24,7 @@ export function DeliveryTool({
 }) {
   const t = useDeliveryText();
   return (
-    <div
-      className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-xs"
-      role="status"
-    >
+    <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-xs" role="status">
       {loading ? (
         <span className="text-foreground-subtle">{t("driver.checking")}</span>
       ) : error ? (
@@ -35,9 +32,7 @@ export function DeliveryTool({
           {error}
         </span>
       ) : !tool ? (
-        <span className="text-warning-surface-foreground">
-          {t("driver.unknown")}
-        </span>
+        <span className="text-warning-surface-foreground">{t("driver.unknown")}</span>
       ) : (
         <>
           <span className="font-medium">{tool.label}</span>
@@ -70,15 +65,12 @@ export function DeliveryEvidence({ item }: { item: Delivery }) {
     job: { facts, intent },
     proof,
   } = item;
-  const months =
-    intent.compute?.billing === "PREPAID"
-      ? intent.compute.periodMonths
-      : undefined;
+  const months = intent.compute?.billing === "PREPAID" ? intent.compute.periodMonths : undefined;
   const hours = months ?? intent.pricing?.projectionHours;
   const unit = intent.pricing?.currency;
-  const receipts = (
-    ["registered", "sshVerified", "readerVerified", "published"] as const
-  ).filter((k) => proof?.[k]);
+  const receipts = (["registered", "sshVerified", "readerVerified", "published"] as const).filter(
+    (k) => proof?.[k],
+  );
   const port = facts.localPort;
   const live = !!(
     proof?.liveAccess &&
@@ -89,15 +81,37 @@ export function DeliveryEvidence({ item }: { item: Delivery }) {
     facts.leaseExpiresAt &&
     Date.parse(facts.leaseExpiresAt) > Date.now()
   );
+  const task = item.job.tasks.find((entry) => entry.key === item.job.current);
+  // 只展示当前受阻步骤的结构化回执，避免把旧步骤或原始响应中的敏感内容带入页面。
+  const diagnostic = ["blocked", "failed"].includes(item.job.state)
+    ? task?.evidence
+        ?.slice()
+        .reverse()
+        .find(
+          (entry) =>
+            entry.driver === "sdk" &&
+            entry.result === "rejected" &&
+            entry.cloudCode &&
+            entry.requestId,
+        )
+    : undefined;
   const channels = channelKeys.filter((k) => (proof?.drivers?.[k] ?? 0) > 0);
   const quote = !!(facts.eligible && facts.eligible > 0);
-  if (!quote && !receipts.length && !facts.leaseId && !channels.length)
-    return null;
+  if (!diagnostic && !quote && !receipts.length && !facts.leaseId && !channels.length) return null;
   return (
     <section
       aria-label={t("driver.evidence")}
       className="mt-3 min-w-0 divide-y divide-border rounded-xl border border-border bg-background px-3 text-ui-sm tabular-nums"
     >
+      {diagnostic && (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 break-all py-2.5 text-ui-caption">
+          <span className="font-medium text-warning">{diagnostic.cloudCode}</span>
+          <code>{diagnostic.permissionAction || diagnostic.action}</code>
+          <span className="select-text font-mono text-ui-sm text-foreground-subtle">
+            {diagnostic.requestId}
+          </span>
+        </div>
+      )}
       {quote ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
           <span className="font-medium">
@@ -107,9 +121,7 @@ export function DeliveryEvidence({ item }: { item: Delivery }) {
               excluded: facts.excluded ?? 0,
             })}
           </span>
-          {facts.instanceType ? (
-            <span className="break-all">{facts.instanceType}</span>
-          ) : null}
+          {facts.instanceType ? <span className="break-all">{facts.instanceType}</span> : null}
           {facts.projectedCents && hours && hours > 0 && unit ? (
             <span>
               {t(months ? "driver.monthly" : "driver.rate", {
@@ -130,8 +142,7 @@ export function DeliveryEvidence({ item }: { item: Delivery }) {
           <span className="text-foreground-subtle">{t("driver.evidence")}</span>
           {channels.map((key) => (
             <span key={key} className="inline-flex gap-1.5">
-              {t("driver." + key)}{" "}
-              <span className="font-mono">{proof?.drivers?.[key]}</span>
+              {t("driver." + key)} <span className="font-mono">{proof?.drivers?.[key]}</span>
             </span>
           ))}
           <span className="ml-auto text-xs text-foreground-subtle">
@@ -192,8 +203,7 @@ export function ReviewStatus({
       ? "held"
       : review?.state === "reviewed"
         ? "reviewed"
-        : review?.state === "panel_unavailable" ||
-            review?.state === "operator_required"
+        : review?.state === "panel_unavailable" || review?.state === "operator_required"
           ? "noPanel"
           : review?.state === "window_inactive"
             ? "windowInactive"
@@ -212,13 +222,14 @@ export function ReviewStatus({
       {state === "reviewed" ? (
         <MonitorCheck aria-hidden="true" className="size-4" />
       ) : (
-        <CircleAlert
-          aria-hidden="true"
-          className="size-4 text-foreground-subtle"
-        />
+        <CircleAlert aria-hidden="true" className="size-4 text-foreground-subtle" />
       )}
       <span>{t("driver." + state)}</span>
-      {item.canRequestConsole && onRequest && !pending && !review ? (
+      {item.canRequestConsole &&
+      onRequest &&
+      !pending &&
+      !heldReview(item.job) &&
+      review?.state !== "outcome_unknown" ? (
         <Button
           size="sm"
           className="ml-auto"

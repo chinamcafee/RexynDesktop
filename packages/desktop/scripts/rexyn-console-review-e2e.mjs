@@ -35,12 +35,21 @@ import {resolveBridgeBinary,signAccessRequest} from "./packages/desktop/src/main
 import {BrowserGuestManager} from "./packages/desktop/src/main/browserView/browserGuestManager.ts";
 import {applyEmbeddedBrowserPermissionPolicy} from "./packages/desktop/src/main/embeddedBrowserPermissionPolicy.ts";
 import {executeManagedReview} from "./packages/desktop/src/main/rexyn-console-takeover/review.ts";
+import {consoleLocation,parseReviewTicket} from "./packages/desktop/src/main/consoleWorkflows.ts";
 app.setPath("userData",__dirname+"/profile");
 assert.equal(resolveBridgeBinary({resourcesDir:__dirname,env:{REXYN_BRIDGE_BIN:process.execPath}}),null);
 assert.equal(resolveBridgeBinary({env:{REXYN_BRIDGE_BIN:process.execPath}}),process.execPath);
 app.commandLine.appendSwitch("disable-background-networking");
 const base="https://control.fixture.invalid";
 const ticket={job:"delivery-fixture",id:"assist-a",version:6,digest:"1".repeat(64),vendor:"fourth",identity:"fourth:id",step:"roles",region:"one",session:"sess_1",start:base+"/identity",target:base+"/identity/roles",label:"Roles",account:"100001",subject:"project-role"};
+const separateLogin=process.env.REXYN_TEST_SEPARATE_LOGIN==="1";
+const entry="https://account.fixture.invalid/login";
+const sample={...ticket,login:entry,expiresAt:new Date(Date.now()+50000).toISOString()};
+assert(parseReviewTicket(sample));
+for(const login of ["http://account.fixture.invalid/login",entry+"?nested",entry+"#hash","https://user@account.fixture.invalid/login","https://account.fixture.invalid:8888/login"])assert(!parseReviewTicket({...sample,login}));
+assert.equal(consoleLocation(ticket.start,entry+"?next=app",entry),"login");
+for(const url of [entry+"/other","https://account.fixture.invalid.evil/login","https://user@account.fixture.invalid/login","https://account.fixture.invalid/%6cogin"])assert.equal(consoleLocation(ticket.start,url,entry),"other");
+assert.equal(consoleLocation(ticket.start,entry),"other");
 app.whenReady().then(async()=>{
  // Never touch the real clipboard. Exercise the installed handlers with
  // synthetic permission requests and an isolated store.
@@ -68,6 +77,7 @@ app.whenReady().then(async()=>{
  let scenario="plain",targets=0;
  await session.defaultSession.protocol.handle("https",req=>{
    const u=new URL(req.url);
+   if(u.origin+u.pathname===entry)return new Response("<input type=password>",{headers:{"Content-Type":"text/html"}});
    if(u.origin!==base)return new Response("",{status:403});
    const reached=u.pathname==="/identity/roles";
    if(reached)targets++;
@@ -145,7 +155,8 @@ app.whenReady().then(async()=>{
  }
  // Real loopback fetch + signature bytes, while using a disposable local Bridge fixture.
  scenario="plain";
- await guest.loadURL(ticket.start);
+ if(separateLogin) ticket.login=entry;
+ await guest.loadURL(separateLogin?entry+"?next=app":ticket.start);
  const token=randomBytes(24).toString("hex");
  const signingKey=randomBytes(32).toString("hex");
  const marks=new Map();
@@ -185,7 +196,7 @@ app.whenReady().then(async()=>{
     }else{
       assert.equal(body.job,ticket.job);assert.equal(body.digest,ticket.digest);
       assert(!raw.includes(ticket.start));assert(!raw.includes(ticket.account));
-      if(fixture===win){assert.equal(body.version,ticket.version+1);assert.equal(body.result,"reviewed");}
+      if(fixture===win){assert.equal(body.version,ticket.version+1);assert.equal(body.result,separateLogin?"login_required":"reviewed");if(separateLogin){assert.equal(body.computer,0);assert.equal(body.browser,1);assert.equal(targets,navigationCount);}}
       else {assert.equal(body.window,0); assert.equal(body.result,"window_inactive");assert.equal(body.browser,0);assert.equal(targets,navigationCount);}
       res.end(JSON.stringify({state:body.result}));complete.resolve(body.result);
     }
@@ -217,6 +228,7 @@ app.whenReady().then(async()=>{
       PATH: process.env.PATH,
       TMPDIR: dir,
       LANG: "en_US.UTF-8",
+      REXYN_TEST_SEPARATE_LOGIN: process.env.REXYN_TEST_SEPARATE_LOGIN==="1"?"1":"0",
       REXYN_TEST_REVIEW_BACKGROUND: process.env.REXYN_TEST_REVIEW_BACKGROUND === "1" ? "1" : "0",
     },
     stdio: "inherit",

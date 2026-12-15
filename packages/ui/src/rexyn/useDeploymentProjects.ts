@@ -17,7 +17,14 @@ export interface DeploymentProject {
   source_workspace_path?: string;
   resources?: DeploymentResource[];
   workspaceComputeCount?: number;
-  retirementState?: "review" | "running" | "blocked" | "complete";
+  retirementState?:
+    | "review"
+    | "running"
+    | "blocked"
+    | "complete"
+    | "check_order"
+    | "recheck"
+    | "pause";
   status: string;
 }
 

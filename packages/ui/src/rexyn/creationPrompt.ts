@@ -66,9 +66,7 @@ export function withRexynConversationRules(prompt: string): string {
 export const REXYN_PROJECT_CREATE_VIBE_MARKDOWN = buildSkillMentionMarkdown(
   REXYN_PROJECT_CREATE_SKILL,
 );
-const REXYN_COMPUTE_PROVISION_MARKDOWN = buildSkillMentionMarkdown(
-  REXYN_COMPUTE_PROVISION_SKILL,
-);
+const REXYN_COMPUTE_PROVISION_MARKDOWN = buildSkillMentionMarkdown(REXYN_COMPUTE_PROVISION_SKILL);
 export const REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS = [
   REXYN_PROJECT_CREATE_SKILL,
   REXYN_COMPUTE_PROVISION_SKILL,
@@ -94,9 +92,7 @@ ${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} **通用底层规则：云资源命名与�
  */
 export function rexynProjectCreatePrompt(template: "k3s" | "blank"): string {
   const chosen =
-    template === "k3s"
-      ? "K3s 集群（template=k3s）"
-      : "空白（template=blank，形态由评估器决定）";
+    template === "k3s" ? "K3s 集群（template=k3s）" : "空白（template=blank，形态由评估器决定）";
   return `${REXYN_PROJECT_CREATE_VIBE_PROMPT}
 
 【已由界面确定，不要再问】项目类型 = 部署项目（standard），模板 = ${chosen}。现在只问应用名与目标环境（dev / test / staging / prod 里选一个），然后创建项目元数据并建第一个环境；需要计算资源时按技能继续采购或接入。`;
@@ -162,6 +158,6 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
 1. 先用 rexyn_workspace_list 核对原项目和环境，再用 rexyn_delivery_preflight 核对默认镜像、清单和历史状态。旧项目传工作台项目与环境两个编号，follow_job 继续原任务，review_original 先查 latest.id 并按未完成步骤续跑，review_orphan、verify_machine 或 reconcile_order 时保留现场并先对账，不重购、不手改项目库。用 rexyn_cloud_vendors 核对云厂商。新购首轮 AskUserQuestion 的第一题必须为「计费方式」，单选「按量付费」或「包年包月」，可同轮确认环境、地域与 SSH 登录方式；先等选择再按对应单位询问预算。其余缺项合并确认，已明确的选项无需重问。资源名由适配器按规则派生，不单独询问大小写和前缀。镜像包可用时不搜索本机文件。选择同环境已接管身份。新建项目用 ${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 的 RexynProjectCreate 一次，核对工作台编号和部署来源，建项后直接继续。
 2. 参考 ${REXYN_COMPUTE_PROVISION_MARKDOWN} 的受管交付分支。需要新购时用 rexyn_cloud_discover 确认可用区、Ubuntu LTS x86_64 公共镜像、VPC 与无冲突的专用子网。新购必须在建项前通过 AskUserQuestion 的「SSH 登录方式」单选卡取得明确选择，无默认值。按预检 sshOptions 的厂商能力依次提供「本机新建密钥对」「由当前云厂商创建密钥对」「使用本机已有密钥对」（仅 localKeys 非空）「使用密码」。按选择传 compute.ssh_method=local_new、cloud_new、local_existing 或 password。已有密钥只传 local_key_id，有多把时按公钥指纹选定。跳过或未回答不采购。按量付费传 compute.billing=POSTPAID，按元/小时询问预算，0.50 元/小时传 hourly_limit_yuan=0.50。包年包月传 PREPAID，必须先按预检 billingOptions 的 periodMonths 询问时长，再按元/月询问单台月预算上限，传 period_months 与 monthly_limit_yuan，不得同时传小时限额。都允许两位小数。包年包月展示月均价与整期总价，到期不自动续费。默认单台裸机、50 GB 系统盘、公网按流量计费、可用规格实时报价最低、入站仅本机出口 SSH。不指定机型时省略 instance_type。复用时先查 rexyn_delivery_status 及 rexyn_artifact_source，已购、已安装或订单不明确时严禁传 compute。
-3. 用工作台 projectId、environmentId 作为 project_id、environment_id，工作台 deploymentId 仅作为 source_deployment_id。一次调用 rexyn_delivery_start，application=kkrepo、mode=all。未指定存储时采用同地域专用私有桶、最小控制和运行权限。由 Bridge 在范围确认和费用审批后执行。不要额外发起采购、建网、安装、裸 SSH 转发或手工发布。保持身份不变，不读取凭据文件。
-4. 保留任务 id。review、running、waiting 时持续调用 rexyn_delivery_status 等待，不发送额外指令、不重复询问。确需控制台补权时在原会话调用 rexyn_cloud_grant，传原任务 delivery_id、vendor_id 和 identity_id；对象存储用 capability=storage.object，仅按已授权 providerPlan 中的策略与实例范围操作。区分面板与登录：只有 login_required 才请求本人登录。panel_unavailable 或旧 operator_required 先提示在原会话点「打开控制台」，不得声称页面已打开，window_inactive 时提示切回。Browser Use 处理已登录控制台，超出授权须由我批准。回读实际变更并用 rexyn_cloud_grants_sync 同步，按原 id、version 和 digest 调 rexyn_delivery_resume。订单不明或拒绝时停止写入；本人验证未答复必须等待，不允许扩大权限。禁止找本机令牌、手拼 Bridge 请求或用 shell 替代上述受管工具。
+3. 用工作台 projectId、environmentId 作为 project_id、environment_id，工作台 deploymentId 仅作为 source_deployment_id。新购时明确传顶层 region（已确认的地域）及 compute.zone（可用区）。一次调用 rexyn_delivery_start，application=kkrepo、mode=all。未指定存储时采用同地域专用私有桶、最小控制和运行权限。由 Bridge 在范围确认和费用审批后执行。不要额外发起采购、建网、安装、裸 SSH 转发或手工发布。保持身份不变，不读取凭据文件。
+4. 保留任务 id。遇到拒绝首先查看 job.diagnosis 的错误码、请求号与 permissionAction，优先用 grant_advice 核实本次操作。不要用整份账号缺口代替本次授权，不凭空添加修改或删除权限。审批要明确列出最终动作、主体、资源和条件，通配资源必须单独说明，改变动作或扩大范围要重新征得批准。review、running、waiting 时持续调用 rexyn_delivery_status 等待，不发送额外指令、不重复询问。确需控制台补权时在原会话调用 rexyn_cloud_grant，传原任务 delivery_id、vendor_id 和 identity_id；对象存储用 capability=storage.object，仅按已授权 providerPlan 中的策略与实例范围操作。区分面板与登录：只有 login_required 才请求本人登录。panel_unavailable 或旧 operator_required 先提示在原会话点「打开控制台」，不得声称页面已打开，window_inactive 时提示切回。Browser Use 处理已登录控制台，超出授权须由我批准。回读实际变更并用 rexyn_cloud_grants_sync 同步，按原 id、version 和 digest 调 rexyn_delivery_resume。订单不明或拒绝时停止写入；本人验证未答复必须等待，不允许扩大权限。禁止找本机令牌、手拼 Bridge 请求或用 shell 替代上述受管工具。不得检查应用二进制、源码或本机状态库找错误。不要在网页重复打开登录标签，原控制台已登录时只在原会话重新核对。采购明确拒绝时不要求用户申请特殊资格；结果不明时查原回执，实例为空不能证明未扣费。用户选择回滚后停止正向交付，用 rexyn_retirement_plan 提交一次对应模式，后续只用 rexyn_retirement_status。仅 canApprove=true 时提示点击侧栏「审核退役清单」。有阻断时说明原因，禁止反复提审或询问是否已确认。
 5. 完整交付必须收到 complete，并核对机器和安装编号、仓库数量、Docker / Helm / Raw 内容校验、发布回执、受管入口和服务级租约。汇报到期时间和工作台入口。缺任一证据时明确指出未完成阶段。`;
