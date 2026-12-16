@@ -184,6 +184,21 @@ export function DeliveryEvidence({ item }: { item: Delivery }) {
   );
 }
 
+export function consoleIssueLabel(issue?: string) {
+  if (issue === "account_unverified") return "grantAccount";
+  if (issue === "role_unverified") return "grantRole";
+  if (issue === "operator_unverified") return "grantOperator";
+  if (issue === "operator_changed") return "grantOperatorChanged";
+  if (issue === "role_mismatch") return "grantRoleMismatch";
+  if (issue === "account_changed") return "grantCloudAccount";
+  if (issue === "permission_denied") return "grantDenied";
+  if (issue === "page_loading") return "grantLoading";
+  if (issue === "page_timeout") return "grantTimeout";
+  if (issue === "sdk_unavailable" || issue === "credential_unavailable") return "grantDirectory";
+  if (issue === "authorization_outdated") return "grantOutdated";
+  if (issue === "principal_changed") return "grantMismatch";
+}
+
 export function ReviewStatus({
   item,
   onRequest,
@@ -224,7 +239,7 @@ export function ReviewStatus({
       ) : (
         <CircleAlert aria-hidden="true" className="size-4 text-foreground-subtle" />
       )}
-      <span>{t("driver." + state)}</span>
+      <span>{t((!pending && consoleIssueLabel(review?.state)) || "driver." + state)}</span>
       {item.canRequestConsole &&
       onRequest &&
       !pending &&

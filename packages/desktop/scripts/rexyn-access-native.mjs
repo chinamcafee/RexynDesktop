@@ -26,7 +26,7 @@ try {
     electron,
     `const handlers={};const session={defaultSession:{}};
  module.exports={handlers,session,app:{isPackaged:false},ipcMain:{handle:(name,fn)=>{handlers[name]=fn}},
- BrowserWindow:{fromWebContents:()=>({})},net:{fetch:async url=>new Response(JSON.stringify(url.endsWith("/launch")?global.receipt:{bindingId:"bind_test",launched:true}),{status:200})}};`,
+ BrowserWindow:{fromWebContents:webContents=>({webContents,isDestroyed:()=>false})},net:{fetch:async url=>new Response(JSON.stringify(url.endsWith("/identity-check")?global.sdk:url.endsWith("/launch")?global.receipt:{bindingId:"bind_test",launched:true}),{status:200})}};`,
   );
   const stub = join(temp, "ports.cjs");
   await writeFile(
@@ -41,11 +41,14 @@ try {
   );
   const entry = `import {registerRexynBridgeIpc} from "./packages/desktop/src/main/rexynBridgeIpc";
  import {handlers,session} from "electron";
- registerRexynBridgeIpc({sign:()=>"fixture"},id=>id===11,"/isolated/app/renderer/index.html",owner=>[{owner}]);
+  registerRexynBridgeIpc({sign:()=>"fixture",status:()=>({pid:global.fixturePid,mode:"managed",running:true})},id=>id===11,"/isolated/app/renderer/index.html",owner=>[{owner}],()=>({
+   check:async(vendor,acct,live)=>{if(!live()||vendor!=="test"||acct!=="123456")throw Error("bad binding");if(global.changeProcess)global.fixturePid++;return {page:"ready",account:"verified",operator:"verified",login:"authenticated",focus:"background",actor:"not-returned"}},
+   dispose:()=>global.disposed++
+ }));
  export const request=(path,{id=11,url=process.env.ELECTRON_RENDERER_URL,child=false,partition=false}={})=>{
- const sender={id,mainFrame:{},session:partition?{}:session.defaultSession,getURL:()=>url};
+ const sender={id,mainFrame:{},isDestroyed:()=>false,session:partition?{}:session.defaultSession,getURL:()=>url};
  if(path==="drain")return handlers["rexyn:console:drain"]({sender,senderFrame:child?{}:sender.mainFrame});
- return handlers["rexyn:console:request"]({sender,senderFrame:child?{}:sender.mainFrame},{path,method:"POST",body:{}});};`;
+ return handlers["rexyn:console:request"]({sender,senderFrame:child?{}:sender.mainFrame},{path,method:"POST",body:{vendor:"test",identityId:"test:demo"}});};`;
   // Alias all process-launch primitives at bundle time. Check the result before running.
   const built = await build({
     bundle: true,
@@ -102,6 +105,41 @@ try {
   ]) {
     assert.equal((await request(path)).status, 403);
   }
+  const check = "/api/v2/access/workspace/identity-check";
+  global.fixturePid = 18;
+  global.disposed = 0;
+  global.sdk = {
+    role: "verified",
+    permission: "verified",
+    targetAccount: "123456",
+    vendor: "test",
+    checkedAt: "2026-01-01T00:00:00Z",
+    policyCount: 4,
+    raw: "must-not-leak",
+  };
+  const view = await request(check);
+  assert.equal(view.status, 200);
+  assert(!/123456|not-returned|must-not-leak/.test(view.body));
+  const details = JSON.parse(view.body);
+  assert.equal(details.browser.focus, "background");
+  assert.equal(details.browser.operator, "verified");
+  assert.equal(details.policyCount, 4);
+  assert.equal(global.disposed, 1);
+  assert.equal((await request(check, { child: true })).status, 403);
+  assert.equal((await request(check.replace("identity", "%69dentity"))).status, 403);
+  assert.equal((await request(check + "?view=all")).status, 403);
+  global.sdk.permission = "permission_denied";
+  global.sdk.role = "not-returned";
+  const limited = JSON.parse((await request(check)).body);
+  assert.equal(limited.role, "unknown");
+  assert.equal(limited.policyCount, undefined);
+  assert.equal(limited.permission, "permission_denied");
+  global.changeProcess = true;
+  assert.equal((await request(check)).status, 409);
+  assert.equal(global.disposed, 3);
+  console.log(
+    "identity projection: isolated sender, exact path, explicit permission, stale process and raw field filtering OK",
+  );
   const before = process.env.KUBECONFIG;
   assert.equal((await run("ide", "kubernetes")).status, 200);
   assert.equal((await run("terminal", "kubernetes")).status, 200);

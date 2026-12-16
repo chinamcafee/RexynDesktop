@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { AuthorityTicket, AuthorityObservation, AuthorityPort } from "./authorityContract.js";
+import type {
+  AuthorityTicket,
+  AuthorityObservation,
+  AuthorityPort,
+} from "../../authorityContract.js";
 import { camDOM, readCamEditor } from "./camDOM.js";
 
 const origin = "https://console.cloud.tencent.com";
@@ -63,9 +67,9 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
   let policyId = t.owned.id;
   let href = "";
   async function read<T>(op: string, expected = "", wait = true): Promise<T> {
+    // 结构仍未渲染时将原页交回只读观察。禁止慢页面反复导航。
+    const initial = t.step === "inspect" && !t.closing && t.initial !== false;
     const end = Date.now() + (wait ? (op === "loaded" ? 8500 : 4700) : 0);
-    // 同页填写表单后菜单可能已经收起。每次观察最多展开一次，写入派发后禁止补做输入。
-    let hovered = false;
     let failure = "inventory_incomplete";
     do {
       const arg = {
@@ -85,18 +89,9 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
           waiting?: string;
           value?: T;
           model?: boolean;
-          hover?: { x: number; y: number };
           point?: { x: number; y: number };
-        }>(camDOM + "(" + JSON.stringify({ ...arg, modelText, probeOnly }) + ")");
+        }>(camDOM + "(" + JSON.stringify({ ...arg, modelText, probeOnly }) + ")", op === "loaded");
       let v = await readPage();
-      if (v?.hover && !hovered && wait) {
-        const pt = v.hover;
-        await p.hoverAccount(pt, async () => {
-          const next = await readPage(undefined, true);
-          return next?.hover?.x === pt.x && next.hover.y === pt.y;
-        });
-        hovered = true;
-      }
       if (v?.point) {
         if (op !== "syntax" && op !== "usage") throw new Error("navigation_changed");
         const point = v.point;
@@ -123,6 +118,9 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
         v?.waiting === "account_unverified" || v?.waiting === "role_unverified"
           ? v.waiting
           : "inventory_incomplete";
+      // The role document is already present. The outer owner can now wait
+      // without requiring foreground focus, and only recheck on fresh evidence.
+      if(initial && op==="loaded" && v?.waiting==="role_unverified")throw new Error(v.waiting);
       if (v?.error) throw new Error(v.error);
       if (v?.value !== undefined) return v.value;
       if (!wait) break;
@@ -141,19 +139,23 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
     await p.enter();
   }
   const roleURL = () => roles + "/detail?roleId=" + roleId;
-  async function observe(): Promise<AuthorityObservation> {
+  async function observe(beforeWrite = false): Promise<AuthorityObservation> {
     if (!roleId) {
       await go(roles);
       roleId = await read<string>("role");
     }
     await go(roleURL());
-    const bindings = await read<AuthorityObservation["bindings"]>("bindings");
+    // 绑定取自受管 SDK 对同一角色的完整查询。明确的读取拒绝才允许依赖网页清单。
+    const sdk =
+      beforeWrite && t.directory?.permissionState === "verified" ? t.directory.bindings : undefined;
+    const bindings = sdk ?? (await read<AuthorityObservation["bindings"]>("bindings"));
     const obs: AuthorityObservation = {
       role,
       roleId,
       account,
       complete: true,
       bindings,
+      ...(sdk ? { sdkBindings: true } : {}),
       relations: [],
     };
     await go(policies);
@@ -177,7 +179,7 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
     obs.relations = await read<string[]>("relations");
     return obs;
   }
-  const x = await observe();
+  const x = await observe(true);
   if (t.step === "inspect") return x;
   if (
     t.roleId !== x.roleId ||
@@ -210,8 +212,10 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
       await read("deleteDraft");
     } else {
       await go(roleURL());
-      const rows = await read("bindings");
-      if (canonical(rows) !== canonical(x.bindings)) throw new Error("inventory_incomplete");
+      const rows = await read<AuthorityObservation["bindings"]>("bindings");
+      const byID = (items: AuthorityObservation["bindings"]) =>
+        canonical([...items].sort((a, b) => a.id.localeCompare(b.id)));
+      if (byID(rows) !== byID(x.bindings)) throw new Error("inventory_incomplete");
       if (t.step === "attach") {
         await read("authorize", "", false);
         await lookup(true);

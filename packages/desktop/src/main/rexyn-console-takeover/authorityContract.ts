@@ -1,7 +1,18 @@
 import type { ReviewTicket } from "../consoleWorkflows.js";
 
 type Binding = { id: string; name: string; version?: string };
+export type RoleDirectory = {
+  roleState: "verified" | "permission_denied";
+  permissionState: "verified" | "permission_denied";
+  bindings: Binding[] | null;
+  policyState?: "verified" | "absent" | "permission_denied";
+  policyId?: string;
+  document?: string;
+};
 export type AuthorityObservation = {
+  operatorProof?: string;
+  passive?: boolean;
+  sdkBindings?: boolean;
   account: string;
   role: string;
   roleId: string;
@@ -16,17 +27,23 @@ export interface AuthorityTicket extends ReviewTicket {
   driver: string;
   roleId?: string;
   closing?: boolean;
+  directory?: RoleDirectory | null;
+  operatorProof?: string;
+  initial?: boolean;
   owned: Binding;
   policy: { account: string; role: string; name: string; document: string; until: string };
 }
-export type AuthorityReport = { result: string; observation?: AuthorityObservation };
+export type AuthorityReport = {
+  result: string;
+  readbackIssue?: string;
+  observation?: AuthorityObservation;
+};
 export type AuthorityPort = {
   navigate(url: string): Promise<void>;
-  evaluate<T>(code: string): Promise<T>;
+  evaluate<T>(code: string, readinessOnly?: boolean): Promise<T>;
   enter(): Promise<void>;
   replace(text: string): Promise<void>;
   readEditor(): Promise<string>;
-  hoverAccount(point: { x: number; y: number }, verify: () => Promise<boolean>): Promise<void>;
   readOnlyTab(point: { x: number; y: number }, verify: () => Promise<boolean>): Promise<void>;
   check(): void;
   dispatch(before: AuthorityObservation): Promise<void>;

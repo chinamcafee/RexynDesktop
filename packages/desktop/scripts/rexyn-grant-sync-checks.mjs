@@ -81,7 +81,12 @@ export async function verifyInboxWatch({ page, shot, inboxReview, reset }) {
     window.dispatchEvent(new Event("focus"));
   });
   await tray.waitFor({ state: "hidden", timeout: 1500 });
-  await publish("verify_account", "role_unverified", 19, "核对部署角色");
+  await publish("verify_operator", "operator_unverified", 19, "核对网页登录人");
+  await publish("verify_operator", "operator_changed", 20, "网页登录人已变化");
+  await publish("verify_role", "role_mismatch", 21, "部署角色不符");
+  await publish("check_permission", "permission_denied", 22, "核对读取权限");
+  await publish("check_page", "page_timeout", 23, "检查控制台加载状态");
+  await publish("verify_role", "role_unverified", 24, "核对部署角色");
   // 点击前立即断联。失联后的历史卡片不再可见，也不能提交旧版本。
   await page.evaluate(() => {
     window.inboxWatch.fail = true;
@@ -154,5 +159,81 @@ export async function verifyGrantLabels({ page, button, wait }) {
     window.showRecovery("blocked", { state: "attention", issue: "tab_inactive", version: 13 }),
   );
   await wait("切回原控制台标签后自动继续");
+  for (const [index, [issue, expected]] of [
+    ["operator_unverified", "正在等待网页登录人信息"],
+    ["operator_changed", "网页登录人已变化"],
+    ["role_mismatch", "目标角色与部署身份不符"],
+    ["permission_denied", "无权读取角色或策略"],
+    ["page_loading", "正在等待控制台加载"],
+    ["page_timeout", "控制台页面加载超时"],
+    ["account_changed", "当前控制台账号与部署账号不符"],
+  ].entries()) {
+    await page.evaluate(
+      ({ issue, version }) =>
+        window.showRecovery("blocked", { state: "attention", issue, version }),
+      { issue, version: index + 24 },
+    );
+    await wait(expected);
+    assert.equal(await button("打开控制台").count(), 0);
+  }
+  for (const [state, expected] of [
+    ["operator_unverified", "正在等待网页登录人信息"],
+    ["role_mismatch", "目标角色与部署身份不符"],
+    ["permission_denied", "无权读取角色或策略"],
+  ]) {
+    await page.evaluate((state) => {
+      window.recovery = null;
+      window.handoffState = state;
+      window.showWaiting();
+    }, state);
+    await wait(expected);
+    assert.equal(await button("打开控制台").count(), 0);
+  }
+  await page.evaluate(() => {
+    window.handoffState = null;
+    window.needsPanel = false;
+    window.scenario = "empty";
+  });
+  await page.evaluate(() =>
+    window.showRecovery("blocked", {
+      state: "attention",
+      issue: "submission_unknown",
+      readbackIssue: "operator_changed",
+      version: 44,
+    }),
+  );
+  await wait("写入结果待核对，请勿重复提交");
+  await wait("网页登录人已变化");
+  assert.equal(await button("打开控制台").count(), 0);
   console.log("grant labels: missing evidence, focus and closed task distinguished");
+}
+
+export async function verifyConsoleCard({ page, button, wait, shot }) {
+  await page.evaluate(() => window.showIdentity());
+  await button("权限明细").click();
+  await button("核验身份").click();
+  await wait("已登录");
+  await wait("直接关联 4 条策略");
+  await wait("后台");
+  await shot("C01-identity");
+  await page.evaluate(() => (window.probeMode = "limited"));
+  await button("重新核验").click();
+  await wait("读取被拒绝");
+  assert.equal(await page.getByText("直接关联 4 条策略").count(), 0);
+  await shot("C01-permission");
+  await page.evaluate(() => (window.probeMode = "error"));
+  await button("重新核验").click();
+  await wait("核验失败，请检查部署身份及其绑定");
+  assert.equal(await page.getByText("已登录").count(), 0);
+  const calls = await page.evaluate(() =>
+    window.apiCalls.filter((c) => c.path.endsWith("/identity-check")),
+  );
+  assert.equal(calls.length, 3);
+  for (const v of calls) {
+    assert.equal(v.method, "POST");
+    assert.deepEqual(v.body, { vendor: "example", identityId: "example:deploy" });
+  }
+  console.log(
+    "independent identity: signed route, scoped request, background and denied states, no stale result",
+  );
 }

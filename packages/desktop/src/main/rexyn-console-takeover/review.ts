@@ -2,7 +2,14 @@ import type { BrowserWindow, WebContents } from "electron";
 import type { BrowserGuestManager } from "../browserView/browserGuestManager.js";
 import { createBrowserStepDriver, createInPageComputerDriver } from "../consolePorts.js";
 import { consoleLocation, type ReviewTicket } from "../consoleWorkflows.js";
-import { runBoundReview, type ReviewReport, type ReviewSurface } from "../consoleWiring.js";
+import { browserEvidence, evidenceIssue } from "./browserIdentity.js";
+import { identityRules } from "./vendors/registry.js";
+import {
+  runBoundReview,
+  type ReviewReport,
+  type ReviewSurface,
+  type ReviewOutcome,
+} from "../consoleWiring.js";
 
 export function guestIsVisible(window: BrowserWindow, guest: WebContents): boolean {
   return (
@@ -20,9 +27,9 @@ const refused = (): ReviewReport => ({ result: "window_changed", browser: 0, com
 
 // 仅在隔离世界内读取布尔标志和命中位置。原始文本、链接及截图均不离开主进程。
 // 只采用可见账号标记、列表中的精确主体和同站指定链接，不能用正文中碰巧出现的编号代替。
-function observation(t: ReviewTicket): string {
-  const args = JSON.stringify([t.start, t.target, t.label, t.account, t.subject]);
-  return `(([start,target,label,account,subject])=>{
+function observation(t: ReviewTicket, verified = false): string {
+  const args = JSON.stringify([t.start, t.target, t.label, t.account, t.subject, verified]);
+  return `(([start,target,label,account,subject,verified])=>{
     const empty={page:"other",focused:document.visibilityState==="visible",account:false,subject:false,graphical:false};
     if(location.href!==start&&location.href!==target)return empty;
     function position(e){
@@ -37,7 +44,7 @@ function observation(t: ReviewTicket): string {
       return text&&text.length<=128&&match(text)&&position(e);
     });
     if([...document.querySelectorAll('input[type=password],input[autocomplete=one-time-code]')].some(position))return {...empty,page:"login"};
-    const owner=any('header,header *,[role=banner],[role=banner] *,[data-account-id],nav [aria-label]',text=>text===account||text.split(/[^a-zA-Z0-9@._-]+/u).includes(account));
+    const owner=verified||any('header,header *,[role=banner],[role=banner] *,[data-account-id],nav [aria-label]',text=>text===account||text.split(/[^a-zA-Z0-9@._-]+/u).includes(account));
     if(location.href===target)return {...empty,page:"target",account:owner,subject:any('td,td *,[role=cell],li,[role=row] a',text=>text===subject)};
     const result={...empty,page:"start",account:owner};
     if(!owner)return result;
@@ -66,6 +73,23 @@ async function bounded<T>(op: Promise<T>, ms: number): Promise<T> {
   }
 }
 
+function reviewProblem(issue: string): ReviewOutcome {
+  switch (issue) {
+    case "login_required":
+    case "operator_changed":
+    case "account_changed":
+    case "permission_denied":
+    case "operator_unverified":
+    case "account_unverified":
+    case "tab_inactive":
+      return issue;
+    case "page_loading":
+      return "page_timeout";
+    default:
+      return "window_changed";
+  }
+}
+
 export async function executeManagedReview(
   ticket: ReviewTicket,
   window: BrowserWindow,
@@ -79,15 +103,30 @@ export async function executeManagedReview(
     cancelled = true;
   };
   const until = Date.parse(ticket.expiresAt);
-  const foreground = () =>
-    !cancelled && live() && Date.now() < until && guestIsVisible(window, guest);
-  if (!foreground() || consoleLocation(ticket.start, guest.getURL(), ticket.login) === "other")
+  const adapter = !!identityRules(ticket.vendor);
+  const readOnly =
+    adapter && !window.isFocused() && !guest.isDestroyed() && guest.getURL() === ticket.target;
+  const current = () =>
+    !cancelled &&
+    live() &&
+    Date.now() < until &&
+    (readOnly
+      ? !window.isDestroyed() &&
+        window.isVisible() &&
+        !window.isMinimized() &&
+        !guest.isDestroyed() &&
+        guest.hostWebContents === window.webContents &&
+        guest.getType() === "webview" &&
+        guest.getURL() === ticket.target
+      : guestIsVisible(window, guest));
+  if (!current() || consoleLocation(ticket.start, guest.getURL(), ticket.login) === "other")
     return refused();
-  const held = manager.reserveConsoleGuest(guest.id, window.id, ticket.session, foreground);
+  const held = manager.reserveConsoleGuest(guest.id, window.id, ticket.session, current);
   if (!held) return refused();
   window.on("blur", cancel);
   window.on("hide", cancel);
-  const browser = createBrowserStepDriver(held.view);
+  const browser = readOnly ? undefined : createBrowserStepDriver(held.view);
+  let actor = "";
   let sent = false;
   let initialPage = true;
   const invalidate = () => {
@@ -114,12 +153,51 @@ export async function executeManagedReview(
           };
         }
         if (!guest.isLoadingMainFrame()) {
+          if (adapter) {
+            const identity = await browserEvidence(
+              guest,
+              ticket.vendor,
+              ticket.account,
+              held.current,
+            );
+            if (!held.current() || guest.getURL() !== raw) throw new Error("review_changed");
+            let issue = evidenceIssue(identity);
+            if (!issue && actor && actor !== identity.actor) issue = "operator_changed";
+            if (issue) {
+              if (
+                !readOnly &&
+                Date.now() < end &&
+                ["page_loading", "operator_unverified", "account_unverified"].includes(issue)
+              ) {
+                await new Promise((resolve) => setTimeout(resolve, 120));
+                continue;
+              }
+              return {
+                page: "other",
+                binding: held.binding,
+                focused: true,
+                account: false,
+                subject: false,
+                graphical: false,
+                issue: reviewProblem(issue),
+              };
+            }
+            actor = identity.actor ?? "";
+          }
           const surface = await bounded(
-            guest.executeJavaScriptInIsolatedWorld(1800, [{ code: observation(ticket) }]),
+            guest.executeJavaScriptInIsolatedWorld(1800, [{ code: observation(ticket, adapter) }]),
             1600,
           );
           if (!held.current() || guest.getURL() !== raw) throw new Error("review_changed");
           const result = { ...surface, binding: held.binding } as ReviewSurface;
+          if (
+            adapter &&
+            result.page === "target" &&
+            !result.subject &&
+            (readOnly || Date.now() >= end)
+          ) {
+            return { ...result, issue: "role_unverified" };
+          }
           if (
             !result.focused ||
             result.page === "login" ||
@@ -134,7 +212,13 @@ export async function executeManagedReview(
       throw new Error("review_timeout");
     };
     const checkDispatch = () => {
-      if (sent || !held.current() || guest.isLoadingMainFrame() || guest.getURL() !== ticket.start)
+      if (
+        readOnly ||
+        sent ||
+        !held.current() ||
+        guest.isLoadingMainFrame() ||
+        guest.getURL() !== ticket.start
+      )
         throw new Error("review_stale");
       sent = true;
     };
@@ -143,9 +227,13 @@ export async function executeManagedReview(
       inspect,
       navigate: async () => {
         checkDispatch();
-        return (await bounded(browser.run({ method: "navigate", url: ticket.target }), 8000)).ok;
+        return (
+          !!browser &&
+          (await bounded(browser.run({ method: "navigate", url: ticket.target }), 8000)).ok
+        );
       },
-      capture: async () => (await bounded(browser.run({ method: "screenshot" }), 6500)).ok,
+      capture: async () =>
+        !!browser && (await bounded(browser.run({ method: "screenshot" }), 6500)).ok,
       click: async (point) => {
         checkDispatch();
         await bounded(createInPageComputerDriver(held.view).click(point), 3000);
@@ -163,7 +251,17 @@ export async function executeManagedReview(
 export {
   executeAuthority,
   authorityPageStatus,
+  observeAuthorityReturn,
   authorityPageReady,
   parseAuthorityTicket,
   type AuthorityTicket,
 } from "./authority.js";
+
+export {
+  existingReview,
+  initialSession,
+  initialLocation,
+  waitForConsoleChange,
+} from "./consoleWindow.js";
+export { allowsPassive } from "./webOperator.js";
+export { captureIdentityPage, inspectConsoleIdentity } from "./browserIdentity.js";

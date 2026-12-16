@@ -28,6 +28,7 @@ interface Grant {
   vendor: string;
   closing: boolean;
   issue: string;
+  readbackIssue?: string;
   pending: string;
   step: string;
   validated: number;
@@ -65,7 +66,16 @@ export function useAuthorityText() {
 }
 
 const issues: Record<string, string> = {
-  account_changed: "wrong",
+  login_required: "verification",
+  account_changed: "accountChanged",
+  operator_unverified: "operator",
+  operator_changed: "operatorChanged",
+  role_mismatch: "roleMismatch",
+  permission_denied: "permission",
+  page_loading: "loading",
+  page_timeout: "timeout",
+  credential_unavailable: "sdk",
+  sdk_unavailable: "sdk",
   principal_changed: "wrong",
   account_unverified: "unknown",
   role_unverified: "role",
@@ -81,6 +91,7 @@ const issues: Record<string, string> = {
   inventory_conflict: "inventory",
   editor_unverified: "editor",
   permission_ineffective: "ineffective",
+  authorization_outdated: "outdated",
   renew_failed: "renew",
   scope_changed: "scope",
   expired: "expired",
@@ -90,6 +101,129 @@ const issues: Record<string, string> = {
   shared_binding: "conflict",
 };
 
+interface ConsoleCheck {
+  checkedAt?: string;
+  role: string;
+  permission: string;
+  policyCount?: number;
+  browser: { login: string; operator: string; account: string; page: string; focus: string };
+}
+const probeLabels = new Set([
+  "verified",
+  "authenticated",
+  "login_required",
+  "ready",
+  "foreground",
+  "background",
+  "role_mismatch",
+  "principal_changed",
+  "credential_unavailable",
+  "sdk_unavailable",
+  "permission_denied",
+  "inventory_incomplete",
+  "unsupported",
+  "account_changed",
+  "operator_changed",
+  "control_held",
+  "panel_unavailable",
+  "page_loading",
+  "tab_inactive",
+  "navigation_changed",
+]);
+export function ConsoleIdentityCheck({
+  vendor,
+  identityId,
+}: {
+  vendor: string;
+  identityId: string;
+}) {
+  const t = useAuthorityText();
+  const [state, set] = useState<ConsoleCheck | "busy" | "error">();
+  const current = useRef(0);
+  const check = async () => {
+    const run = ++current.current;
+    set("busy");
+    try {
+      const v = await bridge<ConsoleCheck>("/api/v2/access/workspace/identity-check", "POST", {
+        vendor,
+        identityId,
+      });
+      if (current.current === run)
+        set(v?.browser && v.checkedAt && Number.isFinite(Date.parse(v.checkedAt)) ? v : "error");
+    } catch {
+      if (current.current === run) set("error");
+    }
+  };
+  const result = typeof state === "object" ? state : undefined;
+  const rows = result
+    ? ([
+        ["role", result.role],
+        ["permission", result.permission],
+        ["login", result.browser.login],
+        ["operator", result.browser.operator],
+        ["account", result.browser.account],
+        ["page", result.browser.page],
+        ["focus", result.browser.focus],
+      ] as const)
+    : [];
+  return (
+    <section className="min-w-0 space-y-2 text-ui-caption" data-testid="console-identity">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          className="gap-1"
+          disabled={state === "busy"}
+          onClick={() => void check()}
+        >
+          {state === "busy" ? (
+            <Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />
+          ) : (
+            <ShieldCheck aria-hidden className="size-3" />
+          )}
+          {t("probe." + (state === "busy" ? "checking" : state ? "again" : "title"))}
+        </Button>
+        {result?.checkedAt ? (
+          <time dateTime={result.checkedAt} className="tabular-nums text-foreground-subtle">
+            {t("probe.at", { time: new Date(result.checkedAt).toLocaleString() })}
+          </time>
+        ) : null}
+      </div>
+      {state === "error" ? (
+        <div role="alert" className="text-destructive">
+          {t("probe.failed")}
+        </div>
+      ) : null}
+      {result ? (
+        <div role="status" className="rounded-lg border border-border bg-background px-3 py-2">
+          <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-x-5 gap-y-2">
+            {rows.map(([label, value]) => (
+              <div key={label} className="flex flex-wrap items-baseline justify-between gap-1">
+                <dt className="text-foreground-subtle">{t("probe." + label)}</dt>
+                <dd
+                  className={
+                    ["verified", "authenticated", "ready", "foreground", "background"].includes(
+                      value,
+                    )
+                      ? "font-medium text-foreground"
+                      : "font-medium text-warning"
+                  }
+                >
+                  {t("probe." + (probeLabels.has(value) ? value : "unknown"))}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {result.permission === "verified" && typeof result.policyCount === "number" ? (
+            <p className="mt-2 border-t border-border pt-2 text-foreground-subtle">
+              {t("probe.count", { n: result.policyCount })}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
 export function AuthorityPanel(props: Props) {
   const { origin: o, trigger } = props;
   return (
@@ -235,7 +369,8 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
   const expired = review && now >= Date.parse(grant.reviewUntil);
   const waiting =
     !!grant &&
-    (["issued", "queued", "restored", "verified"].includes(grant.state) ||
+    (grant.issue === "page_loading" ||
+      ["issued", "queued", "restored", "verified"].includes(grant.state) ||
       (grant.state === "review" && grant.automatic));
   const status =
     grant?.issue === "login_required"
@@ -326,6 +461,13 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
             {grant.vendor} · {grant.region} · {grant.account} / {grant.role}
           </div>
           <div className="break-all font-mono text-ui-caption">{grant.name}</div>
+          {grant.state === "attention" && !waiting && grant.identity && grant.vendor ? (
+            <ConsoleIdentityCheck
+              key={grant.id + "/" + grant.version}
+              vendor={grant.vendor}
+              identityId={grant.identity}
+            />
+          ) : null}
           <div className="tabular-nums">
             {t("until", { time: new Date(grant.until).toLocaleString() })}
           </div>
@@ -345,7 +487,14 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
             </p>
           ) : null}
           {grant.pending && grant.state === "attention" ? (
-            <p role="alert">{t("deferred")}</p>
+            <p role="alert">
+              {t("deferred")}
+              {grant.readbackIssue && issues[grant.readbackIssue] ? (
+                <span className="block text-warning">
+                  {t("issue." + issues[grant.readbackIssue])}
+                </span>
+              ) : null}
+            </p>
           ) : null}
           <details open={review}>
             <summary className="cursor-pointer font-medium">
@@ -405,7 +554,7 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
             ) : null}
             {!waiting &&
             !["login_required", "session_inactive"].includes(grant.issue) &&
-            grant.issue !== "permission_ineffective" &&
+            !["permission_ineffective", "authorization_outdated"].includes(grant.issue) &&
             (!review || expired) ? (
               <Button
                 disabled={busy}

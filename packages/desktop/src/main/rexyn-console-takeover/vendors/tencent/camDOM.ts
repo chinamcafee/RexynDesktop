@@ -28,8 +28,6 @@ export const camDOM = String.raw`(arg=>{
    return e.value===value&&document.activeElement===e;
  }
  const txt=(document.body?.innerText||"").slice(0,200000);
- if(query('input[type=password], input[autocomplete=one-time-code], iframe[src*="captcha"],[data-mfa-challenge]').length||/请扫码登录|登录验证|请输入验证码|完成安全验证|二次身份验证|微信扫码验证/.test(txt))return stop("login_required");
- if(!txt.trim()||query('[aria-busy=true],.app-cam-loading,.tea-loading').length)return {};
  // 窄页头会只显示头像，角色表单也可能分行排版。按标签与同一行的值核对，
  // 禁止把 APPID、消息数、昵称或聊天文字推断成账号。长编号始终保持字符串。
  const compact=s=>s.replace(/[\s\u200b\u200e\u200f\uFEFF]/g,"");
@@ -37,66 +35,49 @@ export const camDOM = String.raw`(arg=>{
  const arn="qcs::cam::uin/"+account+":roleName/"+role;
  const fields=new Map();
  if(detail){
-   if(new URL(location.href).searchParams.get("roleId")!==roleId)return stop("account_changed");
+   if(new URL(location.href).searchParams.get("roleId")!==roleId)return stop("role_mismatch");
+   function record(title,value){
+     const key=compact(title).replace(/[:：]$/,"").toLowerCase();
+     const types={rolearn:"arn",角色arn:"arn",roleid:"id",角色id:"id",角色名称:"name",角色名:"name",rolename:"name"};
+     const kind=Object.hasOwn(types,key)&&types[key];
+     if(!kind)return;
+     if(fields.has(kind)){fields.set(kind,null);return}
+     fields.set(kind,compact(value));
+   }
+   // 先用结构化标签、描述列表和表头，旧版组件样式只补齐没有语义属性的字段。
+   for(const label of query("dt,th,[role=rowheader],label[for],[data-role-field]")){
+     if(label.closest("form[aria-hidden=true],nav,header,[role=dialog]"))continue;
+     const explicit=label.getAttribute("data-role-field");
+     const field=explicit?label:label.control||label.nextElementSibling;
+     if(!visible(field))continue;
+     record(explicit||text(label),text(field));
+   }
    for(const row of query(".app-cam-form__item,.tea-form__item")){
+     if(row.querySelector("dt,th,[role=rowheader],label[for],[data-role-field]"))continue;
      const label=only(query(".app-cam-form__label,.tea-form__label",row).filter(e=>e.closest(".app-cam-form__item,.tea-form__item")===row));
-     const key=compact(text(label)).replace(/[:：]$/,"").toLowerCase();
-     if(!["rolearn","角色arn","角色id","角色名称"].includes(key))continue;
-     const kind=key==="角色id"?"id":key==="角色名称"?"name":"arn";
-     if(fields.has(kind))return stop("inventory_incomplete");
      const control=only(query(".app-cam-form__controls,.tea-form__controls",row));
      const value=control&&(only(query(".app-cam-form__text,.tea-form__text",control))||control);
-     fields.set(kind,compact(text(value)));
+     record(text(label),text(value));
    }
  }
- const avatar=only(query('.qc-header-nav .sdk-nav-v2-nav-user-info .sdk-nav-v2-nav-user-info-account-avatar'));
- const owner=query('header,[role=banner],[data-account-id],[data-uin],.qc-header-nav,.topnav-user,.tc-user-info,.app-cam-account,[class*=account-info],[class*=user-info],[role=menu]');
- // 账号菜单在窄屏可能挂到页头以外。只认唯一账号入口对应的厂商菜单和显式账号标签。
- if(avatar)owner.push(...query('.sdk-menus-dropdown__overlay,.sdk-nav-v2-user-info,.sdk-nav-v2-nav-user-info-account-popup').filter(e=>!e.closest('form,[role=dialog],table')));
- const ids=new Set();
- for(const e of owner){
-   const s=text(e);
-   for(const id of [e.dataset.accountId,e.dataset.uin,e.matches("header,[role=banner]")&&/^\d{5,32}$/.test(s)?s:null])if(id)ids.add(id);
-   for(const m of s.matchAll(/(?:\bUIN\b|主账号\s*(?:ID|UIN)|账号\s*UIN)\s*[:：]?\s*(\d{5,32})(?!\d)/gi))ids.add(m[1]);
-   if(e.matches('.qc-header-nav,.sdk-nav-v2-nav-user-info,[class*="sdk-nav-v2-user"],.sdk-menus-dropdown__overlay,.sdk-nav-v2-nav-user-info-account-popup,[role=menu],.tc-user-info,.topnav-user,[class*=account-info]')){
-     for(const m of s.matchAll(/(?:^|\s)(?:主)?[账帐][户号]\s*ID\s*[:：]?\s*(\d{5,32})(?!\d)/gi))ids.add(m[1]);
-   }
- }
- if(ids.size>1||ids.size&&!ids.has(account))return stop("account_changed");
  let roleVerified=false;
  if(detail){
    if(fields.size){
      const values={arn,id:roleId,name:role};
      for(const [key,value] of fields){
+       if(value===null)return stop("inventory_incomplete");
        if(!value||value==="-"||value==="加载中")return {waiting:"role_unverified"};
-       if(value!==values[key])return stop("account_changed");
+       if(value!==values[key])return stop("role_mismatch");
      }
      if(fields.size!==3)return {waiting:"role_unverified"};
      roleVerified=true;
    }else{
      // 旧版扁平角色详情没有独立字段。只接受唯一且完整的角色标识。
      const matches=txt.match(/qcs::cam::uin\/\d+:roleName\/[a-zA-Z0-9_.@+=,-]+/g)||[];
-     if(matches.some(value=>value!==arn))return stop("account_changed");
+     if(matches.some(value=>value!==arn))return stop("role_mismatch");
      if(matches.length!==1)return {waiting:"role_unverified"};
      roleVerified=true;
    }
- }
- if(!roleVerified&&!ids.has(account)){
-   if(op==="proof")return {waiting:"account_unverified"};
-   // 紧凑模式的头像只支持真实悬停。主进程再次核实同一页面和坐标后仅发送移动事件。
-   if(avatar&&!avatar.closest("form,a,[role=dialog]")&&goal(avatar)){
-     const r=avatar.getBoundingClientRect();
-     if(r.width>=8&&r.height>=8&&r.width<=180&&r.height<=100)
-       return {waiting:"account_unverified",hover:{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}};
-   }
-   const menu=only(query('button[aria-label="账号信息"],button[aria-label="账户信息"],[data-role="account-menu"],.topnav-user,.tc-user-info')) ||
-     only(query('header p,[role=banner] p,.tc-topbar p,.tea-topnav p').filter(e=>text(e)==="主账号"&&!e.closest("a,button,form")));
-   if(!arg.probeOnly&&menu&&goal(menu)&&!globalThis.__rexynAccountShown){
-     globalThis.__rexynAccountShown=true;
-     menu.dispatchEvent(new MouseEvent("mouseover",{bubbles:true}));
-     menu.dispatchEvent(new MouseEvent("mouseenter"));
-   }
-   return {waiting:"account_unverified"};
  }
  if(op==="proof")return ok(true);
  const buttons="button,[role=button],a:not([href]),a[href^='javascript:']";
@@ -145,7 +126,7 @@ export const camDOM = String.raw`(arg=>{
    const a=only(query('a[href*="/cam/role/detail"]').filter(a=>text(a)===role));
    if(!a)return {};
    const u=new URL(a.href),id=u.searchParams.get("roleId");
-   if(u.origin!==location.origin||u.pathname!=="/cam/role/detail"||!/^[1-9]\d+$/.test(id||"")||roleId&&roleId!==id)return stop("account_changed");
+   if(u.origin!==location.origin||u.pathname!=="/cam/role/detail"||!/^[1-9]\d+$/.test(id||"")||roleId&&roleId!==id)return stop("role_mismatch");
    return ok(id);
  }
  if(op==="bindings"){
@@ -234,7 +215,7 @@ export const camDOM = String.raw`(arg=>{
    if(JSON.stringify(v)!==expected)return stop("editor_unverified");
    return click(button("完成"));
  }
- if(op==="authorize")return rolePage()&&!dlg?click(button("授权")):stop("account_changed");
+ if(op==="authorize")return rolePage()&&!dlg?click(button("授权")):stop("role_mismatch");
  if(op==="select"){
    if(!dlg)return {};
    const row=tagged(dlg,name);
@@ -244,7 +225,7 @@ export const camDOM = String.raw`(arg=>{
    return click(box.closest("label")||box);
  }
  if(op==="detachDraft"||op==="deleteDraft"){
-   if(op==="detachDraft"&&!rolePage())return stop("account_changed");
+   if(op==="detachDraft"&&!rolePage())return stop("role_mismatch");
    const row=tagged(document,name);
    if(!row||dlg||!policyLinks(row).some(a=>item(a)?.id===policyId))return {};
    return click(op==="deleteDraft"?button("删除",row):button("解除",row)||button("解除关联",row));
@@ -253,9 +234,9 @@ export const camDOM = String.raw`(arg=>{
    if(!dlg||!txt.includes(name)||!text(dlg).includes(name))return {};
    if(expected==="attach"){
      const checks=Array.from(dlg.querySelectorAll("tbody input[type=checkbox]:checked"));
-     if(!rolePage()||checks.length!==1||!checks[0].closest("tr")?.innerText.includes(name))return stop("account_changed");
+     if(!rolePage()||checks.length!==1||!checks[0].closest("tr")?.innerText.includes(name))return stop("role_mismatch");
    }else if(expected==="detach"){
-     if(!rolePage()||!/解除|解绑|移除/.test(text(dlg)))return stop("account_changed");
+     if(!rolePage()||!/解除|解绑|移除/.test(text(dlg)))return stop("role_mismatch");
    }else if(expected!=="delete"||!text(dlg).includes("删除"))return stop("navigation_changed");
    const confirm=button("确定",dlg)||button("确认",dlg);
    if(!confirm)return {};

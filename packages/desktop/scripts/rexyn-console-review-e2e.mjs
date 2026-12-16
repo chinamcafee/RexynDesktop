@@ -254,7 +254,7 @@ app.whenReady().then(async()=>{
  app.emit("before-quit",cancelled);
  const result=await Promise.race([complete.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error("signed report timeout "+paths)),15000))]);
  assert.deepEqual(paths,fixture===win?["claim","begin","report"]:["claim","report"]);
- assert.deepEqual(opened,[ticket.id]);console.log("review signed",paths.join("/"),result,"session opens",opened.length);
+ assert.deepEqual(opened,fixture===win?[ticket.id]:[]);console.log("review signed",paths.join("/"),result,"session opens",opened.length);
  server.close();
  win.destroy();
  app.exit(0);

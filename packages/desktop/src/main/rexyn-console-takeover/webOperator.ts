@@ -1,0 +1,231 @@
+import type { WebContents } from "electron";
+import {
+  browserEvidence,
+  evidenceIssue,
+  operatorDigest,
+  guardedAction,
+} from "./browserIdentity.js";
+import type {
+  AuthorityTicket,
+  AuthorityObservation,
+  AuthorityReport,
+} from "./authorityContract.js";
+
+type Driver = {
+  site: (url: string) => boolean;
+  landing: (url: string) => boolean;
+  proofScript: (t: AuthorityTicket, url: string) => string;
+};
+const digest = /^[a-f0-9]{64}$/;
+export function validDirectory(t: AuthorityTicket) {
+  if (t.operatorProof && !digest.test(t.operatorProof)) return false;
+  if (
+    t.initial !== undefined &&
+    (typeof t.initial !== "boolean" ||
+      (t.initial && (t.closing || t.step !== "inspect" || t.owned.id)))
+  )
+    return false;
+  const d = t.directory;
+  if (!d) return true;
+  if (
+    !["verified", "permission_denied"].includes(d.roleState) ||
+    !["verified", "permission_denied"].includes(d.permissionState)
+  )
+    return false;
+  if (d.policyState && !["verified", "absent", "permission_denied"].includes(d.policyState))
+    return false;
+  if (d.policyState === "verified" && (!d.policyId || !d.document || !digest.test(d.document)))
+    return false;
+  if (d.policyState && (d.roleState !== "verified" || d.permissionState !== "verified"))
+    return false;
+  if (d.policyState !== "verified" && d.document) return false;
+  if (!d.policyState && d.policyId) return false;
+  if (d.permissionState !== "verified") return d.bindings === null;
+  if (!t.roleId || !Array.isArray(d.bindings) || d.bindings.length > 512) return false;
+  const ids = new Set<string>(),
+    names = new Set<string>();
+  for (const v of d.bindings) {
+    if (
+      !v ||
+      typeof v.id !== "string" ||
+      typeof v.name !== "string" ||
+      !v.id ||
+      !v.name ||
+      ids.has(v.id) ||
+      names.has(v.name)
+    )
+      return false;
+    ids.add(v.id);
+    names.add(v.name);
+  }
+  return d.policyState !== "absent" || (!names.has(t.policy.name) && !d.policyId);
+}
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+type Check = () => boolean;
+
+export async function operatorState(t: AuthorityTicket, guest: WebContents, valid: Check) {
+  const read = await browserEvidence(guest, t.vendor, t.policy.account, valid);
+  let issue = evidenceIssue(read);
+  const proof =
+    !issue && read.actor ? operatorDigest(t.id, t.vendor, t.policy.account, read.actor) : "";
+  if (!issue && t.operatorProof && proof !== t.operatorProof) issue = "operator_changed";
+  return { issue, proof, actor: read.actor, menu: read.menu };
+}
+
+// No browser command port, renderer-supplied code or begin callback is available here.
+// Only complete, independent pre-creation evidence may finish a passive inspection.
+export function allowsPassive(t: AuthorityTicket): boolean {
+  const d = t.directory;
+  return (
+    t.step === "inspect" &&
+    !!t.initial &&
+    !!t.roleId &&
+    !t.closing &&
+    validDirectory(t) &&
+    d?.roleState === "verified" &&
+    d.permissionState === "verified" &&
+    !!d.bindings &&
+    d.policyState === "absent"
+  );
+}
+
+export async function passiveInspection(
+  t: AuthorityTicket,
+  driver: Driver,
+  guest: WebContents,
+  valid: Check,
+): Promise<AuthorityReport> {
+  const d = t.directory;
+  const wait = { result: "window_inactive" };
+  if (!allowsPassive(t) || !t.roleId || !d?.bindings) return wait;
+  if (!valid() || guest.isDestroyed()) return { result: "tab_inactive" };
+  const url = guest.getURL();
+  const state = await operatorState(t, guest, valid);
+  if (!valid() || guest.isDestroyed() || guest.getURL() !== url)
+    return { result: "navigation_changed" };
+  if (state.issue)
+    return {
+      result:
+        state.menu && ["account_unverified", "operator_unverified"].includes(state.issue)
+          ? "window_inactive"
+          : state.issue,
+    };
+  if (!driver.site(url) && !driver.landing(url)) return { result: "navigation_changed" };
+  if (driver.site(url)) {
+    const issue = await roleEvidence(t, guest, driver, url);
+    if (issue) return { result: issue };
+  }
+  if (!valid() || guest.isDestroyed() || guest.getURL() !== url || guest.isLoadingMainFrame())
+    return { result: "navigation_changed" };
+  return {
+    result: "observed",
+    observation: {
+      passive: true,
+      sdkBindings: true,
+      operatorProof: state.proof,
+      complete: true,
+      account: t.policy.account,
+      role: t.policy.role,
+      roleId: t.roleId,
+      bindings: d.bindings,
+      relations: [],
+    },
+  };
+}
+
+// Probe scripts are defined by the registered adapter and can only read the original page.
+export async function roleEvidence(
+  t: AuthorityTicket,
+  guest: WebContents,
+  driver: Driver,
+  url: string,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const r = await Promise.race([
+      guest.executeJavaScriptInIsolatedWorld(1801, [{ code: driver.proofScript(t, url) }]),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), 1500);
+      }),
+    ]);
+    if (guest.isDestroyed() || guest.getURL() !== url || guest.isLoadingMainFrame())
+      return "navigation_changed";
+    if (r?.value === true) return "";
+    return r?.error || r?.waiting || "page_loading";
+  } catch {
+    return "page_loading";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Raw identifiers live only for this foreground operation. Each page and each
+// write must still show the same independently identified operator.
+export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check: () => void) {
+  let actor = "",
+    proof = "",
+    verifiedURL = "";
+  const current = () => {
+    try {
+      check();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const read = async () => {
+    check();
+    const v = await operatorState(t, guest, current);
+    check();
+    if (!v.issue && actor && actor !== v.actor) throw new Error("operator_changed");
+    return v;
+  };
+  return {
+    async verify(allowHover: boolean) {
+      const url = guest.getURL();
+      let moved = false;
+      const until = Math.min(Date.parse(t.expiresAt), Date.now() + 7200);
+      for (;;) {
+        const v = await read();
+        if (guest.getURL() !== url) throw new Error("navigation_changed");
+        if (!v.issue && v.actor && v.proof) {
+          actor = v.actor;
+          proof = v.proof;
+          verifiedURL = url;
+          return;
+        }
+        if (
+          !allowHover ||
+          !["page_loading", "account_unverified", "operator_unverified"].includes(v.issue) ||
+          Date.now() >= until
+        )
+          throw new Error(v.issue);
+        if (v.menu && !moved && v.issue !== "page_loading") {
+          const point = v.menu;
+          const confirmed = await read();
+          if (
+            confirmed.menu?.x !== point.x ||
+            confirmed.menu.y !== point.y ||
+            confirmed.issue !== v.issue
+          )
+            continue;
+          check();
+          if (guest.getURL() !== url || guest.isLoadingMainFrame())
+            throw new Error("navigation_changed");
+          // 元素来自当前受管页面。只移动页内鼠标，不能点击、滚动或接管系统鼠标。
+          guest.sendInputEvent({ type: "mouseMove", x: point.x, y: point.y });
+          moved = true;
+        }
+        await pause(130);
+      }
+    },
+    guard(code: string) {
+      if (!actor || verifiedURL !== guest.getURL()) throw new Error("operator_unverified");
+      return guardedAction(t.vendor, verifiedURL, t.policy.account, actor, code);
+    },
+    bind(value: AuthorityObservation): AuthorityObservation {
+      if (!actor || !proof) throw new Error("operator_unverified");
+      return { ...value, operatorProof: proof };
+    },
+  };
+}

@@ -1,6 +1,6 @@
 // 隔离 Electron 窗口。使用真实组件与合成 IPC 回包，不读取用户数据或连接 SSH。
 import assert from "node:assert/strict";
-import {verifyGrantLabels,verifyIntakeRefresh} from "./rexyn-grant-sync-checks.mjs";
+import {verifyConsoleCard,verifyGrantLabels,verifyIntakeRefresh} from "./rexyn-grant-sync-checks.mjs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -51,6 +51,7 @@ try {
  import "@/styles.css";
  import {createRoot} from "react-dom/client";
  import {ZCodeIntlProvider} from "@/i18n/IntlProvider";
+ import {RexynIdentitiesPanel} from "@/rexyn/RexynIdentitiesPanel";
  import {RexynCloudPanel} from "@/rexyn/RexynCloudPanel";
  import {CloudToolsPanel} from "@/rexyn/CloudToolsPanel";
  import {CreateEnvironmentDialog} from "@/rexyn/workbench/WorkbenchDialogs";
@@ -108,6 +109,12 @@ try {
  window.apiCalls=[];
  window.rexyn={request:async q=>{
   window.apiCalls.push(q);
+  if(q.path==="/api/cloud/identities")return reply({vendors:[{vendor:{id:"example",display_name:"示例云"},status:"ACTIVE",identities:[{identity:{id:"example:deploy",name:"部署身份",purpose:"default",state:"ACTIVE",kind:"role"},capabilities:[],grants:[],missing_actions:0,unknown_capabilities:0,credential:{configured:true,source:"identity"}}]}]});
+  if(q.path==="/api/v2/access/workspace/identity-check"){
+    if(window.probeMode==="error")return reply({error:{code:"identity_scope"}},403);
+    const limited=window.probeMode==="limited";
+    return reply({checkedAt:"2026-12-16T01:23:45Z",role:"verified",permission:limited?"permission_denied":"verified",policyCount:limited?undefined:4,browser:{login:"authenticated",account:"verified",operator:"verified",page:"ready",focus:"background"}});
+  }
   if(q.path==="/api/v2/access/workspace/timings"&&q.method==="POST"){window.duration=q.body;return reply({deploymentId:q.body.deploymentId,accepted:q.body.intervals.length})}
   if(q.path.startsWith("/api/v2/access/workspace/timings?")){
     const a=new URLSearchParams(q.path.split("?")[1]);
@@ -201,7 +208,7 @@ try {
       }
       return reply({deliveries:[view]});
     }
-    if(q.path.includes("sessionId=sess_test")&&window.needsPanel)return reply({deliveries:[{...makeView(),consolePanel:{session:"sess_test",url:"https://cloud.example.invalid/identity",state:"panel_unavailable"}}]});
+    if(q.path.includes("sessionId=sess_test")&&window.needsPanel)return reply({deliveries:[{...makeView(),consolePanel:{session:"sess_test",url:"https://cloud.example.invalid/identity",state:window.handoffState||"panel_unavailable"}}]});
     return reply({deliveries:window.scenario==="empty"||q.path.includes("active=1")&&window.scenario!=="review"?[]:[makeView()]});
   }
   return reply({});
@@ -213,6 +220,7 @@ try {
      <RexynWorkbenchPage onOpenDevices={()=>{}} onOpenVault={()=>window.openings++} onCreateDeployment={()=>{}} onStartVibe={prompt=>window.vibe=prompt}/>
     </main></ZCodeIntlProvider>);
  };
+ window.showIdentity=()=>root.render(<ZCodeIntlProvider initialLocale="zh-CN"><main className="min-h-screen bg-background text-foreground p-4"><RexynIdentitiesPanel /></main></ZCodeIntlProvider>);
  window.showAccounts=()=>{root.render(<ZCodeIntlProvider initialLocale="zh-CN"><main className="bg-background p-4"><RexynCloudPanel embedded initialVendor="fourth"/></main></ZCodeIntlProvider>)};
  window.showDrivers=()=>{
   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="p-4 min-h-screen bg-background text-foreground"><CloudToolsPanel/></div></ZCodeIntlProvider>);
@@ -241,7 +249,7 @@ try {
  };
  window.showWaiting=()=>{
    window.needsPanel=true;window.scenario="blocked";
-   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><RexynDeliveryInbox sessionId="sess_test" openPanel={url=>window.openedReview=url}/></ZCodeIntlProvider>);
+   root.render(<ZCodeIntlProvider key={window.handoffState} initialLocale="zh-CN"><RexynDeliveryInbox sessionId="sess_test" openPanel={url=>window.openedReview=url}/></ZCodeIntlProvider>);
  };
  window.showEnv=()=>{
    window.fourthPrompt=buildTakeoverPrompt({id:"fourth",name:"第四云"});
@@ -664,6 +672,7 @@ try {
     assert.equal(await button("打开控制台").count(),0);
     await shot("C32-login");
     await verifyGrantLabels({page,button,wait});
+    await verifyConsoleCard({page,button,wait,shot});
     await page.evaluate(()=>window.showRecovery("blocked",{state:"review",version:9}));
     await button("批准临时授权").waitFor();
     assert(await button("批准临时授权").isDisabled());

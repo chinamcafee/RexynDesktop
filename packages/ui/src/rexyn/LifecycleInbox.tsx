@@ -65,14 +65,17 @@ function actionable(p: Pending) {
   return (
     (p.kind === "cleanup" || p.nextAction.actor !== "none") &&
     p.nextAction.actor !== "desktop" &&
-    !["wait_console", "wait_delivery", "wait_retirement"].includes(p.nextAction.kind)
+    !["wait_console", "wait_page", "wait_delivery", "wait_retirement"].includes(p.nextAction.kind)
   );
 }
 function titleOf(p: Pending) {
   const { reason, kind } = p.nextAction;
   if (reason === "expired" && (kind === "review_authority" || p.kind === "authority"))
     return "grantExpired";
-  if (reason === "account_changed" || reason === "principal_changed") return "mismatch";
+  if (reason === "authorization_outdated") return "outdated";
+  if (reason === "principal_changed") return "mismatch";
+  if (reason === "account_changed") return "accountChanged";
+  if (reason === "sdk_unavailable" || reason === "credential_unavailable") return "directory";
   switch (kind) {
     case "verify_identity":
       return "login";
@@ -88,6 +91,14 @@ function titleOf(p: Pending) {
         : reason === "panel_unavailable"
           ? "restorePanel"
           : "console";
+    case "verify_operator":
+      return reason === "operator_changed" ? "operatorChanged" : "operator";
+    case "verify_role":
+      return reason === "role_mismatch" ? "roleMismatch" : "role";
+    case "check_permission":
+      return "readDenied";
+    case "check_page":
+      return "pageTimeout";
     case "verify_account":
       return p.nextAction.reason === "role_unverified" ? "role" : "account";
     case "approve_authority":

@@ -4,8 +4,14 @@ import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
 import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
 import {
+  captureIdentityPage,
+  existingReview,
+  initialLocation,
+  initialSession,
+  waitForConsoleChange,
   executeAuthority,
-  authorityPageStatus,
+  observeAuthorityReturn,
+  allowsPassive,
   parseAuthorityTicket,
   type AuthorityTicket,
   executeManagedReview,
@@ -54,6 +60,8 @@ export function drainPendingConsoleOpens(id: number, session?: unknown): RexynCo
   for (const [key, entry] of pending) {
     if (entry.owner !== id) continue;
     pending.delete(key);
+    const owner = BrowserWindow.getFocusedWindow();
+    if (!owner || owner.webContents.id !== id) continue;
     if (
       !entry.payload.session_id ||
       (entry.payload.session_id === session &&
@@ -62,6 +70,17 @@ export function drainPendingConsoleOpens(id: number, session?: unknown): RexynCo
       items.push(entry.payload);
   }
   return items;
+}
+
+export function captureConsoleCheck(win: BrowserWindow, manager: BrowserGuestManager) {
+  const id = win.webContents.id;
+  const session = localSessions.get(id);
+  return captureIdentityPage(
+    win,
+    manager,
+    session,
+    () => !stopping && localSessions.get(id) === session,
+  );
 }
 
 export function startRexynConsoleExecutor(executor: Executor): void {
@@ -105,7 +124,9 @@ async function bridge(
     headers,
     body: wire,
     redirect: "error",
-    signal: AbortSignal.timeout(path.startsWith(authorityPath) ? 20000 : 6000),
+    signal: AbortSignal.timeout(
+      path.startsWith("/api/v2/access/workspace/console/") ? 20000 : 6000,
+    ),
   });
   if (!response.ok || response.status === 204) {
     await response.body?.cancel();
@@ -153,7 +174,7 @@ async function pollLoop(ex: Executor): Promise<void> {
     } catch {
       // Bridge 启停、窗口销毁或回执丢失都不重放。由原任务保留未决状态。
     }
-    await waitForConsoleChange();
+    await waitForConsoleChange(returns, POLL_INTERVAL_MS);
   }
 }
 
@@ -171,7 +192,7 @@ function open(
     BrowserWindow.getAllWindows().find(
       (win) => !win.isDestroyed() && win.isVisible() && ex.main(win.webContents.id),
     );
-  if (!target || target.isDestroyed() || !target.isVisible()) return;
+  if (!target || target.isDestroyed() || !target.isVisible() || !target.isFocused()) return;
   if (
     payload.session_id &&
     (!owner || localSessions.get(target.webContents.id) !== payload.session_id)
@@ -179,7 +200,12 @@ function open(
     return;
   pending.set(payload.task_id, { owner: target.webContents.id, payload });
   const send = () => {
-    if (target.isDestroyed() || pending.get(payload.task_id)?.payload !== payload) return;
+    if (
+      target.isDestroyed() ||
+      !target.isFocused() ||
+      pending.get(payload.task_id)?.payload !== payload
+    )
+      return;
     if (
       payload.session_id &&
       (localSessions.get(target.webContents.id) !== payload.session_id ||
@@ -207,6 +233,7 @@ async function openReview(ex: Executor, t: ReviewTicket, live: () => boolean, ta
         localSessions.get(w.webContents.id) === t.session,
     );
     if (windows.length === 1) {
+      if (!windows[0]?.isFocused()) return windows[0];
       return open(
         ex,
         {
@@ -229,12 +256,11 @@ async function waitForGuest(
   ex: Executor,
   win: BrowserWindow,
   url: string,
-  session?: string,
-  expires?: string,
-  login?: string,
-  target?: string,
+  ticket?: ReviewTicket,
   tabId?: string,
+  initialCloud?: string,
 ): Promise<WebContents | undefined> {
+  const { session, expiresAt: expires, login, target } = ticket ?? {};
   const deadline = expires ? Math.min(Date.parse(expires), Date.now() + 15000) : Date.now() + 8000;
   while (
     !stopping &&
@@ -258,7 +284,8 @@ async function waitForGuest(
           !guest.isLoadingMainFrame() &&
           ex.manager.isActiveLocalGuest(guest.id, win.id, session) &&
           (!tabId || ex.manager.getTabOwnerByWebContentsId(guest.id)?.tabId === tabId) &&
-          consoleLocation(url, guest.getURL(), login) !== "other" &&
+          (consoleLocation(url, guest.getURL(), login) !== "other" ||
+            (!!initialCloud && initialLocation(initialCloud, guest.getURL(), true))) &&
           (tabId ||
             !session ||
             guest.getURL() === url ||
@@ -286,23 +313,30 @@ async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void>
     guest: 0,
   };
   try {
-    const win = await openReview(ex, t, live);
-    const guest = win
-      ? await waitForGuest(ex, win, t.start, t.session, t.expiresAt, t.login, t.target)
-      : undefined;
+    const original = existingReview(
+      t,
+      ex.manager,
+      (id) => ex.main(id) && localSessions.get(id) === t.session,
+    );
+    const win = original?.win ?? (await openReview(ex, t, live));
+    const guest = original
+      ? original.guest
+      : win && !win.isDestroyed() && win.isFocused()
+        ? await waitForGuest(ex, win, t.start, t)
+        : undefined;
     let result: ReviewReport = {
       result: "panel_unavailable",
       browser: 0,
       computer: 0,
     };
-    // 失焦只允许把页面送到原面板，不取得网页控制权。
-    if (win && guest && !win.isDestroyed() && !win.isFocused()) result.result = "window_inactive";
+    if (win && !win.isDestroyed() && ((original && !guest) || (!original && !win.isFocused())))
+      result.result = "window_inactive";
     else if (
       win &&
       guest &&
       live() &&
       !win.isDestroyed() &&
-      guestIsVisible(win, guest) &&
+      (original || guestIsVisible(win, guest)) &&
       localSessions.get(win.webContents.id) === t.session
     ) {
       result = await executeManagedReview(
@@ -352,6 +386,7 @@ type ConsoleReturn = {
   issue: string;
   evidence?: string;
   page?: string;
+  loadingSince?: number;
 };
 const returns = new Map<string, ConsoleReturn>();
 
@@ -379,48 +414,6 @@ function authorityTab(ex: Executor, t: AuthorityTicket, pid: number) {
       boundTabs.delete(other);
   }
   return tab;
-}
-
-// 登录回跳和切回原窗口直接唤醒原来的领取循环，避免在下次轮询前丢掉很短的前台窗口。
-// 事件只负责唤醒，不能用作已经登录或已批准的证据。
-function waitForConsoleChange(): Promise<void> {
-  if (!returns.size) return delay(POLL_INTERVAL_MS);
-  return new Promise((resolve) => {
-    const clear: Array<() => void> = [];
-    const done = () => {
-      clearTimeout(timer);
-      clear.forEach((f) => f());
-      resolve();
-    };
-    const timer = setTimeout(done, POLL_INTERVAL_MS);
-    for (const { tab } of returns.values()) {
-      const guest = tab.guest ? webContents.fromId(tab.guest) : undefined;
-      const host = tab.owner ? webContents.fromId(tab.owner) : undefined;
-      const win = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : undefined;
-      if (win && !win.isDestroyed()) {
-        win.once("focus", done);
-        win.once("blur", done);
-        win.once("show", done);
-        win.once("hide", done);
-        clear.push(() => {
-          win.off("focus", done);
-          win.off("blur", done);
-          win.off("show", done);
-          win.off("hide", done);
-        });
-      }
-      if (guest && !guest.isDestroyed()) {
-        guest.once("destroyed", done);
-        guest.once("did-stop-loading", done);
-        guest.once("did-navigate-in-page", done);
-        clear.push(() => {
-          guest.off("destroyed", done);
-          guest.off("did-stop-loading", done);
-          guest.off("did-navigate-in-page", done);
-        });
-      }
-    }
-  });
 }
 
 function returnRef({ ticket: t, version }: ConsoleReturn) {
@@ -454,11 +447,20 @@ async function showWaiting(ex: Executor, entry: ConsoleReturn, waitFor: string) 
     ack?.state !== "attention" ||
     ack.issue !== waitFor ||
     ack.version !== entry.version + 1 ||
-    ["panel_unavailable", "navigation_changed", "account_changed"].includes(waitFor)
+    ![
+      "window_inactive",
+      "tab_inactive",
+      "login_required",
+      "role_unverified",
+      "operator_unverified",
+      "account_unverified",
+      "page_loading",
+    ].includes(waitFor)
   ) {
     returns.delete(id);
     return;
   }
+  entry.loadingSince = waitFor === "page_loading" ? Date.now() : undefined;
   entry.issue = waitFor;
   entry.version = ack.version;
 }
@@ -475,18 +477,39 @@ async function checkReturns(ex: Executor, pid: number) {
     const win = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : undefined;
     if (
       !win ||
-      !guest ||
-      guest.isDestroyed() ||
       win.isDestroyed() ||
       !ex.main(win.webContents.id) ||
-      ex.manager.getTabOwnerByWebContentsId(guest.id)?.tabId !== tab.tabId
+      (tab.guest &&
+        (!guest ||
+          guest.isDestroyed() ||
+          guest.hostWebContents !== win.webContents ||
+          ex.manager.getTabOwnerByWebContentsId(guest.id)?.tabId !== tab.tabId))
     ) {
       await showWaiting(ex, entry, "panel_unavailable");
       continue;
     }
+    const live = () =>
+      !stopping &&
+      ex.supervisor.status().pid === pid &&
+      ex.supervisor.status().running &&
+      returns.get(id) === entry &&
+      Date.now() < entry.until;
     const visibility = () => {
-      if (!guestIsVisible(win, guest) || localSessions.get(win.webContents.id) !== t.session)
+      if (
+        win.isDestroyed() ||
+        !ex.main(win.webContents.id) ||
+        !win.isVisible() ||
+        win.isMinimized() ||
+        localSessions.get(win.webContents.id) !== t.session
+      )
         return "window_inactive";
+      if (!guest) return win.isFocused() ? "" : "window_inactive";
+      if (
+        guest.isDestroyed() ||
+        guest.hostWebContents !== win.webContents ||
+        ex.manager.getTabOwnerByWebContentsId(guest.id)?.tabId !== tab.tabId
+      )
+        return "panel_unavailable";
       if (!ex.manager.isActiveLocalGuest(guest.id, win.id, t.session)) return "tab_inactive";
       return "";
     };
@@ -498,37 +521,44 @@ async function checkReturns(ex: Executor, pid: number) {
       }
       continue;
     }
-    if (guest.isLoadingMainFrame()) continue;
-    const page = guest.getURL();
-    const status = await authorityPageStatus(t, guest, !!entry.evidence);
-    if (visibility() || guest.isLoadingMainFrame() || guest.getURL() !== page) continue;
-    if (status === "login") {
-      await showWaiting(ex, entry, "login_required");
-      continue;
+    const page = guest?.getURL();
+    const valid = () => live() && !visibility() && guest?.getURL() === page;
+    if (guest) {
+      const status = guest.isLoadingMainFrame()
+        ? "page_loading"
+        : await observeAuthorityReturn(t, win, guest, ex.manager, entry.evidence, valid);
+      if (!valid() || status === "busy") continue;
+      if (status === "page_loading") {
+        if (entry.loadingSince && Date.now() - entry.loadingSince >= 20000)
+          await showWaiting(ex, entry, "page_timeout");
+        else if (!guest.isLoadingMainFrame() || entry.issue !== "login_required")
+          await showWaiting(ex, entry, "page_loading");
+        continue;
+      }
+      if (status === "login") {
+        await showWaiting(ex, entry, "login_required");
+        continue;
+      }
+      if (
+        status === "changed" ||
+        status === "mismatch" ||
+        (entry.evidence && entry.page !== page)
+      ) {
+        await showWaiting(
+          ex,
+          entry,
+          status === "mismatch" ? "account_changed" : "navigation_changed",
+        );
+        continue;
+      }
+      if (status !== "ready") {
+        await showWaiting(ex, entry, status);
+        continue;
+      }
     }
-    if (status === "changed" || status === "mismatch" || (entry.evidence && entry.page !== page)) {
-      await showWaiting(
-        ex,
-        entry,
-        status === "mismatch" ? "account_changed" : "navigation_changed",
-      );
-      continue;
-    }
-    if (status !== "ready") {
-      if (entry.evidence) await showWaiting(ex, entry, entry.evidence);
-      continue;
-    }
-    // 先等切换稳定，随后重新核对原窗口、标签、版本和截止时间。交还只能产生一次新的只读盘点。
+    // 切回只交还只读核验机会。真正的前台写入需重新领取并独立核对。
     await delay(140);
-    if (
-      stopping ||
-      ex.supervisor.status().pid !== pid ||
-      returns.get(id) !== entry ||
-      Date.now() >= entry.until ||
-      visibility() ||
-      guest.isLoadingMainFrame() ||
-      guest.getURL() !== page
-    )
+    if (!valid() || guest?.isLoadingMainFrame() || (!win.isFocused() && !allowsPassive(t)))
       continue;
     if (entry.evidence) tab.observed?.add([t.step, entry.evidence].join("/"));
     returns.delete(id);
@@ -565,10 +595,26 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
       localSessions.get(bound.webContents.id) === t.session &&
       tab.guest &&
       ex.manager.isActiveLocalGuest(tab.guest, bound.id, t.session);
-    const win = selected ? bound : await openReview(ex, t, live, tab.tabId);
-    const guest = win
-      ? await waitForGuest(ex, win, t.start, t.session, t.expiresAt, t.login, t.target, tab.tabId)
-      : undefined;
+    const owners = BrowserWindow.getAllWindows().filter(
+      (w) =>
+        !w.isDestroyed() &&
+        ex.main(w.webContents.id) &&
+        localSessions.get(w.webContents.id) === t.session,
+    );
+    const origin = owners.length === 1 ? owners[0] : undefined;
+    // 无前台会话时只能观察已经绑定的可见页，不发送开页、切标签或导航通知。
+    const deferred =
+      !!origin && !selected && (!origin.isFocused() || origin.isMinimized() || !origin.isVisible());
+    const win =
+      selected && bound === origin
+        ? bound
+        : deferred
+          ? origin
+          : origin
+            ? await openReview(ex, t, live, tab.tabId)
+            : undefined;
+    if (win && deferred) tab.owner = win.webContents.id;
+    const guest = win && !deferred ? await waitForGuest(ex, win, t.start, t, tab.tabId) : undefined;
     if (win && guest) {
       if (tab.guest && (tab.guest !== guest.id || tab.owner !== win.webContents.id)) {
         if (live())
@@ -588,12 +634,17 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         !win.isDestroyed() &&
         !guest.isDestroyed() &&
         !win.isFocused() &&
+        !allowsPassive(t) &&
         Date.now() < until
       )
         await delay(80);
     }
     const result =
-      win && guest && guestIsVisible(win, guest)
+      win &&
+      guest &&
+      !win.isDestroyed() &&
+      !guest.isDestroyed() &&
+      ex.manager.isActiveLocalGuest(guest.id, win.id, t.session)
         ? await executeAuthority(
             t,
             win,
@@ -615,7 +666,7 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
               ex.main(win.webContents.id) &&
               localSessions.get(win.webContents.id) === t.session,
           )
-        : { result: guest ? "window_inactive" : "panel_unavailable" };
+        : { result: deferred ? "window_inactive" : guest ? "tab_inactive" : "panel_unavailable" };
     if (live()) {
       const reply = (await bridge(
         authorityPath + "report",
@@ -623,14 +674,17 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         ex.supervisor,
       )) as { state?: string; version?: number; issue?: string } | undefined;
       // 单一任务、步骤及证据缺口至多自动交还一次。不同账号、未知写入与人工接管不触发重试。
-      const evidence = ["account_unverified", "role_unverified"].includes(result.result)
+      const evidence = ["account_unverified", "operator_unverified", "role_unverified"].includes(
+        result.result,
+      )
         ? result.result
         : undefined;
       if (
         win &&
-        guest &&
-        !guest.isDestroyed() &&
-        (["login_required", "window_inactive", "tab_inactive"].includes(result.result) ||
+        (deferred || (guest && !guest.isDestroyed())) &&
+        (["login_required", "window_inactive", "tab_inactive", "page_loading"].includes(
+          result.result,
+        ) ||
           (evidence && !tab.observed?.has([t.step, evidence].join("/")))) &&
         reply?.state === "attention" &&
         reply.issue === result.result &&
@@ -647,7 +701,8 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
             Date.now() + 15 * 60 * 1000,
             t.closing ? Number.POSITIVE_INFINITY : Date.parse(t.policy.until),
           ),
-          ...(evidence ? { evidence, page: guest.getURL() } : {}),
+          ...(evidence && guest ? { evidence, page: guest.getURL() } : {}),
+          ...(result.result === "page_loading" ? { loadingSince: Date.now() } : {}),
         });
       }
     }
@@ -661,33 +716,25 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
 async function runTask(ex: Executor, task: ConsoleTask): Promise<void> {
   const start = task.console_url?.trim() ?? "";
   let ready = false;
-  const valid = consoleLocation(start, start) !== "other";
+  const valid = initialLocation(task.vendor_id, start);
+  let reason = "panel_unavailable";
   try {
-    const win = valid
-      ? open(ex, {
-          task_id: task.id,
-          vendor_id: task.vendor_id,
-          url: start,
-          title: task.title,
-        })
+    const win =
+      valid && BrowserWindow.getFocusedWindow()
+        ? open(ex, {
+            task_id: task.id,
+            vendor_id: task.vendor_id,
+            url: start,
+            title: task.title,
+          })
+        : undefined;
+    const guest = win
+      ? await waitForGuest(ex, win, start, undefined, undefined, task.vendor_id)
       : undefined;
-    const guest = win ? await waitForGuest(ex, win, start) : undefined;
-    if (win && guest && consoleLocation(start, guest.getURL()) === "same") {
-      const current = guest.getURL();
-      const state = await guest.executeJavaScriptInIsolatedWorld(1800, [
-        {
-          code: `(()=>{
-        if(document.visibilityState!=="visible"||!document.body?.innerText.trim())return false;
-        return ![...document.querySelectorAll("input[type=password],input[autocomplete=one-time-code]")].some(e=>e.checkVisibility());
-      })()`,
-        },
-      ]);
-      ready =
-        state === true &&
-        guestIsVisible(win, guest) &&
-        ex.manager.isActiveLocalGuest(guest.id, win.id) &&
-        guest.getURL() === current;
-    }
+    if (win && guest) {
+      reason = await initialSession(task.vendor_id, win, guest, ex.manager);
+      ready = reason === "ready";
+    } else if (!BrowserWindow.getFocusedWindow()) reason = "window_inactive";
   } catch {
     ready = false;
   } finally {
@@ -700,7 +747,9 @@ async function runTask(ex: Executor, task: ConsoleTask): Promise<void> {
       error: ready
         ? undefined
         : valid
-          ? "AWAITING_OPERATOR: 请在原窗口的内置浏览器完成登录与本人验证，再确认继续。"
+          ? reason === "login_required"
+            ? "AWAITING_OPERATOR: 请在原窗口的内置浏览器完成本人登录验证。"
+            : "AWAITING_OPERATOR: 请核对原控制台页面 · " + reason
           : "控制台地址未登记或不受信任",
       current_url: valid ? new URL(start).origin : undefined,
       artifacts: ready ? { console_state: "CONSOLE_READY" } : undefined,

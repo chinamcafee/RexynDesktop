@@ -116,6 +116,7 @@ export interface ReviewSurface {
   focused: boolean;
   account: boolean;
   subject: boolean;
+  issue?: ReviewOutcome;
   point?: { x: number; y: number };
   graphical: boolean;
 }
@@ -131,6 +132,14 @@ export type ReviewOutcome =
   | "login_required"
   | "window_changed"
   | "subject_unverified"
+  | "account_unverified"
+  | "operator_unverified"
+  | "role_unverified"
+  | "account_changed"
+  | "operator_changed"
+  | "permission_denied"
+  | "page_timeout"
+  | "tab_inactive"
   | "control_unavailable"
   | "outcome_unknown"
   | "panel_unavailable"
@@ -156,6 +165,7 @@ export async function runBoundReview(ports: ReviewPorts): Promise<ReviewReport> 
     const initial = await ports.inspect();
     if (!ports.active() || !initial.focused || !initial.binding) return report("window_changed");
     browser = 1;
+    if (initial.issue) return report(initial.issue);
     if (initial.page === "login") return report("login_required");
     if (initial.page === "other") return report("window_changed");
     if (!initial.account) return report("subject_unverified");
@@ -168,6 +178,7 @@ export async function runBoundReview(ports: ReviewPorts): Promise<ReviewReport> 
       const started = performance.now();
       if (!(await ports.capture())) return report("control_unavailable");
       const current = await ports.inspect();
+      if (current.issue && ports.active()) return report(current.issue);
       if (
         !ports.active() ||
         performance.now() - started > 1500 ||
@@ -191,6 +202,7 @@ export async function runBoundReview(ports: ReviewPorts): Promise<ReviewReport> 
     const after = await ports.inspect();
     if (!ports.active() || !after.focused || after.binding !== initial.binding)
       return report("window_changed");
+    if (after.issue) return report(after.issue);
     if (after.page === "login") return report("login_required");
     if (after.page !== "target") return report("outcome_unknown");
     return report(after.account && after.subject ? "reviewed" : "subject_unverified");

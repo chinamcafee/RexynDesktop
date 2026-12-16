@@ -38,10 +38,13 @@ async function verify() {
    import {startRexynConsoleExecutor,stopRexynConsoleExecutor,drainPendingConsoleOpens} from "./packages/desktop/src/main/rexynConsoleExecutor.ts";
    import {signAccessRequest} from "./packages/desktop/src/main/rexynBridgeSupervisor.ts";
    import {BrowserGuestManager} from "./packages/desktop/src/main/browserView/browserGuestManager.ts";
+   import {verifyConsoleIdentities} from "./packages/desktop/scripts/rexyn-browser-identity-checks.mjs";
+   import {inspectConsoleIdentity,captureIdentityPage,executeManagedReview} from "./packages/desktop/src/main/rexyn-console-takeover/review.ts";
    import {mainProcessOnly} from "./packages/desktop/src/main/consoleWorkflows.ts";
    import {executeAuthority,parseAuthorityTicket,authorityPageReady} from "./packages/desktop/src/main/rexyn-console-takeover/review.ts";
    app.setPath("userData",__dirname+"/profile");
    app.commandLine.appendSwitch("disable-background-networking");
+   if(!process.env.HANDOFF_ONLY)app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
    app.whenReady().then(async()=>{
      const root="https://console.cloud.tencent.com",start=root+"/cam",target=start+"/role",version=1;
      // 全部 HTTPS 由下方隔离页面接管。使用示例地域和文档测试地址，检查整份策略，不能扩到其它动作。
@@ -56,7 +59,11 @@ async function verify() {
      let created=false,attached=false,mode="plain",writes=[];
      const longRole="9210000000000000011";
      const compact=()=>mode.startsWith("compact-");
+     let identityPage="";
      const delayed=process.env.LATE_ROLE==="1";
+     const passiveLogin=process.env.PASSIVE_LOGIN==="1";
+     const directoryOnReturn=process.env.DIRECTORY_ON_RETURN==="1";
+     let loseFocus=false;
      const link='<a href="/cam/policy/detail/99&rexyn-grant-demo1&2&Local">rexyn-grant-demo1</a>';
      const role='<a href="/cam/role/detail?roleId=42">role-one</a>';
      const button=(label,fn)=>'<button onclick="'+fn+'">'+label+'</button>';
@@ -65,6 +72,7 @@ async function verify() {
      const dialog=(step,body="")=>'<section role="dialog" hidden>'+body+" "+step+" 删除 解除 rexyn-grant-demo1 "+button("确定",send(step))+'</section>';
      await session.defaultSession.protocol.handle("https",req=>{
       const url=new URL(req.url);
+      if(identityPage)return new Response(identityPage,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
       if(url.origin+url.pathname===ticket.login)return new Response("<body><input type=password></body>",{headers:{"Content-Type":"text/html"}});
       if(url.origin!==root)return new Response("",{status:403});
       let body="fixture",portal="";
@@ -76,6 +84,7 @@ async function verify() {
        if(step==="delete")created=false;
        return new Response("ok");
       }
+      if(passiveLogin && url.pathname==="/")body='<script>window.inputs=[];for(const type of ["click","scroll","input","keydown","mousedown"])addEventListener(type,()=>inputs.push(type),true);</script>';
       if(url.pathname==="/cam/role")body=role;
       if(url.pathname==="/cam/role/detail")body="qcs::cam::uin/123456:roleName/role-one 共 "+Number(attached)+" 项"+
         (attached?'<table><tr><td>'+link+'</td><td>'+button("解除",show)+'</td></tr></table>'+dialog("detach"):
@@ -85,10 +94,20 @@ async function verify() {
       if(url.pathname.startsWith("/cam/policy/detail/"))body="版本 1（当前） rexyn-grant-demo1 <pre>"+policy.document+"</pre>"+button("策略用法","")+ "共 "+Number(attached)+" 项"+(attached?"<table><tr><td>"+role+"</td></tr></table>":"暂无数据");
       if(url.pathname==="/cam/policy/createV2")body='<label><input type="radio">空白模板</label>'+button("下一步","")+'<input placeholder="请输入策略名"><textarea aria-label="Editor content"></textarea>'+button("完成",send("create"));
       const real=mode==="virtual"||mode==="mixed"||mode==="ambiguous"||mode==="graphic"||mode==="obstructed";
-      let banner=mode==="account"?"100000":"123456";
+      const mainAccount=id=>'<div data-account-id="'+id+'" data-user-id="'+id+'">主账号 账号 ID：'+id+'</div>';
+      let banner=mainAccount(mode==="account"?"100000":"123456");
+      if(mode==="role-only"&&url.pathname==="/cam/role/detail")banner="APPID 325888";
+      if(mode==="missing-operator")banner='<div data-account-id="123456">所属账号 ID：123456</div>';
+      if(mode==="changed-operator"&&url.pathname==="/cam/policy")banner='<div data-account-id="123456" data-user-id="456789">子用户</div>';
+      if(mode==="semantic"){
+        banner='<nav role="banner"><b>主账号</b><span>账号 ID：123456</span></nav>';
+        if(url.pathname==="/cam/role/detail")body='<dl><dt>角色名称</dt><dd>role-one</dd><dt>Role ARN</dt><dd>qcs::cam::uin/123456:<br>roleName/role-one</dd><dt>Role ID</dt><dd>42</dd></dl>共 0 项';
+      }
+      if(mode==="denied")body='<div role="alert">当前用户没有权限访问该页面</div>';
+      if(mode==="loading")body='<main aria-busy="true">正在加载</main>';
       if(real){
        // 角色详情展示 ARN，标题栏可能只有另一个口径的产品编号；登录后直接去已知角色。
-       banner=url.pathname==="/cam/role/detail"?"APPID 234567":'<button aria-label="账号信息" onmouseover="document.querySelector(&quot;aside&quot;).hidden=false">账号</button><aside hidden data-uin="123456">UIN 123456</aside>';
+       banner=url.pathname==="/cam/role/detail"?mainAccount("123456"):""+'<button aria-label="账号信息" onmouseover="document.querySelector(&quot;aside&quot;).hidden=false">账号</button><aside hidden data-uin="123456" data-user-id="123456">主账号 UIN 123456</aside>';
        if(mode==="virtual")banner=banner.replace('<button aria-label="账号信息"','<p').replace('>账号</button>','>主账号</p>');
        if(url.pathname==="/cam/role")body="not the target";
        if(url.pathname==="/cam/role/detail" && !attached) body=body.replace("共 0 项","暂无关联");
@@ -104,23 +123,23 @@ async function verify() {
       if((mode==="graphic"||mode==="obstructed")&&url.pathname.startsWith("/cam/policy/detail/")){
         body=body.replace('<button role="radio" onclick="','<button type="button" aria-label="JSON" role="radio" onclick="if(event.isTrusted)').replace('>{ } JSON</button>','><svg height="20" width="28"></svg></button>');
         if(mode==="obstructed"){
-         banner="123456";
+         banner=mainAccount("123456");
          body+='<div style="position:fixed;inset:0;z-index:9999"></div>';
         }
       }
-      if(mode==="late"&&url.pathname==="/cam/role/detail"){
-       banner="APPID 777788";
+      if(mode==="late"&&!roleReady&&url.pathname==="/cam/role/detail"){
+       banner=mainAccount("123456");
        body="<div>角色信息</div>";
       }
       if(compact()){
        const rolePage=url.pathname==="/cam/role/detail";
        // 窄页头只有头像。策略页要通过实际的账号入口获取明确标记，不能使用 APPID。
        const uin=mode==="compact-wrong-menu"?"111122":"123456";
-       banner='<div class="qc-header-nav"><div class="sdk-nav-v2-nav-user-info sdk-nav-v2-nav-user-info--compact"><div class="sdk-menus-dropdown sdk-nav-v2-nav-user-info-account-avatar" onmouseover="if(event.isTrusted)document.querySelector(&quot;aside&quot;).hidden=false" style="width:36px;height:36px">示</div></div><aside class="sdk-nav-v2-user-info" hidden>APPID 777788 账号 ID：'+uin+'</aside></div>';
+       banner='<div class="qc-header-nav"><div class="sdk-nav-v2-nav-user-info sdk-nav-v2-nav-user-info--compact"><div class="sdk-menus-dropdown sdk-nav-v2-nav-user-info-account-avatar" onmouseover="if(event.isTrusted)document.querySelector(&quot;aside&quot;).hidden=false" style="width:36px;height:36px">示</div></div><aside class="sdk-nav-v2-user-info" hidden>APPID 777788 主账号 账号 ID：'+uin+'</aside></div>';
        if(mode==="compact-portal"&&!rolePage){
          // 实际菜单可挂载在页面根节点。APPID 与账号不同，查找时只允许匹配明确的账号标记。
          banner=banner.slice(0,banner.indexOf("<aside"))+"</div>";
-         portal='<aside class="sdk-menus-dropdown__overlay" hidden>APPID 777788 <span>账号 ID：</span><span>'+uin+'</span></aside>';
+         portal='<aside class="sdk-menus-dropdown__overlay" hidden>APPID 777788 主账号 <span>账号 ID：</span><span>'+uin+'</span></aside>';
        }
        if(mode==="compact-duplicate" && rolePage)banner+="<span data-uin=111122>UIN 111122</span>";
        if(rolePage){
@@ -138,7 +157,7 @@ async function verify() {
       }
       return new Response('<!doctype html><body><header>'+banner+'</header>'+portal+(mode==="mfa"?'<input type=password>':body)+'</body>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
      });
-     const win=new BrowserWindow({width:840,height:580,webPreferences:{webviewTag:true}});
+     const win=new BrowserWindow({width:840,height:580,webPreferences:{webviewTag:true,backgroundThrottling:!process.env.SKIP_HANDOFF}});
      const mgr=new BrowserGuestManager();
      const ready=new Promise(resolve=>win.webContents.once("did-attach-webview",(_event,w)=>resolve(w)));
      await win.loadURL("data:text/html,"+encodeURIComponent('<webview style="width:100vw;height:100vh" src="'+start+'"></webview>'));
@@ -148,36 +167,85 @@ async function verify() {
      const focused=win.isFocused();
      // 长场景只在隔离页模拟输入焦点，不改变产品的焦点门禁。真实宿主交还独立验证。
      if(!process.env.HANDOFF_ONLY) {
+       // Only the synthetic foreground fixture opts out of macOS occlusion.
+       // Native handoff tests keep the real window visibility and focus events.
+       if(process.env.SKIP_HANDOFF)guest.setBackgroundThrottling(false);
        if(!guest.debugger.isAttached()) guest.debugger.attach("1.3");
        await guest.debugger.sendCommand("Emulation.setFocusEmulationEnabled",{enabled:true});
      }
      const fixture={id:win.id,webContents:win.webContents,isDestroyed:()=>win.isDestroyed(),isVisible:()=>win.isVisible(),isMinimized:()=>false,isFocused:()=>true,on(){},off(){}};
      console.log("foreground fixture with real webview, initial native focus",focused);
      const noFocus={...fixture,isFocused:()=>false};
-     assert.equal((await executeAuthority(ticket,noFocus,guest,mgr,()=>assert.fail("background"),()=>true)).result,"control_held");
+     assert.equal((await executeAuthority(ticket,noFocus,guest,mgr,()=>assert.fail("background"),()=>true)).result,"window_inactive");
      async function run(step,expected,phase="plain"){
       mode=phase; await guest.loadURL(start);guest.focus();
-      const t={...ticket,step,roleId:compact()?longRole:step==="inspect"&&phase==="plain"?"":"42",owned:created?owned:ticket.owned};
+      const t={...ticket,expiresAt:new Date(Date.now()+110000).toISOString(),step,roleId:compact()?longRole:step==="inspect"&&phase==="plain"?"":"42",owned:created?owned:ticket.owned};
       let began=false;
       const x=await executeAuthority(t,fixture,guest,mgr,async obs=>{
-       assert.equal(began,false);
+       assert.equal(began,false);assert.match(obs.operatorProof,/^[a-f0-9]{64}$/);
+       if(phase==="changed-while-begin")await guest.executeJavaScript("document.querySelector('header').innerHTML='<div data-account-id=123456 data-user-id=999999>子用户</div>'");
        if(step==="create"&&compact()){
          const entry=await guest.executeJavaScript("document.querySelector('textarea').value");
          assert.deepEqual(JSON.parse(entry),{version:"2.0",statement:[statement]});
        }
        began=true;assert(obs.complete);assert.equal(obs.roleId,compact()?longRole:"42");assert.equal(Boolean(obs.policy),created);return mode!=="refused";
       },()=>true);
-      console.log(step,mode,x.result);
+      console.log(step,mode,x.result,x.readbackIssue??"");
+      if(x.result!==expected)console.log("fixture state",new URL(guest.getURL()).pathname,await guest.executeJavaScript("document.visibilityState"),mgr.isActiveLocalGuest(guest.id,win.id,ticket.session));
       assert.equal(x.result,expected);
+      if(phase==="changed-while-begin")assert.equal(x.readbackIssue,"operator_changed");
       if(expected==="observed"&&compact())assert.equal(x.observation.bindings.length,4+Number(attached));
       if(expected!=="observed"&&compact())assert.equal(began,false);
-      if(expected==="observed"){assert.equal(!!x.observation.policy,created);assert.equal(x.observation.relations.length,Number(attached));assert.equal(began,step!=="inspect")}
+      if(expected==="observed"){assert.match(x.observation.operatorProof,/^[a-f0-9]{64}$/);assert.equal(!!x.observation.policy,created);assert.equal(x.observation.relations.length,Number(attached));assert.equal(began,step!=="inspect")}
      }
      if(!process.env.HANDOFF_ONLY){
+     // Ignore the real mouse in this isolated WebView while counting page and main-process inputs separately.
+     win.setIgnoreMouseEvents(true);
+     try{
+       await verifyConsoleIdentities({win,fixture,guest,mgr,ticket,executeAuthority,inspectConsoleIdentity,captureIdentityPage,executeManagedReview,show:html=>identityPage=html});
+     }finally{win.setIgnoreMouseEvents(false)}
+     identityPage="";
+     // The document can become hidden between the initial actor check
+     // and the first read-only DOM call. Never retry a command after dispatch.
+     const evaluate=guest.executeJavaScriptInIsolatedWorld;
+     let paintGate=1;
+     guest.executeJavaScriptInIsolatedWorld=async function(id,scripts,...extra){
+       if(paintGate>0&&scripts[0].code.includes("const s=")&&scripts[0].code.includes("probeOnly")){
+         paintGate--;
+         return {error:"tab_inactive",commandStarted:false};
+       }
+       return evaluate.call(this,id,scripts,...extra);
+     };
+     try{
+       await run("inspect","observed","semantic");
+       assert.equal(paintGate,0);
+       paintGate=100;
+       await run("inspect","tab_inactive","semantic");
+       assert(paintGate>85);
+       assert.deepEqual(writes,[]);
+     }finally{guest.executeJavaScriptInIsolatedWorld=evaluate}
+     if(process.env.IDENTITY_ONLY){app.exit(0);return}
+     if(process.env.REPEAT_AUTHORITY==="1"){
+       for(let round=0;round<4;round++){
+         for(const variant of ["plain","virtual","compact-ready"]){
+           for(const op of ["create","attach","detach","delete"])await run(op,"observed",variant);
+         }
+       }
+       assert.deepEqual(writes,Array.from({length:12},()=>["create","attach","detach","delete"]).flat());
+       console.log("48 fixture operations, 48 matching effects and readbacks");
+       app.exit(0);return;
+     }
+     await run("inspect","account_unverified","role-only");
+     await run("inspect","operator_unverified","missing-operator");
+     await run("inspect","operator_changed","changed-operator");
+     await run("inspect","permission_denied","denied");
+     await run("inspect","page_loading","loading");
+     await run("inspect","observed","semantic");
+     assert.deepEqual(writes,[]);
      await run("inspect","observed","compact-ready");
      await run("inspect","observed","compact-portal");
      await run("inspect","account_changed","compact-duplicate");
-     await run("inspect","account_changed","compact-wrong-role");
+     await run("inspect","role_mismatch","compact-wrong-role");
      await run("inspect","account_changed","compact-wrong-menu");
      await run("inspect","inventory_incomplete","compact-paged");
      for(const op of ["create","attach","detach","delete"])await run(op,"observed","compact-ready");
@@ -187,6 +255,9 @@ async function verify() {
      await run("inspect","account_changed","account");
      await run("inspect","login_required","mfa");
      await run("create","control_held","refused");
+     const prior=writes.length;
+     await run("create","submission_unknown","changed-while-begin");
+     assert.equal(writes.length,prior);
      assert.equal(writes.length,0);
      for(const op of ["create","attach","detach","delete"])await run(op,"observed");
      assert.deepEqual(writes,["create","attach","detach","delete"]);
@@ -213,6 +284,10 @@ async function verify() {
      win.on("blur",()=>console.log("fixture window blur"));win.on("focus",()=>console.log("fixture window focus"));
      landing.on("did-navigate",(_e,url)=>console.log("fixture navigation",new URL(url).pathname));
      win.show();win.focus();landing.focus();
+     if(passiveLogin){
+       const focused=win.isFocused.bind(win);
+       win.isFocused=()=>!loseFocus&&focused();
+     }
      const control=new BrowserGuestManager();
      let roleLoads=0, pauseOnce=delayed, roleReady=false;
      landing.on("did-start-navigation",(_event,url)=>{
@@ -227,6 +302,8 @@ async function verify() {
      const opens=[],outcomes=[],waits=[],finished=Promise.withResolvers();
      const switchWindow=process.env.SWITCH_WINDOW==="1";
      const closePanel=process.env.CLOSE_PANEL==="1";
+     const expectedWaits=Array.from({length:directoryOnReturn?2:1},()=>["window_inactive","login_required"]).flat();
+     const verified=()=>passiveLogin||directoryOnReturn&&(!delayed||roleReady);
      const notify=win.webContents.send.bind(win.webContents);
      win.webContents.send=(channel,payload,...args)=>{
        if(channel==="rexyn:console:open"){
@@ -237,7 +314,15 @@ async function verify() {
        }
        return notify(channel,payload,...args);
      };
-     let issue=true,rev=10;
+     let issue=true,rev=10,blurCount=0,checkedBlur=0,policyRechecks=0;
+     win.on("blur",()=>blurCount++);
+     function restoreFixture(){
+        assert(blurCount>checkedBlur,"lost focus without a native blur");
+        checkedBlur=blurCount;
+        assert(checkedBlur<=6,"unexpected focus loop");
+        assert.deepEqual(writes,previousWrites);
+        if(!win.isFocused())setTimeout(()=>{win.show();win.focus();landing.focus()},230);
+     }
      const server=createServer(async(req,res)=>{
        try{
         if(!req.url.startsWith("/api/v2/access/workspace/console/authority/")){res.writeHead(204);res.end();return}
@@ -250,34 +335,52 @@ async function verify() {
         if(stage==="claim"){
           if(!issue){res.writeHead(204);res.end();return}
           assert.deepEqual(body.sessions,[ticket.session]);issue=false;
-          res.end(JSON.stringify({...ticket,roleId:"42",version:rev,expiresAt:new Date(Date.now()+110000).toISOString()}));return;
+          const extra=verified()?{initial:true,directory:{roleState:"verified",permissionState:"verified",bindings:[],policyState:"absent"}}:{};
+          res.end(JSON.stringify({...ticket,...extra,roleId:"42",version:rev,expiresAt:new Date(Date.now()+110000).toISOString()}));return;
         }
         assert.equal(body.id,ticket.id);assert.equal(body.version,rev);assert.equal(body.digest,ticket.digest);
         if(stage==="returned"){
           assert.equal(body.session,ticket.session);
           if(body.waitFor){
+            assert(!passiveLogin,"passive inspection reported "+body.waitFor);
+            if(!closePanel&&(!switchWindow||waits.length>=expectedWaits.length)){
+              assert.equal(body.waitFor,"window_inactive");
+              assert(!win.isFocused());
+              restoreFixture();
+              res.end(JSON.stringify({state:"attention",version:++rev,issue:body.waitFor}));
+              return;
+            }
             assert.equal(outcomes.length,1);
             waits.push(body.waitFor);
             res.end(JSON.stringify({state:"attention",version:++rev,issue:body.waitFor}));
             if(closePanel){
               assert.deepEqual(waits,["panel_unavailable"]);
               finished.resolve();
-            }else if(waits.length===1){
-              assert.equal(body.waitFor,"window_inactive");
-              setTimeout(()=>{win.show();win.focus();landing.focus()},230);
             }else{
-              assert.deepEqual(waits,["window_inactive","login_required"]);
-              setTimeout(()=>landing.loadURL(root+"/?from=fixture"),240);
+              assert(switchWindow);
+              assert.equal(body.waitFor,expectedWaits[waits.length-1]);
+              assert.equal(landing.getURL(),ticket.login);
+              assert.deepEqual(writes,previousWrites);
+              if(body.waitFor==="window_inactive")setTimeout(()=>{win.show();win.focus();landing.focus()},230);
+              else if(waits.length<expectedWaits.length)setTimeout(()=>win.hide(),230);
+              else setTimeout(()=>landing.loadURL(root+"/?from=fixture"),240);
             }
             return;
           }
           if(outcomes.length===1){
             assert.equal(landing.getURL(),root+"/?from=fixture");
             assert.equal(outcomes[0],"login_required");
-          }else {
-            assert(delayed);
-            assert.equal(landing.getURL(),start+"/role/detail?roleId=42");
-            if(outcomes.at(-1)==="role_unverified")assert(roleReady,"requeued without new evidence");
+          }else{
+            const prior=outcomes.at(-1);
+            assert(["window_inactive","role_unverified"].includes(prior));
+            const url=landing.getURL();
+            assert([root+"/?from=fixture",start+"/policy",start+"/role/detail?roleId=42"].includes(url));
+            if(prior==="role_unverified"){
+              assert(roleReady,"requeued without new evidence");
+              assert.equal(url,start+"/role/detail?roleId=42");
+            }
+            if(url===start+"/policy")policyRechecks++;
+            assert(win.isFocused()||verified());
           }
           outcomes.push("returned");issue=true;
           res.end(JSON.stringify({state:"queued",version:++rev}));return;
@@ -293,18 +396,22 @@ async function verify() {
           }
           if(switchWindow){setTimeout(()=>win.hide(),240);return}
           setTimeout(async()=>{
+            loseFocus=passiveLogin;
             await landing.loadURL(root+"/?from=fixture");
             const visible=await authorityPageReady(ticket,landing);
             console.log("handoff flags",visible,win.isFocused(),control.isActiveLocalGuest(landing.id,win.id,ticket.session));
           },300);return;
         }
-        if(delayed&&body.result==="window_inactive"){
-          assert.equal(outcomes.length,3);
+        assert.equal(outcomes.at(-2),"returned","report without versioned handoff");
+        if(body.result==="window_inactive"){
+          assert(!passiveLogin);
+          restoreFixture();
           res.end(JSON.stringify({state:"attention",version:++rev,issue:body.result}));
           return;
         }
         if(delayed&&body.result==="role_unverified"){
-          assert.equal(outcomes.length,5);
+          assert(!roleReady&&outcomes.includes("window_inactive"));
+          assert.equal(roleLoads,1);
           res.end(JSON.stringify({state:"attention",version:++rev,issue:body.result}));
           setTimeout(async()=>{
              roleReady=true;
@@ -312,9 +419,25 @@ async function verify() {
              landing.emit("did-stop-loading");
           },450);return;
         }
-        assert.equal(body.result,"observed");assert.equal(body.observation.roleId,"42");assert.equal(landing.getURL(),start+"/policy");
+        assert.equal(body.result,"observed");assert.equal(body.observation.roleId,"42");
+        if(passiveLogin){
+          assert(!win.isFocused());
+          assert.equal(landing.getURL(),root+"/?from=fixture");assert.equal(roleLoads,0);
+          assert.deepEqual(await landing.executeJavaScript("window.inputs"),[]);
+          assert.equal(body.observation.passive,true);
+          assert.equal(body.observation.sdkBindings,true);
+          assert.match(body.observation.operatorProof,/^[0-9a-f]{64}$/);
+          console.log("signed passive login readback without navigation, events or writes");
+        }else if(directoryOnReturn){
+          assert.equal(landing.getURL(),delayed?start+"/role/detail?roleId=42":root+"/?from=fixture");
+          assert.equal(roleLoads,delayed?1:0);
+          assert.equal(body.observation.passive,true);
+          assert.equal(body.observation.sdkBindings,true);
+          assert.match(body.observation.operatorProof,/^[0-9a-f]{64}$/);
+          console.log("signed SDK return observed on original document, no policy navigation");
+        }else assert.equal(landing.getURL(),start+"/policy");
         res.end(JSON.stringify({state:"review",version:++rev}));finished.resolve();
-       }catch(err){finished.reject(err);res.writeHead(500);res.end()}
+       }catch(err){finished.reject(err);if(!res.headersSent)res.writeHead(500);if(!res.writableEnded)res.end()}
      });
      server.listen(0,"127.0.0.1");await once(server,"listening");
      process.env.REXYN_BRIDGE_PORT=String(server.address().port);
@@ -329,11 +452,20 @@ async function verify() {
        stopRexynConsoleExecutor();server.close();
      }
      if(switchWindow||closePanel)console.log("signed visibility without grant",waits.join(" -> "));
-     if(switchWindow)assert.deepEqual(waits,["window_inactive","login_required"]);
+     if(switchWindow)assert.deepEqual(waits,expectedWaits);
      if(closePanel)assert.deepEqual(waits,["panel_unavailable"]);
-     assert.deepEqual(outcomes,closePanel?["login_required"]:delayed?["login_required","returned","window_inactive","returned","role_unverified","returned","observed"]:["login_required","returned","observed"]);
+     assert.equal(outcomes[0],"login_required");
+     if(closePanel)assert.deepEqual(outcomes,["login_required"]);
+     else{
+       assert.equal(outcomes.at(-1),"observed");
+       assert.equal(outcomes.filter(x=>x==="observed").length,1);
+       assert.equal(outcomes.filter(x=>x==="role_unverified").length,Number(delayed));
+       assert.equal(outcomes.filter(x=>x==="returned").length,1+Number(delayed)+outcomes.filter(x=>x==="window_inactive").length);
+     }
+     if(policyRechecks)console.log("signed policy readbacks after OS focus returns",policyRechecks);
      if(delayed){
-       assert(roleLoads<=2);
+       assert(roleReady&&outcomes.includes("window_inactive"));
+       assert.equal(roleLoads,1+policyRechecks,"no reload while waiting for role evidence");
        console.log("late role proof: blur paused, no stale input, one readback after role became visible");
      }
      assert.equal(opens.length,1);
@@ -351,13 +483,17 @@ async function verify() {
         TMPDIR: dir,
         LANG: "en_US.UTF-8",
         SWITCH_WINDOW: process.env.REXYN_SWITCH_WINDOW,
+        PASSIVE_LOGIN: process.env.REXYN_BACKGROUND,
+        DIRECTORY_ON_RETURN: process.env.REXYN_HANDOFF_DIRECTORY,
         CLOSE_PANEL: process.env.REXYN_CLOSE_PANEL,
+        IDENTITY_ONLY: process.env.REXYN_IDENTITY_ONLY,
+        REPEAT_AUTHORITY: process.env.REXYN_REPEAT_AUTHORITY,
         LATE_ROLE: process.env.REXYN_DELAYED_ROLE,
         SKIP_HANDOFF: process.env.REXYN_SKIP_HANDOFF,
         HANDOFF_ONLY: process.env.REXYN_HANDOFF_ONLY,
       },
       stdio: "inherit",
-      timeout: 100000,
+      timeout: process.env.REXYN_REPEAT_AUTHORITY==="1"?340000:175000,
     });
     const code = await new Promise((resolve, reject) => {
       p.once("exit", resolve);

@@ -46,6 +46,7 @@ import {
 } from "@/components/ui/dialog.js";
 import { Input } from "@/components/ui/input.js";
 import { cn } from "@/components/lib/utils.js";
+import { ConsoleIdentityCheck } from "./AuthorityPanel.js";
 import { bridge, errorText } from "./bridge.js";
 import {
   ENVIRONMENT_ORDER,
@@ -509,7 +510,7 @@ export function RexynIdentitiesPanel(props: {
                               </div>
                               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-foreground-subtle">
                                 <span>
-                                  策略 <span className="text-foreground">{item.grants.length}</span>
+                                  本机登记策略 <span className="text-foreground">{item.grants.length}</span>
                                 </span>
                                 <span>
                                   缺{" "}
@@ -548,7 +549,7 @@ export function RexynIdentitiesPanel(props: {
                                 ) : (
                                   <KeyRound className="size-3" />
                                 )}
-                                验证
+                                验证凭据
                               </Button>
                             ) : (
                               <Button
@@ -649,7 +650,7 @@ export function RexynIdentitiesPanel(props: {
                             <div className="mt-2.5 space-y-2 border-t border-border/60 pl-[22px] pt-2.5">
                               <div className="flex flex-wrap items-center gap-2 text-[11px] text-foreground-subtle">
                                 <span>
-                                  策略 <span className="text-foreground">{item.grants.length}</span>
+                                  本机登记策略 <span className="text-foreground">{item.grants.length}</span>
                                 </span>
                                 <span>
                                   缺口{" "}
@@ -670,8 +671,11 @@ export function RexynIdentitiesPanel(props: {
                                   </span>
                                 ) : null}
                               </div>
+                              {item.identity.state === "ACTIVE" ? (
+                                <ConsoleIdentityCheck key={binding?.project_id ?? "free"} vendor={group.vendor.id} identityId={item.identity.id} />
+                              ) : null}
                               {gaps.length === 0 ? (
-                                <p className="text-[11px] text-foreground-subtle">当前没有已知缺口。</p>
+                                <p className="text-[11px] text-foreground-subtle">本机登记中未发现权限缺口。</p>
                               ) : (
                                 <ul className="grid gap-1">
                                   {gaps.slice(0, 6).map((gap) => (

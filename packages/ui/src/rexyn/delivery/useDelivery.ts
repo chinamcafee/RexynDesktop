@@ -94,6 +94,7 @@ export interface Delivery {
     automatic?: boolean;
     closing?: boolean;
     issue?: string;
+    readbackIssue?:string;
   };
   consolePanel?: { session: string; url: string; state: string };
   proof?: DeliveryProof;

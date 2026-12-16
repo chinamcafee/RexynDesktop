@@ -2,7 +2,15 @@ import type { BrowserWindow, WebContents } from "electron";
 import type { BrowserGuestManager } from "../browserView/browserGuestManager.js";
 import { consoleLocation, parseReviewTicket } from "../consoleWorkflows.js";
 import { createBrowserStepDriver, createInPageComputerDriver } from "../consolePorts.js";
-import { camAuthority } from "./camAuthority.js";
+import {
+  foregroundOperator,
+  operatorState,
+  passiveInspection,
+  roleEvidence,
+  validDirectory,
+  allowsPassive,
+} from "./webOperator.js";
+import { drivers } from "./vendors/registry.js";
 
 import type {
   AuthorityObservation,
@@ -11,8 +19,6 @@ import type {
   AuthorityPort,
 } from "./authorityContract.js";
 export type { AuthorityTicket } from "./authorityContract.js";
-
-const drivers = [camAuthority];
 
 export function parseAuthorityTicket(input: unknown): AuthorityTicket | undefined {
   if (!input || typeof input !== "object") return;
@@ -41,6 +47,7 @@ export function parseAuthorityTicket(input: unknown): AuthorityTicket | undefine
     (t.closing !== undefined && typeof t.closing !== "boolean") ||
     (t.closing && ["create", "attach"].includes(step)) ||
     !owned ||
+    !validDirectory(t) ||
     typeof deploymentId !== "string" ||
     !/^[\w:@.-]{1,128}$/.test(deploymentId) ||
     !session ||
@@ -93,53 +100,64 @@ export async function authorityPageStatus(
   t: AuthorityTicket,
   guest: WebContents,
   requireProof: boolean,
-): Promise<"login" | "ready" | "waiting" | "changed" | "mismatch"> {
+  valid: () => boolean = () => true,
+): Promise<string> {
   const driver = drivers.find((d) => d.id === t.driver && d.accepts(t));
+  if (!driver || guest.isDestroyed() || !valid()) return "changed";
   const url = guest.getURL();
-  const where = consoleLocation(t.start, url, t.login);
-  if (!driver || where === "other") return "changed";
-  if (where === "login") return "login";
-  if (!driver.site(url) && !driver.landing(url)) return "changed";
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const state = await operatorState(t, guest, valid);
+  if (guest.isDestroyed() || guest.getURL() !== url || !valid()) return "changed";
+  if (state.issue === "login_required") return "login";
+  if (state.issue === "navigation_changed" || (!driver.site(url) && !driver.landing(url)))
+    return "changed";
+  if (state.issue === "account_changed") return "mismatch";
+  if (
+    ["page_loading", "permission_denied", "operator_changed", "tab_inactive"].includes(state.issue)
+  )
+    return state.issue;
+  // 本人登录后只交还一次读取机会。账号菜单若需展开，必须等前台重新取得独占控制。
+  if (!requireProof) return "ready";
+  if (state.issue) return state.issue;
+  if (!driver.site(url)) return "changed";
+  const problem = await roleEvidence(t, guest, driver, url);
+  return problem || "ready";
+}
+
+// Waiting observes the original page only. This lease never exposes any focus,
+// browser or input command to the owner of the notification.
+export async function observeAuthorityReturn(
+  t: AuthorityTicket,
+  win: BrowserWindow,
+  guest: WebContents,
+  manager: BrowserGuestManager,
+  evidence: string | undefined,
+  valid: () => boolean,
+) {
+  const lease = manager.reserveConsoleGuest(guest.id, win.id, t.session, valid);
+  if (!lease) return "busy";
+  let changed = false;
+  const invalidate = () => {
+    changed = true;
+  };
+  guest.on("did-start-navigation", invalidate);
+  const current = () => !changed && lease.current();
   try {
-    const ready = await Promise.race([
-      guest.executeJavaScriptInIsolatedWorld(1801, [
-        {
-          code: `(()=>{
-    if(window!==window.top || document.visibilityState!=="visible" || !document.body || document.readyState==="loading")return false;
-    if([...document.querySelectorAll('input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha"],[data-mfa-challenge]')].some(e=>e.getClientRects().length>0))return "login";
-    const text=document.body.innerText.slice(0,30000);
-    return /请扫码登录|登录验证|请输入验证码|完成安全验证|二次身份验证|微信扫码验证/.test(text)?"login":!!text.trim()
-   })()`,
-        },
-      ]),
-      new Promise<boolean>((r) => {
-        timer = setTimeout(() => r(false), 1500);
-      }),
-    ]);
-    if (guest.isDestroyed() || guest.getURL() !== url || guest.isLoadingMainFrame())
-      return "waiting";
-    if (ready === "login") return "login";
-    if (ready !== true) return "waiting";
-    if (!requireProof) return "ready";
-    // 登录回跳与身份回读分开。缺少账号或角色时，页面真实补齐证据前不得重新排队。
-    if (!driver.site(url)) return "changed";
-    clearTimeout(timer);
-    const proof = await Promise.race([
-      guest.executeJavaScriptInIsolatedWorld(1801, [{ code: driver.proofScript(t, url) }]),
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), 1500);
-      }),
-    ]);
-    if (guest.isDestroyed() || guest.getURL() !== url || guest.isLoadingMainFrame())
-      return "waiting";
-    if (proof?.error === "account_changed") return "mismatch";
-    if (proof?.error === "login_required") return "login";
-    return proof?.value === true ? "ready" : "waiting";
-  } catch {
-    return "waiting";
+    const status = await authorityPageStatus(t, guest, evidence === "role_unverified", current);
+    if (!current()) return "busy";
+    if (status !== "ready") return status;
+    if (evidence || !win.isFocused()) {
+      const state = await operatorState(t, guest, current);
+      if (!current()) return "busy";
+      if (state.issue) {
+        if (state.menu && !win.isFocused()) return "window_inactive";
+        if (!state.menu || !["account_unverified", "operator_unverified"].includes(state.issue))
+          return state.issue;
+      }
+    }
+    return win.isFocused() || allowsPassive(t) ? "ready" : "window_inactive";
   } finally {
-    clearTimeout(timer);
+    if (!guest.isDestroyed()) guest.off("did-start-navigation", invalidate);
+    lease.release();
   }
 }
 
@@ -152,7 +170,47 @@ export async function executeAuthority(
   live: () => boolean,
 ): Promise<AuthorityReport> {
   const driver = drivers.find((d) => d.id === t.driver && d.accepts(t));
-  if (!driver) return { result: "navigation_changed" };
+  if (!driver || !validDirectory(t)) return { result: "navigation_changed" };
+  if (win.isDestroyed() || guest.isDestroyed() || !live()) return { result: "navigation_changed" };
+  if (!win.isFocused() || allowsPassive(t)) {
+    const active = () =>
+      live() &&
+      !win.isDestroyed() &&
+      win.isVisible() &&
+      !win.isMinimized() &&
+      !guest.isDestroyed() &&
+      guest.getType() === "webview" &&
+      guest.hostWebContents === win.webContents &&
+      Date.now() < Date.parse(t.expiresAt);
+    if (!active()) return { result: "window_inactive" };
+    const passive = manager.reserveConsoleGuest(guest.id, win.id, t.session, active);
+    if (!passive) return { result: "control_held" };
+    let changed = false;
+    const invalidate = () => {
+      changed = true;
+    };
+    guest.on("did-start-navigation", invalidate);
+    try {
+      const observed = await passiveInspection(
+        t,
+        driver,
+        guest,
+        () => !changed && passive.current(),
+      );
+      // In the foreground only, a hidden account menu can require an extra check.
+      if (
+        observed.result !== "window_inactive" ||
+        !passive.current() ||
+        changed ||
+        !win.isFocused()
+      )
+        return observed;
+    } finally {
+      if (!guest.isDestroyed()) guest.off("did-start-navigation", invalidate);
+      passive.release();
+    }
+  }
+  if (win.isDestroyed() || !win.isFocused()) return { result: "window_inactive" };
   let lost = false,
     sent = false;
   const cancel = () => {
@@ -204,50 +262,62 @@ export async function executeAuthority(
       if (timer) clearTimeout(timer);
     }
   }
+  const operator = foregroundOperator(t, guest, check);
   const port: AuthorityPort = {
     check,
     async navigate(url) {
       check();
       if (!driver.site(url)) throw new Error("navigation_changed");
-      // 盘点恢复时保留已经就绪的角色页面，避免每次恢复都重载慢页面而丢失已出现的证据。
+      // 未授权的初次盘点在原文档内等待，不因证据迟到而反复重载。
       // 创建、关联、回收前及提交后仍强制独立回读。
       if (
         t.step === "inspect" &&
         guest.getURL() === url &&
-        (await authorityPageReady(t, guest, true))
+        !t.closing &&
+        t.initial !== false &&
+        !guest.isLoadingMainFrame()
       ) {
         check();
+        await operator.verify(!sent);
         return;
       }
       await bounded(guest.loadURL(url));
       check();
       if (guest.getURL() !== url) throw new Error("navigation_changed");
+      await operator.verify(true);
     },
-    async evaluate<T>(code: string) {
-      check();
-      const result = (await bounded(guest.executeJavaScriptInIsolatedWorld(1801, [{ code }]))) as T;
-      check();
-      return result;
-    },
-    async hoverAccount(point, verify) {
+    async evaluate<T>(code: string, readinessOnly = false) {
       check();
       const url = guest.getURL();
-      if (
-        !Number.isSafeInteger(point.x) ||
-        !Number.isSafeInteger(point.y) ||
-        point.x <= 0 ||
-        point.y <= 0 ||
-        guest.isLoadingMainFrame() ||
-        !driver.site(url) ||
-        !(await verify())
-      )
-        throw new Error("navigation_changed");
-      check();
-      if (guest.getURL() !== url || guest.isLoadingMainFrame())
-        throw new Error("navigation_changed");
-      // 只在已绑定的前台网页内移动鼠标，不占用系统鼠标，也不点击头像。
-      guest.sendInputEvent({ type: "mouseMove", x: point.x, y: point.y });
-      check();
+      let changed = false;
+      const invalidate = () => {
+        changed = true;
+      };
+      guest.on("did-start-navigation", invalidate);
+      try {
+        const until = Date.now() + 400;
+        for (;;) {
+          check();
+          if (changed || guest.getURL() !== url || guest.isLoadingMainFrame())
+            throw new Error("navigation_changed");
+          const result = await bounded(
+            guest.executeJavaScriptInIsolatedWorld(1801, [{ code: operator.guard(code) }]),
+          );
+          check();
+          // Only a passive readiness probe whose isolated guard did not enter
+          // the driver may be deferred. No input path is retried here.
+          if (
+            !readinessOnly ||
+            result?.commandStarted !== false ||
+            result?.error !== "tab_inactive" ||
+            Date.now() >= until
+          )
+            return result as T;
+          await wait(65);
+        }
+      } finally {
+        if (!guest.isDestroyed()) guest.off("did-start-navigation", invalidate);
+      }
     },
     async readOnlyTab(point, verify) {
       check();
@@ -273,6 +343,7 @@ export async function executeAuthority(
     },
     async readEditor() {
       check();
+      await operator.verify(false);
       const before = guest.getURL();
       const raw: unknown = await bounded(guest.executeJavaScript(driver.readEditor));
       check();
@@ -282,12 +353,16 @@ export async function executeAuthority(
     },
     async enter() {
       check();
+      await operator.verify(false);
+      check();
       guest.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
       guest.sendInputEvent({ type: "keyUp", keyCode: "Enter" });
       await wait(180);
       check();
     },
     async replace(text) {
+      check();
+      await operator.verify(false);
       check();
       guest.selectAll();
       await bounded(guest.insertText(text));
@@ -296,32 +371,42 @@ export async function executeAuthority(
     },
     async dispatch(x) {
       check();
-      if (sent || !(await begin(x))) throw new Error("control_held");
+      await operator.verify(false);
+      if (sent || !(await begin(operator.bind(x)))) throw new Error("control_held");
       sent = true;
+      check();
+      await operator.verify(false);
       check();
     },
   };
   try {
-    return { result: "observed", observation: await driver.run(t, port) };
+    const observation = await driver.run(t, port);
+    check();
+    await operator.verify(false);
+    check();
+    return { result: "observed", observation: operator.bind(observation) };
   } catch (e) {
     const reason = e instanceof Error ? e.message : "";
-    if (reason === "login_required") return { result: reason };
-    return {
-      result: sent
-        ? "submission_unknown"
-        : [
-              "window_inactive",
-              "account_changed",
-              "account_unverified",
-              "role_unverified",
-              "tab_inactive",
-              "control_held",
-              "inventory_incomplete",
-              "editor_unverified",
-            ].includes(reason)
-          ? reason
-          : "navigation_changed",
-    };
+    const issue = [
+      "login_required",
+      "window_inactive",
+      "account_changed",
+      "account_unverified",
+      "role_unverified",
+      "operator_unverified",
+      "operator_changed",
+      "role_mismatch",
+      "page_loading",
+      "permission_denied",
+      "tab_inactive",
+      "control_held",
+      "inventory_incomplete",
+      "editor_unverified",
+    ].includes(reason)
+      ? reason
+      : "navigation_changed";
+    // Once dispatch was reserved the outcome is unknown until independently read back.
+    return sent ? { result: "submission_unknown", readbackIssue: issue } : { result: issue };
   } finally {
     held.release();
     win.off("blur", cancel);

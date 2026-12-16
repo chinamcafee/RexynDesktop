@@ -12,7 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { mainProcessOnly } from "./consoleWorkflows.js";
-import type { RexynConsoleOpenPayload } from "./rexynConsoleExecutor.js";
+import type { RexynConsoleOpenPayload, captureConsoleCheck } from "./rexynConsoleExecutor.js";
 import {
   readPrepackagedSkillsStatus,
   restorePrepackagedSkills,
@@ -46,6 +46,7 @@ export function registerRexynBridgeIpc(
   isMainApplicationWindow: (id: number) => boolean,
   rendererFile: string,
   drainPendingConsoleOpens: (owner: number, sessionId?: unknown) => RexynConsoleOpenPayload[],
+  captureCheck: (owner: BrowserWindow) => ReturnType<typeof captureConsoleCheck>,
 ): void {
   if (registeredWindow) return;
   // Use the same lifecycle registry and load target as the actual workspace.
@@ -119,6 +120,24 @@ export function registerRexynBridgeIpc(
       }
       request.body = { profilePath: choice.filePaths[0] };
     }
+    const diagnostic = route === "/api/v2/access/workspace/identity-check";
+    const parent = diagnostic ? BrowserWindow.fromWebContents(event.sender) : null;
+    const frame = event.senderFrame;
+    const service = diagnostic ? supervisor.status() : undefined;
+    const pid = service?.mode === "managed" && service.running ? service.pid : undefined;
+    if (diagnostic && (!parent || !pid || request.path !== route || request.method !== "POST"))
+      return { status: 403, body: "" };
+    const captured = parent ? captureCheck(parent) : undefined;
+    const live = () =>
+      !!parent &&
+      !!pid &&
+      !parent.isDestroyed() &&
+      !event.sender.isDestroyed() &&
+      event.sender.mainFrame === frame &&
+      parent.webContents === event.sender &&
+      trusted(event.sender.id, event.sender.getURL()) &&
+      supervisor.status().pid === pid &&
+      supervisor.status().running;
     const controller = new AbortController();
     // 机器探活先核对实例（最多 8 秒），再执行只读 SSH（最多 15 秒），保留读取失败报告的时间。
     const slowPost = request.method === "POST" && (access || route === "/api/machines/probe");
@@ -160,6 +179,57 @@ export function registerRexynBridgeIpc(
       const body = await response.text();
       if (Buffer.byteLength(body, "utf8") > MAX_RESPONSE_BYTES) {
         return { status: 0, body: "", error: "Bridge response exceeds 2 MiB" };
+      }
+      if (diagnostic) {
+        if (!response.ok) return { status: response.status, body: "" };
+        if (!captured || !live()) return { status: 409, body: "" };
+        const source = JSON.parse(body);
+        const vendor = (request.body as { vendor?: string })?.vendor;
+        if (!vendor || vendor !== source?.vendor) return { status: 409, body: "" };
+        const account =
+          typeof source.targetAccount === "string" && source.targetAccount.length <= 128
+            ? source.targetAccount
+            : "";
+        const {
+          page,
+          login,
+          account: owner,
+          operator,
+          focus,
+        } = await captured.check(vendor, account, live);
+        if (!live() || controller.signal.aborted) return { status: 409, body: "" };
+        // Only enumerated values and counts may leave the main process.
+        const checked = Date.parse(source.checkedAt);
+        const state = (v: unknown) =>
+          typeof v === "string" &&
+          [
+            "verified",
+            "permission_denied",
+            "credential_unavailable",
+            "role_mismatch",
+            "principal_changed",
+            "unsupported",
+            "sdk_unavailable",
+            "inventory_incomplete",
+          ].includes(v)
+            ? v
+            : "unknown";
+        const permission = state(source.permission);
+        const count = source.policyCount;
+        const policyCount =
+          permission === "verified" && Number.isSafeInteger(count) && count >= 0 && count <= 512
+            ? count
+            : undefined;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            role: state(source.role),
+            permission,
+            policyCount,
+            checkedAt: Number.isFinite(checked) ? new Date(checked).toISOString() : undefined,
+            browser: { page, login, account: owner, operator, focus },
+          }),
+        };
       }
       if (access && request.path === "/api/v2/access/capabilities" && response.ok) {
         const runtime = await availableClients();
@@ -230,8 +300,10 @@ export function registerRexynBridgeIpc(
       }
       return { status: response.status, body };
     } catch (error) {
+      if (diagnostic) return { status: 0, body: "", error: "identity_check_unavailable" };
       return { status: 0, body: "", error: error instanceof Error ? error.message : String(error) };
     } finally {
+      captured?.dispose();
       clearTimeout(timer);
     }
   });

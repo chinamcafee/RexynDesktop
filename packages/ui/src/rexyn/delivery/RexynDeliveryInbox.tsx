@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/alert-dialog.js";
 import { Button } from "@/components/ui/button.js";
 import { AuthorityPanel } from "../AuthorityPanel.js";
-import { ReviewStatus } from "./DeliveryEvidence.js";
+import { ReviewStatus, consoleIssueLabel } from "./DeliveryEvidence.js";
 import {
   heldReview,
   focusDelivery,
@@ -412,20 +412,21 @@ function GrantProgress({ item }: { item: Delivery }) {
   const a = item.authority;
   if (!a) return null;
   const waiting =
+    a.issue === "page_loading" ||
     ["issued", "queued", "preparing", "verified", "restored"].includes(a.state) ||
     (a.state === "review" && a.automatic);
   function grantLabel() {
     if (!a) return "grantAttention";
     if (a.issue === "expired") return "grantExpired";
     if (a.state === "cancelled" || a.state === "closed") return "grantEnded";
+    if (a.issue === "submission_unknown") return "grantUnknown";
     if (a.issue === "login_required") return "grantLogin";
     if (a.issue === "window_inactive") return "grantFocus";
     if (a.issue === "session_inactive") return "grantSession";
     if (a.issue === "panel_unavailable") return "grantPanel";
     if (a.issue === "tab_inactive") return "grantTab";
-    if (a.issue === "account_unverified") return "grantAccount";
-    if (a.issue === "role_unverified") return "grantRole";
-    if (a.issue === "account_changed" || a.issue === "principal_changed") return "grantMismatch";
+    const issue = consoleIssueLabel(a.issue);
+    if (issue) return issue;
     if (a.closing) return "grantClose";
     if (a.state === "active") return "grantVerified";
     if (waiting)
@@ -433,6 +434,7 @@ function GrantProgress({ item }: { item: Delivery }) {
     return a.state === "review" ? "grantReview" : "grantAttention";
   }
   const label = grantLabel();
+  const cause = a.issue === "submission_unknown" ? consoleIssueLabel(a.readbackIssue) : undefined;
   const Icon = waiting ? Loader2 : ShieldCheck;
   return (
     <div
@@ -445,6 +447,7 @@ function GrantProgress({ item }: { item: Delivery }) {
         aria-hidden
       />
       <span>{t(label)}</span>
+      {cause ? <span>{t(cause)}</span> : null}
       <Button size="sm" variant="outline" onClick={() => focusDelivery(item.job.id)}>
         {t(a.state === "active" ? "grantResume" : "grantOpen")}
       </Button>
@@ -491,24 +494,27 @@ export function RexynDeliveryInbox({
       >
         <span>
           {t(
-            handoff.state === "login_required"
-              ? "driver.login"
-              : handoff.state === "window_inactive"
-                ? "driver.windowInactive"
-                : handoff.state === "panel_unavailable"
-                  ? "driver.noPanel"
-                  : "driver.inspectIdentity",
+            consoleIssueLabel(handoff.state) ??
+              (handoff.state === "login_required"
+                ? "driver.login"
+                : handoff.state === "window_inactive"
+                  ? "driver.windowInactive"
+                  : handoff.state === "panel_unavailable"
+                    ? "driver.noPanel"
+                    : "driver.inspectIdentity"),
           )}
         </span>
-        <Button
-          size="sm"
-          onClick={() => {
-            openPanel(handoff.url);
-            setHidden(notice);
-          }}
-        >
-          {t("driver.openPanel")}
-        </Button>
+        {handoff.state === "panel_unavailable" ? (
+          <Button
+            size="sm"
+            onClick={() => {
+              openPanel(handoff.url);
+              setHidden(notice);
+            }}
+          >
+            {t("driver.openPanel")}
+          </Button>
+        ) : null}
         <Button size="sm" variant="ghost" onClick={() => setHidden(notice)}>
           {t("later")}
         </Button>
