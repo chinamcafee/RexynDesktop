@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useWorkspaceCursor } from "./delivery/useDelivery.js";
 import { bindDeploymentTimes } from "./sessionTiming.js";
 import { bridge, errorText } from "./bridge.js";
 
@@ -72,6 +73,7 @@ export function useDeploymentProjects(refreshToken?: number) {
     () => typeof window !== "undefined" && Boolean(getRexynBridge()),
   );
 
+  const cursor = useWorkspaceCursor();
   const generation = useRef(0);
   const reload = useCallback(async () => {
     const request = ++generation.current;
@@ -104,7 +106,7 @@ export function useDeploymentProjects(refreshToken?: number) {
 
   useEffect(() => {
     void reload();
-    // 本地 Bridge 很轻；Vibe 工具刚创建的项目必须在下一个短周期内出现在共用列表。
+    // 任务提交触发刷新，独立创建的项目和旧版 Bridge 继续使用低频回读。
     const timer = window.setInterval(() => void reload(), 5_000);
     const onFocus = () => void reload();
     window.addEventListener("focus", onFocus);
@@ -112,7 +114,7 @@ export function useDeploymentProjects(refreshToken?: number) {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [reload]);
+  }, [reload, cursor]);
 
   useEffect(() => {
     if (refreshToken !== undefined) void reload();

@@ -414,24 +414,25 @@ function GrantProgress({ item }: { item: Delivery }) {
   const waiting =
     ["issued", "queued", "preparing", "verified", "restored"].includes(a.state) ||
     (a.state === "review" && a.automatic);
-  const label =
-    a.issue === "login_required"
-      ? "grantLogin"
-      : a.issue === "window_inactive"
-        ? "grantFocus"
-        : a.closing
-          ? "grantClose"
-          : a.state === "active"
-            ? "grantVerified"
-            : waiting
-              ? a.step === "create" || a.step === "attach"
-                ? "grantApplying"
-                : "grantInspect"
-              : a.state === "review"
-                ? "grantReview"
-                : a.state === "cancelled" || a.state === "closed"
-                  ? "grantEnded"
-                  : "grantAttention";
+  function grantLabel() {
+    if (!a) return "grantAttention";
+    if (a.issue === "expired") return "grantExpired";
+    if (a.state === "cancelled" || a.state === "closed") return "grantEnded";
+    if (a.issue === "login_required") return "grantLogin";
+    if (a.issue === "window_inactive") return "grantFocus";
+    if (a.issue === "session_inactive") return "grantSession";
+    if (a.issue === "panel_unavailable") return "grantPanel";
+    if (a.issue === "tab_inactive") return "grantTab";
+    if (a.issue === "account_unverified") return "grantAccount";
+    if (a.issue === "role_unverified") return "grantRole";
+    if (a.issue === "account_changed" || a.issue === "principal_changed") return "grantMismatch";
+    if (a.closing) return "grantClose";
+    if (a.state === "active") return "grantVerified";
+    if (waiting)
+      return a.step === "create" || a.step === "attach" ? "grantApplying" : "grantInspect";
+    return a.state === "review" ? "grantReview" : "grantAttention";
+  }
+  const label = grantLabel();
   const Icon = waiting ? Loader2 : ShieldCheck;
   return (
     <div

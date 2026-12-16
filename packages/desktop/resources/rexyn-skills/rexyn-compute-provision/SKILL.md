@@ -20,6 +20,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 同一任务处理网络、采购、主机信任、仓库配置和受管访问。调用 `rexyn_delivery_status`，传原交付的 id、version。出现 `authority` 就只在原任务上等待，同时传 `authority_version`。交付版本与权限版本可能分别变化。不可对受管任务调用独立接管、手动推进、整表回写、手动续跑、网页脚本或截图找卡片。
 
 - `wait_console` 由桌面自动定位原角色和实际策略标签。已签范围内核实缺权后自动补齐，完成回读、换票、续办。身份页的全部缺口与本次任务分开。
+- `focus_console` 按原因提示切回原会话、窗口或标签。`open_console` 表示原页确实不可用，在原任务重新核对。`verify_account` 时等待原页的账号或角色信息，勿要求重复登录。
 - `verify_identity` 只提示本人在原页登录或完成验证一次。受信页返回后系统自动核对，不发聊天确认题。只有 `approve_authority` 才提示本人在原部署核对权限清单。费用另审。
 - `review_authority` 或 `diagnose_permission` 显示本次具体原因。无新证据时不要重开总览、反复检查身份或申请更大范围。已开始退役立即跟踪原退役任务。
 - 没有受管权限任务时，独立的增量授权才通过 `rexyn_cloud_grant` 提交原身份范围建议。手工隧道与旧服务标签不能作为交付成功证据。
@@ -32,7 +33,8 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 - 只使用当前安装包的受管能力。`rexyn_cloud_tools` 自检不代表在线身份有效。工具声明、API 实际权限、桌面登录和预算分别核对。不要用 Bash、系统安装的 CLI、云厂商配置文件或另一个身份替代执行路径。
 - 新购从原需求回执生成提案。先审网络范围再审批价格。报价过期、工具不可用、操作未核实或订单待对账时只按原任务的下一步执行。
-- 出现受管授权任务时在原会话核对授权范围，等待本人审批或登录，禁止并行提权、代填验证码、读取 Cookie、整表回写或重试原写入。其它授权仅按独立控制台方案办理。
+- 受管授权以原任务的 `nextAction` 为准。自动核验不计入人工待办，收尾期间不再提示原交付的前向操作。
+- 已委托的受限操作由桌面自动完成，按返回的权限版本等待。禁止并行提权、代填验证码、读取 Cookie、整表回写或重试原写入。到期时只在原任务按当前范围重新审核。其它授权按独立控制台方案办理。
 - 查看凭据、订单或授权只走只读路径。仅在独立流程中，确认策略已生效后仅同步实际授权，再用 `rexyn_delivery_status` 获取最新版本和摘要，在原会话 `rexyn_delivery_resume`。控制台打开不代表授权完成，以原主体 SDK 再次核验为准。历史任务完成但 `liveAccess=false` 时，在原安装上启动独立访问阶段，不购买新机。
 
 

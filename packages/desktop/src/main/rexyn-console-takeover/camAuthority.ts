@@ -63,7 +63,9 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
   let policyId = t.owned.id;
   let href = "";
   async function read<T>(op: string, expected = "", wait = true): Promise<T> {
-    const end = Date.now() + (wait ? 4700 : 0);
+    const end = Date.now() + (wait ? (op === "loaded" ? 8500 : 4700) : 0);
+    // 同页填写表单后菜单可能已经收起。每次观察最多展开一次，写入派发后禁止补做输入。
+    let hovered = false;
     let failure = "inventory_incomplete";
     do {
       const arg = {
@@ -83,9 +85,18 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
           waiting?: string;
           value?: T;
           model?: boolean;
+          hover?: { x: number; y: number };
           point?: { x: number; y: number };
         }>(camDOM + "(" + JSON.stringify({ ...arg, modelText, probeOnly }) + ")");
       let v = await readPage();
+      if (v?.hover && !hovered && wait) {
+        const pt = v.hover;
+        await p.hoverAccount(pt, async () => {
+          const next = await readPage(undefined, true);
+          return next?.hover?.x === pt.x && next.hover.y === pt.y;
+        });
+        hovered = true;
+      }
       if (v?.point) {
         if (op !== "syntax" && op !== "usage") throw new Error("navigation_changed");
         const point = v.point;
@@ -108,7 +119,10 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
         if (canonical(content) !== proof) throw new Error("editor_unverified");
         v = await readPage(raw);
       }
-      failure = v?.waiting === "account_unverified" ? "account_unverified" : "inventory_incomplete";
+      failure =
+        v?.waiting === "account_unverified" || v?.waiting === "role_unverified"
+          ? v.waiting
+          : "inventory_incomplete";
       if (v?.error) throw new Error(v.error);
       if (v?.value !== undefined) return v.value;
       if (!wait) break;
@@ -225,7 +239,25 @@ function accepts(t: AuthorityTicket) {
     (!t.owned.id || /^[1-9]\d+$/.test(t.owned.id))
   );
 }
+// 只在原标签等待明确页面证据。这个探针不得打开菜单、点击或录入。
+function proofScript(t: AuthorityTicket, href: string) {
+  return (
+    camDOM +
+    "(" +
+    JSON.stringify({
+      op: "proof",
+      probeOnly: true,
+      href,
+      roleId: t.roleId,
+      role: t.policy.role,
+      account: t.policy.account,
+      until: Date.now() + 1300,
+    }) +
+    ")"
+  );
+}
 export const camAuthority = {
+  proofScript,
   id: "cam-role-v1",
   site,
   landing,

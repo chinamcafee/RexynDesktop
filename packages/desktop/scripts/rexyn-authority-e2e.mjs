@@ -44,13 +44,19 @@ async function verify() {
    app.commandLine.appendSwitch("disable-background-networking");
    app.whenReady().then(async()=>{
      const root="https://console.cloud.tencent.com",start=root+"/cam",target=start+"/role",version=1;
-     const policy={name:"rexyn-grant-demo1",account:"123456",role:"role-one",until:new Date(Date.now()+3600000).toISOString(),document:JSON.stringify({version:"2.0",statement:[{action:["example:read"],resource:["test"]}]})};
-     const ticket={id:"authority-one",step:"inspect",job:"retire-one",session:"sess_demo",identity:"test:unit",region:"one",vendor:"tencent",start,target,login:"https://cloud.tencent.com/login",deploymentId:"source",label:"Role",driver:"cam-role-v1",version,expiresAt:new Date(Date.now()+114000).toISOString(),digest:"a".repeat(64),policy,owned:{id:"",name:""}};
+     // 全部 HTTPS 由下方隔离页面接管。使用示例地域和文档测试地址，检查整份策略，不能扩到其它动作。
+     const until=new Date(Date.now()+900000).toISOString();
+     const statement={effect:"allow",action:["vpc:CreateVpc"],resource:["qcs::vpc:ap-test:uin/123456:vpc/*"],condition:{date_less_than:{"qcs:current_time":until},ip_equal:{"qcs:ip":["192.0.2.1/32"]}}};
+     const policy={name:"rexyn-grant-demo1",account:"123456",role:"role-one",until,document:JSON.stringify({version:"2.0",statement:[statement]})};
+     const ticket={id:"authority-one",step:"inspect",job:"delivery-one",session:"sess_demo",identity:"test:unit",region:"ap-test",vendor:"tencent",start,target,login:"https://cloud.tencent.com/login",deploymentId:"source",label:"Role",driver:"cam-role-v1",version,expiresAt:new Date(Date.now()+114000).toISOString(),digest:"a".repeat(64),policy,owned:{id:"",name:""}};
      const owned={id:"99",name:policy.name,version:"1"};
      assert(mainProcessOnly("/api/v2/access/workspace/console/authority/claim"));
      assert(parseAuthorityTicket(ticket));
      for(const change of [{start:start+"/unknown"},{step:"other"},{expiresAt:new Date(0).toISOString()},{driver:"not-bound"},{session:""},{vendor:"other"}])assert(!parseAuthorityTicket({...ticket,...change}));
      let created=false,attached=false,mode="plain",writes=[];
+     const longRole="9210000000000000011";
+     const compact=()=>mode.startsWith("compact-");
+     const delayed=process.env.LATE_ROLE==="1";
      const link='<a href="/cam/policy/detail/99&rexyn-grant-demo1&2&Local">rexyn-grant-demo1</a>';
      const role='<a href="/cam/role/detail?roleId=42">role-one</a>';
      const button=(label,fn)=>'<button onclick="'+fn+'">'+label+'</button>';
@@ -61,7 +67,7 @@ async function verify() {
       const url=new URL(req.url);
       if(url.origin+url.pathname===ticket.login)return new Response("<body><input type=password></body>",{headers:{"Content-Type":"text/html"}});
       if(url.origin!==root)return new Response("",{status:403});
-      let body="fixture";
+      let body="fixture",portal="";
       if(url.pathname.startsWith("/fixture/")){
        const step=url.pathname.split("/").pop();writes.push(step);
        if(step==="create")created=true;
@@ -89,7 +95,7 @@ async function verify() {
        if(url.pathname.startsWith("/cam/policy/detail/")){
         const doc=JSON.stringify(policy.document);
         body='版本 1（当前） rexyn-grant-demo1 <button role="radio" onclick="document.getElementById(&quot;doc&quot;).hidden=false">{ } JSON</button><div id="doc" hidden class="monaco-editor"><div class="view-lines">{ &quot;vers</div><textarea aria-label="Editor content">truncated</textarea></div>'+
-          '<script>const m={getValue:()=>'+doc+'};window.monaco={editor:{getModels:()=>'+(mode==="ambiguous"?'[m,m]':'[m]')+'}};<\/script>'+
+          '<script>const m={getValue:()=>'+doc+'};window.monaco={editor:{getModels:()=>'+(mode==="ambiguous"?'[m,m]':'[m]')+'}};</script>'+
           button("策略用法","")+'<table><tr><td>版本 1（当前）</td></tr></table><h3><span>作为权限策略使用</span></h3>'+
           (attached?"共 1 项<table><tr><td>"+role+"</td></tr></table>":"此策略尚未用作任何用户或用户组或角色的权限策略");
         if(mode==="mixed")body+="<table><tr><td>另一身份</td></tr></table>";
@@ -102,7 +108,35 @@ async function verify() {
          body+='<div style="position:fixed;inset:0;z-index:9999"></div>';
         }
       }
-      return new Response('<!doctype html><body><header>'+banner+'</header>'+(mode==="mfa"?'<input type=password>':body)+'</body>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+      if(mode==="late"&&url.pathname==="/cam/role/detail"){
+       banner="APPID 777788";
+       body="<div>角色信息</div>";
+      }
+      if(compact()){
+       const rolePage=url.pathname==="/cam/role/detail";
+       // 窄页头只有头像。策略页要通过实际的账号入口获取明确标记，不能使用 APPID。
+       const uin=mode==="compact-wrong-menu"?"111122":"123456";
+       banner='<div class="qc-header-nav"><div class="sdk-nav-v2-nav-user-info sdk-nav-v2-nav-user-info--compact"><div class="sdk-menus-dropdown sdk-nav-v2-nav-user-info-account-avatar" onmouseover="if(event.isTrusted)document.querySelector(&quot;aside&quot;).hidden=false" style="width:36px;height:36px">示</div></div><aside class="sdk-nav-v2-user-info" hidden>APPID 777788 账号 ID：'+uin+'</aside></div>';
+       if(mode==="compact-portal"&&!rolePage){
+         // 实际菜单可挂载在页面根节点。APPID 与账号不同，查找时只允许匹配明确的账号标记。
+         banner=banner.slice(0,banner.indexOf("<aside"))+"</div>";
+         portal='<aside class="sdk-menus-dropdown__overlay" hidden>APPID 777788 <span>账号 ID：</span><span>'+uin+'</span></aside>';
+       }
+       if(mode==="compact-duplicate" && rolePage)banner+="<span data-uin=111122>UIN 111122</span>";
+       if(rolePage){
+        const form=(label,value)=>'<div class="app-cam-form__item"><div class="app-cam-form__label">'+label+'</div><div class="app-cam-form__controls"><span class="app-cam-form__text">'+value+'</span></div></div>';
+        const arn='qcs::cam::uin/123456:roleName/role-one';
+        const detail=form("角色名称","role-one")+form("RoleArn",mode==="compact-wrong-role"?arn:arn.replace(':roleName/',':<br>roleName/'))+form("角色ID",mode==="compact-wrong-role"?"9210000000000000010":longRole);
+        const entries=[1,2,3,4].map(n=>'<tr><td><a href="/cam/policy/detail/'+n+'&SampleRead'+n+'&2">SampleRead'+n+'</a></td></tr>').join("");
+        const table=entries+(attached?'<tr><td>'+link+'</td><td>'+button("解除",show)+'</td></tr>':"");
+        const prompt=attached?dialog("detach"):body.slice(body.indexOf("<button"));
+        body='<div class="app-cam-form">'+detail+'</div><div>权限策略</div>'+prompt+'<div class="app-cam-table"><div class="app-cam-table__body"><table>'+table+'</table></div></div><div class="app-cam-pagination"><span class="app-cam-pagination__state">已选 0 项，共 '+(4+Number(attached))+' 项</span><button class="app-cam-pagination__nextbtn '+(mode==="compact-paged"?"":"is-disabled")+'">翻页</button></div>';
+       }else if(url.pathname.startsWith("/cam/policy/detail/")){
+        body=body.replace('roleId=42','roleId='+longRole);
+       }
+       if(mode==="compact-wrong-menu" && !rolePage)banner=banner.replace(" hidden>APPID",">APPID");
+      }
+      return new Response('<!doctype html><body><header>'+banner+'</header>'+portal+(mode==="mfa"?'<input type=password>':body)+'</body>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
      });
      const win=new BrowserWindow({width:840,height:580,webPreferences:{webviewTag:true}});
      const mgr=new BrowserGuestManager();
@@ -123,16 +157,32 @@ async function verify() {
      assert.equal((await executeAuthority(ticket,noFocus,guest,mgr,()=>assert.fail("background"),()=>true)).result,"control_held");
      async function run(step,expected,phase="plain"){
       mode=phase; await guest.loadURL(start);guest.focus();
-      const t={...ticket,step,roleId:step==="inspect"&&phase==="plain"?"":"42",owned:created?owned:ticket.owned};
+      const t={...ticket,step,roleId:compact()?longRole:step==="inspect"&&phase==="plain"?"":"42",owned:created?owned:ticket.owned};
       let began=false;
       const x=await executeAuthority(t,fixture,guest,mgr,async obs=>{
-       assert.equal(began,false);began=true;assert(obs.complete);assert.equal(obs.roleId,"42");assert.equal(Boolean(obs.policy),created);return mode!=="refused";
+       assert.equal(began,false);
+       if(step==="create"&&compact()){
+         const entry=await guest.executeJavaScript("document.querySelector('textarea').value");
+         assert.deepEqual(JSON.parse(entry),{version:"2.0",statement:[statement]});
+       }
+       began=true;assert(obs.complete);assert.equal(obs.roleId,compact()?longRole:"42");assert.equal(Boolean(obs.policy),created);return mode!=="refused";
       },()=>true);
       console.log(step,mode,x.result);
       assert.equal(x.result,expected);
+      if(expected==="observed"&&compact())assert.equal(x.observation.bindings.length,4+Number(attached));
+      if(expected!=="observed"&&compact())assert.equal(began,false);
       if(expected==="observed"){assert.equal(!!x.observation.policy,created);assert.equal(x.observation.relations.length,Number(attached));assert.equal(began,step!=="inspect")}
      }
      if(!process.env.HANDOFF_ONLY){
+     await run("inspect","observed","compact-ready");
+     await run("inspect","observed","compact-portal");
+     await run("inspect","account_changed","compact-duplicate");
+     await run("inspect","account_changed","compact-wrong-role");
+     await run("inspect","account_changed","compact-wrong-menu");
+     await run("inspect","inventory_incomplete","compact-paged");
+     for(const op of ["create","attach","detach","delete"])await run(op,"observed","compact-ready");
+     assert.deepEqual(writes.splice(0),["create","attach","detach","delete"]);
+     console.log("compact role: four bindings, exact string role ID, trusted account hover, vpc:CreateVpc bounded policy round trip");
      await run("inspect","observed");
      await run("inspect","account_changed","account");
      await run("inspect","login_required","mfa");
@@ -153,6 +203,7 @@ async function verify() {
      }
      if(process.env.SKIP_HANDOFF){app.exit(0);return}
      const previousWrites=writes.slice();
+     if(delayed)mode="late";
      // 本人验证使用受控空白页面模拟，登录完成前不允许发出任何写操作。
      const marks=new Map(),key=randomBytes(32).toString("hex"),token=randomBytes(24).toString("hex");
      const attachedLogin=once(win.webContents,"did-attach-webview");
@@ -163,7 +214,19 @@ async function verify() {
      landing.on("did-navigate",(_e,url)=>console.log("fixture navigation",new URL(url).pathname));
      win.show();win.focus();landing.focus();
      const control=new BrowserGuestManager();
-     const opens=[],outcomes=[],finished=Promise.withResolvers();
+     let roleLoads=0, pauseOnce=delayed, roleReady=false;
+     landing.on("did-start-navigation",(_event,url)=>{
+       if(url!==start+"/role/detail?roleId=42")return;
+       roleLoads++;
+       if(pauseOnce){
+         pauseOnce=false;
+         // 短暂失焦发生在角色页面跳转中。旧票据不得继续，原窗口恢复后只能领取一次盘点。
+         win.emit("blur");
+       }
+     });
+     const opens=[],outcomes=[],waits=[],finished=Promise.withResolvers();
+     const switchWindow=process.env.SWITCH_WINDOW==="1";
+     const closePanel=process.env.CLOSE_PANEL==="1";
      const notify=win.webContents.send.bind(win.webContents);
      win.webContents.send=(channel,payload,...args)=>{
        if(channel==="rexyn:console:open"){
@@ -192,8 +255,30 @@ async function verify() {
         assert.equal(body.id,ticket.id);assert.equal(body.version,rev);assert.equal(body.digest,ticket.digest);
         if(stage==="returned"){
           assert.equal(body.session,ticket.session);
-          assert.equal(landing.getURL(),root+"/?from=fixture");
-          assert.deepEqual(outcomes,["login_required"]);
+          if(body.waitFor){
+            assert.equal(outcomes.length,1);
+            waits.push(body.waitFor);
+            res.end(JSON.stringify({state:"attention",version:++rev,issue:body.waitFor}));
+            if(closePanel){
+              assert.deepEqual(waits,["panel_unavailable"]);
+              finished.resolve();
+            }else if(waits.length===1){
+              assert.equal(body.waitFor,"window_inactive");
+              setTimeout(()=>{win.show();win.focus();landing.focus()},230);
+            }else{
+              assert.deepEqual(waits,["window_inactive","login_required"]);
+              setTimeout(()=>landing.loadURL(root+"/?from=fixture"),240);
+            }
+            return;
+          }
+          if(outcomes.length===1){
+            assert.equal(landing.getURL(),root+"/?from=fixture");
+            assert.equal(outcomes[0],"login_required");
+          }else {
+            assert(delayed);
+            assert.equal(landing.getURL(),start+"/role/detail?roleId=42");
+            if(outcomes.at(-1)==="role_unverified")assert(roleReady,"requeued without new evidence");
+          }
           outcomes.push("returned");issue=true;
           res.end(JSON.stringify({state:"queued",version:++rev}));return;
         }
@@ -202,11 +287,30 @@ async function verify() {
         if(outcomes.length===1){
           assert.equal(body.result,"login_required");
           res.end(JSON.stringify({state:"attention",version:++rev,issue:body.result}));
+          if(closePanel){
+            setTimeout(()=>win.webContents.executeJavaScript("document.querySelector('webview').remove()"),180);
+            return;
+          }
+          if(switchWindow){setTimeout(()=>win.hide(),240);return}
           setTimeout(async()=>{
             await landing.loadURL(root+"/?from=fixture");
             const visible=await authorityPageReady(ticket,landing);
             console.log("handoff flags",visible,win.isFocused(),control.isActiveLocalGuest(landing.id,win.id,ticket.session));
           },300);return;
+        }
+        if(delayed&&body.result==="window_inactive"){
+          assert.equal(outcomes.length,3);
+          res.end(JSON.stringify({state:"attention",version:++rev,issue:body.result}));
+          return;
+        }
+        if(delayed&&body.result==="role_unverified"){
+          assert.equal(outcomes.length,5);
+          res.end(JSON.stringify({state:"attention",version:++rev,issue:body.result}));
+          setTimeout(async()=>{
+             roleReady=true;
+             await landing.executeJavaScript("document.body.insertAdjacentHTML('beforeend','<div>qcs::cam::uin/123456:roleName/role-one</div><div>共 0 项</div>')");
+             landing.emit("did-stop-loading");
+          },450);return;
         }
         assert.equal(body.result,"observed");assert.equal(body.observation.roleId,"42");assert.equal(landing.getURL(),start+"/policy");
         res.end(JSON.stringify({state:"review",version:++rev}));finished.resolve();
@@ -224,10 +328,17 @@ async function verify() {
        clearTimeout(timer);
        stopRexynConsoleExecutor();server.close();
      }
-     assert.deepEqual(outcomes,["login_required","returned","observed"]);
-     assert.equal(opens.length,2);
+     if(switchWindow||closePanel)console.log("signed visibility without grant",waits.join(" -> "));
+     if(switchWindow)assert.deepEqual(waits,["window_inactive","login_required"]);
+     if(closePanel)assert.deepEqual(waits,["panel_unavailable"]);
+     assert.deepEqual(outcomes,closePanel?["login_required"]:delayed?["login_required","returned","window_inactive","returned","role_unverified","returned","observed"]:["login_required","returned","observed"]);
+     if(delayed){
+       assert(roleLoads<=2);
+       console.log("late role proof: blur paused, no stale input, one readback after role became visible");
+     }
+     assert.equal(opens.length,1);
      assert.deepEqual(writes,previousWrites);
-     console.log("signed login handoff: single original tab, observed role and policies, no extra grant");
+     if(!closePanel)console.log("signed login handoff: single original tab, observed role and policies, no extra grant");
      app.exit(0)
    }).catch(e=>{console.error(e);app.exit(1)});
    `,
@@ -239,6 +350,9 @@ async function verify() {
         PATH: process.env.PATH,
         TMPDIR: dir,
         LANG: "en_US.UTF-8",
+        SWITCH_WINDOW: process.env.REXYN_SWITCH_WINDOW,
+        CLOSE_PANEL: process.env.REXYN_CLOSE_PANEL,
+        LATE_ROLE: process.env.REXYN_DELAYED_ROLE,
         SKIP_HANDOFF: process.env.REXYN_SKIP_HANDOFF,
         HANDOFF_ONLY: process.env.REXYN_HANDOFF_ONLY,
       },

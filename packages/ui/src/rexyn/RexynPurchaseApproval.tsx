@@ -1,4 +1,3 @@
-import { hourlyAmount } from "./delivery/useDelivery.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, LoaderCircle, ShieldCheck, X } from "lucide-react";
 import {
@@ -12,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useCloudProviders, getCloudProvider } from "./providers.js";
-import { useDeliveryText } from "./delivery/useDelivery.js";
+import { hourlyAmount, useDeliveryText, useWorkspaceCursor } from "./delivery/useDelivery.js";
 import { bridge, errorText, formatTime } from "@/rexyn/bridge.js";
 
 /**
@@ -78,37 +77,43 @@ export function RexynPurchaseApproval() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const snoozedUntil = useRef(0);
-  const polling = useRef(false);
+  const cursor = useWorkspaceCursor();
+  const polling = useRef<symbol | undefined>(undefined);
   const decision = useRef(false);
   const revision = useRef(0);
   const selected = useRef("");
   const [expired, setExpired] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!window.rexyn || polling.current || Date.now() < snoozedUntil.current) return;
-    if (decision.current) return;
-    const current = revision.current;
-    polling.current = true;
-    try {
-      const payload = await bridge<{ requests?: PurchaseApprovalRequest[] }>(
-        "/api/cloud/compute/approve",
-      );
-      if (current !== revision.current) return;
-      const next = selected.current
-        ? (payload.requests?.find((r) => r.id === selected.current) ?? null)
-        : (payload.requests?.[0] ?? null);
-      if (!next && selected.current) {
-        selected.current = "";
-        setNotice(intl.formatMessage({ id: "rexyn.inbox.stale" }));
+  const load = useCallback(
+    async (fresh = false) => {
+      if (!window.rexyn || (!fresh && polling.current) || Date.now() < snoozedUntil.current) return;
+      if (decision.current) return;
+      const current = revision.current;
+      // 新的签名视图使在途的旧报价失效。旧响应不得关闭新弹窗或恢复已决定的费用。
+      const token = Symbol();
+      polling.current = token;
+      try {
+        const payload = await bridge<{ requests?: PurchaseApprovalRequest[] }>(
+          "/api/cloud/compute/approve",
+        );
+        if (current !== revision.current || polling.current !== token) return;
+        const next = selected.current
+          ? (payload.requests?.find((r) => r.id === selected.current) ?? null)
+          : (payload.requests?.[0] ?? null);
+        if (!next && selected.current) {
+          selected.current = "";
+          setNotice(intl.formatMessage({ id: "rexyn.inbox.stale" }));
+        }
+        // 同一时刻只展示一张卡片；队列里还有的会在决定后立刻补上。
+        if (current === revision.current && !decision.current) setRequest(next);
+      } catch {
+        if (current === revision.current && polling.current === token) setRequest(null);
+      } finally {
+        if (polling.current === token) polling.current = undefined;
       }
-      // 同一时刻只展示一张卡片；队列里还有的会在决定后立刻补上。
-      if (current === revision.current && !decision.current) setRequest(next);
-    } catch {
-      // Bridge 不在线时静默：这个卡片是增强能力，不该打断正常使用。
-    } finally {
-      polling.current = false;
-    }
-  }, [intl]);
+    },
+    [intl],
+  );
 
   useEffect(() => {
     const open = (event: Event) => {
@@ -118,17 +123,20 @@ export function RexynPurchaseApproval() {
       snoozedUntil.current = 0;
       selected.current = id;
       setRequest(null);
-      void load();
+      void load(true);
     };
     window.addEventListener(FOCUS_FEE, open);
     return () => window.removeEventListener(FOCUS_FEE, open);
   }, [load]);
 
   useEffect(() => {
-    void load();
+    void load(true);
     const timer = setInterval(() => void load(), POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [load]);
+    return () => {
+      clearInterval(timer);
+      polling.current = undefined;
+    };
+  }, [load, cursor]);
 
   useEffect(() => {
     setError("");

@@ -227,10 +227,18 @@ export function useDeliveryText() {
 }
 
 // 本地只保存弹窗选择和刷新编号。任务进度、审批与结果由 Bridge 持有。
-const useDeliverySelection = create<{ active: string; revision: number }>(() => ({
+const useDeliverySelection = create<{ active: string; revision: number; cursor: string }>(() => ({
+  cursor: "",
   active: "",
   revision: 0,
 }));
+// 游标只通知重新读取。审批内容和状态继续由各自签名接口提供，不能从通知生成写请求。
+export function workspaceChanged(cursor: string) {
+  if (cursor !== useDeliverySelection.getState().cursor) useDeliverySelection.setState({ cursor });
+}
+export function useWorkspaceCursor() {
+  return useDeliverySelection((s) => s.cursor);
+}
 export function focusDelivery(id: string) {
   useDeliverySelection.setState(({ revision }) => ({
     active: id,
@@ -245,6 +253,7 @@ function useDeliveryList(query: string | undefined) {
     error?: string;
   }>();
   const revision = useDeliverySelection((s) => s.revision);
+  const cursor = useWorkspaceCursor();
   const [refreshId, setRefresh] = useState(0);
   useEffect(() => {
     if (query === undefined) return;
@@ -283,7 +292,7 @@ function useDeliveryList(query: string | undefined) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [query, revision, refreshId]);
+  }, [query, revision, refreshId, cursor]);
   const current = result?.query === query ? result : undefined;
   return {
     rows: current?.rows ?? [],
@@ -319,7 +328,9 @@ export function useDeliveryApprovals(sessionId?: string) {
     : undefined;
   const selection = rows.find((row) =>
     active
-      ? row.job.id === active && ["review", "blocked", "failed"].includes(row.job.state)
+      ? row.job.id === active &&
+        row.authority?.state !== "stopped" &&
+        ["review", "blocked", "failed"].includes(row.job.state)
       : (row.job.state === "review" ||
           (row === recovery && row.authority?.state === "review" && !row.authority.automatic)) &&
         !deferred.includes(choiceKey(row)),

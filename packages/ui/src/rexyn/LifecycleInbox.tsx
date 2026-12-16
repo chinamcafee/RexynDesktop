@@ -11,7 +11,7 @@ import {
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { AuthorityPanel } from "./AuthorityPanel.js";
 import { bridge, errorText } from "./bridge.js";
-import { focusDelivery } from "./delivery/useDelivery.js";
+import { focusDelivery, workspaceChanged } from "./delivery/useDelivery.js";
 import { focusPurchase } from "./RexynPurchaseApproval.js";
 import { RequirementsInbox } from "./delivery/Requirements.js";
 import type { DeploymentProject } from "./useDeploymentProjects.js";
@@ -30,13 +30,14 @@ type Pending = {
   jobDigest?: string;
   jobVersion?: number;
   trigger?: "delivery" | "retirement";
+  closing?: boolean;
   remaining?: number;
   releases?: number;
   amountMinor?: number;
   currency?: string;
   hours?: number;
   months?: number;
-  nextAction: { kind: string; actor: string; taskId: string; version: number };
+  nextAction: { kind: string; actor: string; taskId: string; version: number; reason?: string };
 };
 const url = "/api/v2/access/workspace/inbox";
 function keyOf(p: Pending) {
@@ -49,21 +50,52 @@ function keyOf(p: Pending) {
     p.nextAction.taskId,
     p.nextAction.version,
     p.nextAction.kind,
+    p.nextAction.actor,
+    p.nextAction.reason,
     p.requestId,
     p.job,
     p.jobDigest,
     p.jobVersion,
+    p.trigger,
+    p.closing,
   ].join("/");
 }
+function actionable(p: Pending) {
+  // 旧版把 wait_console 翻译成“打开控制台”。自动盘点、回读和执行中没有用户要确认的内容。
+  return (
+    (p.kind === "cleanup" || p.nextAction.actor !== "none") &&
+    p.nextAction.actor !== "desktop" &&
+    !["wait_console", "wait_delivery", "wait_retirement"].includes(p.nextAction.kind)
+  );
+}
 function titleOf(p: Pending) {
-  if (p.kind === "authority" && p.nextAction.kind === "wait_console") return "console";
-  if (
-    p.kind === "purchase" ||
-    p.kind === "requirements" ||
-    p.kind === "cleanup" ||
-    p.kind === "authority"
-  )
-    return p.kind;
+  const { reason, kind } = p.nextAction;
+  if (reason === "expired" && (kind === "review_authority" || p.kind === "authority"))
+    return "grantExpired";
+  if (reason === "account_changed" || reason === "principal_changed") return "mismatch";
+  switch (kind) {
+    case "verify_identity":
+      return "login";
+    case "focus_console":
+      return reason === "tab_inactive"
+        ? "tab"
+        : reason === "session_inactive"
+          ? "returnSession"
+          : "focus";
+    case "open_console":
+      return reason === "window_inactive"
+        ? "focus"
+        : reason === "panel_unavailable"
+          ? "restorePanel"
+          : "console";
+    case "verify_account":
+      return p.nextAction.reason === "role_unverified" ? "role" : "account";
+    case "approve_authority":
+      return "approveGrant";
+    case "authority_ready":
+      return "resumeGrant";
+  }
+  if (p.kind === "purchase" || p.kind === "requirements" || p.kind === "cleanup") return p.kind;
   switch (p.nextAction.kind) {
     case "review_authority":
       return "permission";
@@ -85,9 +117,6 @@ function titleOf(p: Pending) {
       return "resume";
     case "refresh_refund":
       return "refund";
-    case "open_console":
-    case "verify_identity":
-      return "console";
     default:
       return p.kind;
   }
@@ -117,50 +146,100 @@ export function LifecycleInbox({
   const [offline, setOffline] = useState("");
   const seq = useRef<symbol | undefined>(undefined),
     working = useRef(false);
-  const list = useCallback(async () => {
-    const data = await bridge<{ items?: Pending[] }>(url);
-    if (
-      !Array.isArray(data?.items) ||
-      data.items.some(
-        (p) => !p?.name || !p.nextAction?.taskId || !Number.isSafeInteger(p.nextAction.version),
+  const latest = useRef("");
+  const disconnected = useCallback((e: unknown) => {
+    // 断联时不能沿用此前的确认入口。恢复连接后重新读取完整待办。
+    setItems([]);
+    show(undefined);
+    fail("");
+    workspaceChanged("");
+    latest.current = "";
+    setOffline(errorText(e));
+  }, []);
+  const list = useCallback(
+    async (after = "") => {
+      const data = await bridge<{ items?: Pending[]; cursor?: string }>(
+        after ? url + "?after=" + after + "&waitSeconds=8" : url,
+      );
+      if (
+        !Array.isArray(data?.items) ||
+        data.items.some(
+          (p) => !p?.name || !p.nextAction?.taskId || !Number.isSafeInteger(p.nextAction.version),
+        )
       )
-    )
-      throw new Error(t("unavailable"));
-    return data.items;
-  }, [t]);
-  const reload = useCallback(async () => {
-    if (working.current || !window.rexyn) return;
-    const n = Symbol();
-    seq.current = n;
-    try {
-      const rows = await list();
-      if (n === seq.current) {
-        setItems(rows);
-        setOffline("");
+        throw new Error(t("unavailable"));
+      const cursor =
+        typeof data.cursor === "string" && /^[a-f0-9]{64}$/.test(data.cursor) ? data.cursor : "";
+      return { items: data.items.filter(actionable), cursor };
+    },
+    [t],
+  );
+  const apply = useCallback((snapshot: Awaited<ReturnType<typeof list>>) => {
+    if (latest.current !== snapshot.cursor) fail("");
+    latest.current = snapshot.cursor;
+    setItems(snapshot.items);
+    setOffline("");
+    workspaceChanged(snapshot.cursor);
+    show((current) =>
+      current && snapshot.items.some((p) => keyOf(p) === keyOf(current)) ? current : undefined,
+    );
+  }, []);
+  const reload = useCallback(
+    async (after = "") => {
+      if (working.current || !window.rexyn) return;
+      const n = Symbol();
+      seq.current = n;
+      try {
+        const snapshot = await list(after);
+        if (n !== seq.current) return null;
+        apply(snapshot);
+        return snapshot.cursor;
+      } catch (e) {
+        if (n !== seq.current) return null;
+        disconnected(e);
       }
-    } catch (e) {
-      if (n === seq.current) setOffline(errorText(e));
-    }
-  }, [list]);
+    },
+    [apply, list, disconnected],
+  );
   const scope = JSON.stringify(
     projects.map((p) => [p.id, p.name, p.environment, p.source_session_id]),
   );
   useEffect(() => {
+    setItems([]);
     setPending("");
     show(undefined);
     fail("");
     let live = true,
       timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      await reload();
-      if (live) timer = setTimeout(() => void poll(), 4000);
+    // 持有一个变化等待。点击、切换项目或焦点回读后，旧请求即使迟到也不能覆盖新快照。
+    const poll = async (after = "") => {
+      const cursor = await reload(after);
+      if (!live) return;
+      // 旧等待被焦点或点击抢先完成时，立即从最后一次成功读取的游标继续。
+      const wait = working.current
+        ? 80
+        : cursor === null
+          ? 0
+          : cursor
+            ? 0
+            : cursor === ""
+              ? 4000
+              : 1200;
+      timer = setTimeout(() => void poll(cursor ?? latest.current), wait);
+    };
+    const onFocus = () => {
+      if (document.visibilityState === "visible") void reload();
     };
     void poll();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
     return () => {
       live = false;
       seq.current = undefined;
       clearTimeout(timer);
       working.current = false;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
     };
   }, [reload, scope]);
   const choose = async (original: Pending) => {
@@ -170,13 +249,14 @@ export function LifecycleInbox({
     seq.current = n;
     const key = keyOf(original);
     setPending(key);
+    let read = false;
     fail("");
     try {
       const current = await list();
       if (n !== seq.current) return;
-      setItems(current);
-      setOffline("");
-      const matches = current.filter((p) => keyOf(p) === key);
+      read = true;
+      apply(current);
+      const matches = current.items.filter((p) => keyOf(p) === key);
       const p = matches[0];
       if (matches.length !== 1 || !p) throw new Error(t("stale"));
       const project = projects.find((x) => x.id === p.deploymentId);
@@ -191,17 +271,29 @@ export function LifecycleInbox({
       if (p.kind === "requirements") {
         if (p.session && !select(p.session)) throw new Error(t("session"));
         if (!p.session) show(p);
-      } else if (p.kind === "delivery") focusDelivery(p.nextAction.taskId);
-      else if (p.kind === "purchase" && p.requestId) focusPurchase(p.requestId);
+      } else if (p.kind === "delivery") {
+        if (p.session && p.nextAction.kind === "review_authority" && !select(p.session))
+          throw new Error(t("session"));
+        focusDelivery(p.nextAction.taskId);
+      } else if (p.kind === "purchase" && p.requestId) focusPurchase(p.requestId);
       else if (p.kind === "authority") {
         if (!p.job || !p.jobVersion || !p.jobDigest || !p.trigger) throw new Error(t("stale"));
         if (p.session && !select(p.session)) throw new Error(t("session"));
-        verified(false);
-        show(p);
+        // 登录和切回只需显示原会话，不能另开弹窗挡住浏览器。收尾时原交付可能已停止。
+        if (p.session && ["verify_identity", "focus_console"].includes(p.nextAction.kind)) return;
+        if (p.trigger === "delivery" && !p.closing) {
+          focusDelivery(p.job);
+        } else {
+          verified(false);
+          show(p);
+        }
       } else if ((p.kind === "retirement" || p.kind === "cleanup") && project) retire(project);
       else throw new Error(t("scope"));
     } catch (e) {
-      if (n === seq.current) fail(errorText(e));
+      if (n === seq.current) {
+        if (read) fail(errorText(e));
+        else disconnected(e);
+      }
     } finally {
       if (n === seq.current) {
         working.current = false;

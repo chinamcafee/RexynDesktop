@@ -84,7 +84,14 @@ try {
    }
    return reply(f)
   }
-  if(q.path==="/api/v2/access/workspace/inbox"){
+  if(q.path.split("?")[0]==="/api/v2/access/workspace/inbox"){
+    if(window.inboxWatch){
+      const x=window.inboxWatch;
+      const cursor=new URL(q.path,"http://localhost").searchParams.get("after");
+      if(cursor===x.cursor)await new Promise(r=>x.waiting.push(r));
+      if(x.fail)return reply({error:{message:"模拟连接中断"}},503);
+      return reply({items:x.rows,cursor:x.cursor,activity:x.activity||[]});
+    }
     if(window.inboxLate){const old=window.inboxItems;await new Promise(r=>window.respondInbox=r);return reply({items:old})}
     return reply({items:window.inboxItems||[]})
   }

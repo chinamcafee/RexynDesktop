@@ -5,7 +5,7 @@ import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSu
 import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
 import {
   executeAuthority,
-  authorityPageReady,
+  authorityPageStatus,
   parseAuthorityTicket,
   type AuthorityTicket,
   executeManagedReview,
@@ -335,12 +335,25 @@ async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void>
 }
 
 const authorityPath = "/api/v2/access/workspace/console/authority/";
-type BoundTab = { tabId: string; pid: number; owner?: number; guest?: number };
+type BoundTab = {
+  tabId: string;
+  pid: number;
+  owner?: number;
+  guest?: number;
+  proofFor?: string;
+  observed?: Set<string>;
+};
 const boundTabs = new Map<string, BoundTab>();
-const returns = new Map<
-  string,
-  { tab: BoundTab; ticket: AuthorityTicket; version: number; until: number }
->();
+type ConsoleReturn = {
+  tab: BoundTab;
+  ticket: AuthorityTicket;
+  version: number;
+  until: number;
+  issue: string;
+  evidence?: string;
+  page?: string;
+};
+const returns = new Map<string, ConsoleReturn>();
 
 // 同一受管任务从本人登录、角色详情到策略详情都使用同一标签。
 // 不按标题、同域名或标签顺序猜测，也不复用另一窗口的页面。
@@ -386,12 +399,22 @@ function waitForConsoleChange(): Promise<void> {
       const win = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : undefined;
       if (win && !win.isDestroyed()) {
         win.once("focus", done);
-        clear.push(() => win.off("focus", done));
+        win.once("blur", done);
+        win.once("show", done);
+        win.once("hide", done);
+        clear.push(() => {
+          win.off("focus", done);
+          win.off("blur", done);
+          win.off("show", done);
+          win.off("hide", done);
+        });
       }
       if (guest && !guest.isDestroyed()) {
+        guest.once("destroyed", done);
         guest.once("did-stop-loading", done);
         guest.once("did-navigate-in-page", done);
         clear.push(() => {
+          guest.off("destroyed", done);
           guest.off("did-stop-loading", done);
           guest.off("did-navigate-in-page", done);
         });
@@ -400,40 +423,116 @@ function waitForConsoleChange(): Promise<void> {
   });
 }
 
+function returnRef({ ticket: t, version }: ConsoleReturn) {
+  return { deploymentId: t.deploymentId, id: t.id, digest: t.digest, session: t.session, version };
+}
+
+// 等待过程中用户可能切换应用、标签或关闭网页。只报告观察到的变化，绝不据此重开页面。
+async function showWaiting(ex: Executor, entry: ConsoleReturn, waitFor: string) {
+  const id = entry.ticket.id;
+  if (
+    stopping ||
+    returns.get(id) !== entry ||
+    ex.supervisor.status().pid !== entry.tab.pid ||
+    entry.issue === waitFor ||
+    Date.now() >= entry.until
+  )
+    return;
+  const ack = (await bridge(
+    authorityPath + "returned",
+    { ...returnRef(entry), waitFor },
+    ex.supervisor,
+  )) as
+    | {
+        state: string;
+        version: number;
+        issue: string;
+      }
+    | undefined;
+  if (returns.get(id) !== entry) return;
+  if (
+    ack?.state !== "attention" ||
+    ack.issue !== waitFor ||
+    ack.version !== entry.version + 1 ||
+    ["panel_unavailable", "navigation_changed", "account_changed"].includes(waitFor)
+  ) {
+    returns.delete(id);
+    return;
+  }
+  entry.issue = waitFor;
+  entry.version = ack.version;
+}
+
 async function checkReturns(ex: Executor, pid: number) {
   for (const [id, entry] of returns) {
-    const { tab, ticket: t, version } = entry;
+    const { tab, ticket: t } = entry;
+    if (tab.pid !== pid || tab.proofFor !== id || Date.now() >= entry.until) {
+      returns.delete(id);
+      continue;
+    }
     const guest = tab.guest ? webContents.fromId(tab.guest) : undefined;
     const host = tab.owner ? webContents.fromId(tab.owner) : undefined;
     const win = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : undefined;
     if (
-      tab.pid !== pid ||
-      Date.now() >= entry.until ||
       !win ||
       !guest ||
       guest.isDestroyed() ||
       win.isDestroyed() ||
+      !ex.main(win.webContents.id) ||
       ex.manager.getTabOwnerByWebContentsId(guest.id)?.tabId !== tab.tabId
     ) {
-      returns.delete(id);
+      await showWaiting(ex, entry, "panel_unavailable");
       continue;
     }
-    const foreground = () =>
-      !stopping &&
-      ex.supervisor.status().pid === pid &&
-      guestIsVisible(win, guest) &&
-      ex.main(win.webContents.id) &&
-      localSessions.get(win.webContents.id) === t.session &&
-      ex.manager.isActiveLocalGuest(guest.id, win.id, t.session) &&
-      !guest.isLoadingMainFrame();
-    if (!foreground() || !(await authorityPageReady(t, guest)) || !foreground()) continue;
-    // 只发一次受管只读重核请求。签名与作用域校验在 Bridge，旧版本回执不得再派发。
+    const visibility = () => {
+      if (!guestIsVisible(win, guest) || localSessions.get(win.webContents.id) !== t.session)
+        return "window_inactive";
+      if (!ex.manager.isActiveLocalGuest(guest.id, win.id, t.session)) return "tab_inactive";
+      return "";
+    };
+    const hidden = visibility();
+    if (hidden) {
+      if (hidden !== entry.issue) {
+        await delay(140);
+        if (visibility() === hidden) await showWaiting(ex, entry, hidden);
+      }
+      continue;
+    }
+    if (guest.isLoadingMainFrame()) continue;
+    const page = guest.getURL();
+    const status = await authorityPageStatus(t, guest, !!entry.evidence);
+    if (visibility() || guest.isLoadingMainFrame() || guest.getURL() !== page) continue;
+    if (status === "login") {
+      await showWaiting(ex, entry, "login_required");
+      continue;
+    }
+    if (status === "changed" || status === "mismatch" || (entry.evidence && entry.page !== page)) {
+      await showWaiting(
+        ex,
+        entry,
+        status === "mismatch" ? "account_changed" : "navigation_changed",
+      );
+      continue;
+    }
+    if (status !== "ready") {
+      if (entry.evidence) await showWaiting(ex, entry, entry.evidence);
+      continue;
+    }
+    // 先等切换稳定，随后重新核对原窗口、标签、版本和截止时间。交还只能产生一次新的只读盘点。
+    await delay(140);
+    if (
+      stopping ||
+      ex.supervisor.status().pid !== pid ||
+      returns.get(id) !== entry ||
+      Date.now() >= entry.until ||
+      visibility() ||
+      guest.isLoadingMainFrame() ||
+      guest.getURL() !== page
+    )
+      continue;
+    if (entry.evidence) tab.observed?.add([t.step, entry.evidence].join("/"));
     returns.delete(id);
-    await bridge(
-      authorityPath + "returned",
-      { deploymentId: t.deploymentId, id: t.id, digest: t.digest, session: t.session, version },
-      ex.supervisor,
-    );
+    await bridge(authorityPath + "returned", returnRef(entry), ex.supervisor);
   }
 }
 
@@ -450,7 +549,23 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
   try {
     returns.delete(t.id);
     const tab = authorityTab(ex, t, pid);
-    const win = await openReview(ex, t, live, tab.tabId);
+    if (tab.proofFor !== t.id) {
+      tab.proofFor = t.id;
+      tab.observed = new Set();
+    }
+    // 原标签已在眼前时不发第二次打开通知，避免导航和渲染器的面板切换互相打断。
+    const host = tab.owner ? webContents.fromId(tab.owner) : undefined;
+    const bound = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : undefined;
+    const selected =
+      bound &&
+      !bound.isDestroyed() &&
+      bound.isVisible() &&
+      !bound.isMinimized() &&
+      ex.main(bound.webContents.id) &&
+      localSessions.get(bound.webContents.id) === t.session &&
+      tab.guest &&
+      ex.manager.isActiveLocalGuest(tab.guest, bound.id, t.session);
+    const win = selected ? bound : await openReview(ex, t, live, tab.tabId);
     const guest = win
       ? await waitForGuest(ex, win, t.start, t.session, t.expiresAt, t.login, t.target, tab.tabId)
       : undefined;
@@ -466,6 +581,16 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
       }
       tab.guest = guest.id;
       tab.owner = win.webContents.id;
+      // 等待刚打开的窗口稳定。不调用 focus，不点击其它应用，写入仍需独占证明。
+      const until = Math.min(Date.parse(t.expiresAt), Date.now() + 1200);
+      while (
+        live() &&
+        !win.isDestroyed() &&
+        !guest.isDestroyed() &&
+        !win.isFocused() &&
+        Date.now() < until
+      )
+        await delay(80);
     }
     const result =
       win && guest && guestIsVisible(win, guest)
@@ -497,10 +622,16 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         { ...ref, ...result },
         ex.supervisor,
       )) as { state?: string; version?: number; issue?: string } | undefined;
+      // 单一任务、步骤及证据缺口至多自动交还一次。不同账号、未知写入与人工接管不触发重试。
+      const evidence = ["account_unverified", "role_unverified"].includes(result.result)
+        ? result.result
+        : undefined;
       if (
         win &&
         guest &&
-        (result.result === "login_required" || result.result === "window_inactive") &&
+        !guest.isDestroyed() &&
+        (["login_required", "window_inactive", "tab_inactive"].includes(result.result) ||
+          (evidence && !tab.observed?.has([t.step, evidence].join("/")))) &&
         reply?.state === "attention" &&
         reply.issue === result.result &&
         reply.version === ref.version + 1 &&
@@ -510,7 +641,13 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
           tab,
           ticket: t,
           version: reply.version,
-          until: Date.now() + 15 * 60 * 1000,
+          issue: result.result,
+          // 过期的前向票据不能因切回窗口续期。已到期的回收仍需允许只读交还。
+          until: Math.min(
+            Date.now() + 15 * 60 * 1000,
+            t.closing ? Number.POSITIVE_INFINITY : Date.parse(t.policy.until),
+          ),
+          ...(evidence ? { evidence, page: guest.getURL() } : {}),
         });
       }
     }

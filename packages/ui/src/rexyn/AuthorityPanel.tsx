@@ -5,6 +5,8 @@ import { Checkbox } from "@/components/ui/checkbox.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { bridge, errorText } from "./bridge.js";
 
+import { useWorkspaceCursor } from "./delivery/useDelivery.js";
+
 export const AUTHORITY_FOCUS = "rexyn:open-authority-session";
 const endpoint = "/api/v2/access/workspace/authority";
 interface Grant {
@@ -66,7 +68,10 @@ const issues: Record<string, string> = {
   account_changed: "wrong",
   principal_changed: "wrong",
   account_unverified: "unknown",
-  panel_unavailable: "window",
+  role_unverified: "role",
+  tab_inactive: "tab",
+  session_inactive: "session",
+  panel_unavailable: "panel",
   window_inactive: "window",
   control_held: "held",
   navigation_changed: "nav",
@@ -78,7 +83,7 @@ const issues: Record<string, string> = {
   permission_ineffective: "ineffective",
   renew_failed: "renew",
   scope_changed: "scope",
-  expired: "scope",
+  expired: "expired",
   name_conflict: "conflict",
   policy_changed: "conflict",
   binding_changed: "conflict",
@@ -99,11 +104,13 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
   const { deploymentId, projectId, environmentId, id: job } = origin;
   const scope = { deploymentId, projectId, environmentId };
   const [grant, setGrant] = useState<Grant>();
+  const cursor = useWorkspaceCursor();
   const [stage, setStage] = useState<"checking" | "ok" | "unsupported">("checking");
   const [revision, refresh] = useState(0);
   const [now, tick] = useState(Date.now);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
+  const [readError, setReadError] = useState("");
   const [minutes, setMinutes] = useState(60);
   const [consent, ack] = useState(false);
   const [wildcard, accept] = useState(false);
@@ -142,6 +149,7 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
             !Number.isSafeInteger(row.version))
         )
           throw new Error("authority_inventory");
+        setReadError("");
         setStage(list.supported ? "ok" : "unsupported");
         setGrant(row);
         if (row)
@@ -150,7 +158,12 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
             ["queued", "issued", "verified", "restored"].includes(row.state) ? 1300 : 4000,
           );
       } catch (e) {
-        if (live && request === generation.current) setIssue(errorText(e));
+        if (live && request === generation.current && !flight.current) {
+          setGrant(undefined);
+          setStage("checking");
+          setReadError(errorText(e));
+          timer = setTimeout(() => void check(), 2500);
+        }
       }
     }
     void check();
@@ -158,7 +171,7 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
       live = false;
       clearTimeout(timer);
     };
-  }, [query, revision, job, trigger, t]);
+  }, [query, revision, job, trigger, t, cursor]);
   useEffect(() => {
     ack(false);
     accept(false);
@@ -218,28 +231,32 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
       }
     }
   };
-  const review = grant?.state === "review";
+  const review = grant?.state === "review" && !grant.automatic;
   const expired = review && now >= Date.parse(grant.reviewUntil);
-  const waiting = !!grant && ["issued", "queued", "restored", "verified"].includes(grant.state);
-  const status = grant?.closing
-    ? t("closing")
-    : ready
-      ? t("active")
-      : expired
-        ? t("stale")
-        : review
-          ? t("review")
-          : grant?.state === "active"
-            ? t("waiting")
-            : grant?.state === "queued"
-              ? t("queued")
-              : waiting
-                ? t("report")
-                : grant?.issue === "login_required"
-                  ? t("login")
-                  : grant
-                    ? t("attention")
-                    : t("title");
+  const waiting =
+    !!grant &&
+    (["issued", "queued", "restored", "verified"].includes(grant.state) ||
+      (grant.state === "review" && grant.automatic));
+  const status =
+    grant?.issue === "login_required"
+      ? t("login")
+      : grant?.closing
+        ? t("closing")
+        : ready
+          ? t("active")
+          : expired
+            ? t("stale")
+            : review
+              ? t("review")
+              : grant?.state === "active"
+                ? t("waiting")
+                : grant?.state === "queued"
+                  ? t("queued")
+                  : waiting
+                    ? t("report")
+                    : grant
+                      ? t("attention")
+                      : t("title");
   const Icon = ready ? ShieldCheck : ShieldAlert;
   return (
     <section
@@ -259,9 +276,9 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
           </span>
         ) : null}
       </div>
-      {issue ? (
+      {readError || issue ? (
         <div role="alert" className="break-all text-destructive">
-          {issue}
+          {readError || issue}
           <Button
             size="sm"
             variant="outline"
@@ -274,7 +291,7 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
           </Button>
         </div>
       ) : null}
-      {stage === "checking" && !issue ? <p>{t("wait")}</p> : null}
+      {stage === "checking" && !issue && !readError ? <p>{t("wait")}</p> : null}
       {stage === "unsupported" ? <p>{t("unavailable")}</p> : null}
       {stage === "ok" && !grant ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -378,13 +395,16 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
             </div>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            {grant.state === "queued" || grant.issue === "login_required" ? (
+            {grant.state === "queued" ||
+            ["login_required", "session_inactive", "window_inactive", "tab_inactive"].includes(
+              grant.issue,
+            ) ? (
               <Button size="sm" variant="outline" onClick={() => open(grant.session)}>
                 {t("job")}
               </Button>
             ) : null}
             {!waiting &&
-            grant.issue !== "login_required" &&
+            !["login_required", "session_inactive"].includes(grant.issue) &&
             grant.issue !== "permission_ineffective" &&
             (!review || expired) ? (
               <Button

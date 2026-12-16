@@ -1,5 +1,6 @@
 // 隔离 Electron 窗口。使用真实组件与合成 IPC 回包，不读取用户数据或连接 SSH。
 import assert from "node:assert/strict";
+import {verifyGrantLabels,verifyIntakeRefresh} from "./rexyn-grant-sync-checks.mjs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -59,6 +60,8 @@ try {
  import {ElicitationDialog} from "@/ElicitationDialog";
  import {ProjectDeliveryPanel} from "@/rexyn/delivery/ProjectDeliveryPanel";
  import {RequirementsInbox} from "@/rexyn/delivery/Requirements";
+ import {workspaceChanged} from "@/rexyn/delivery/useDelivery";
+ window.publishInbox=workspaceChanged;
  import {REXYN_TOOL_CATALOG} from "@/rexyn/toolCatalog";
  window.availableMcp=REXYN_TOOL_CATALOG.filter(x=>x.group==="mcp").map(x=>x.name);
  import {bindDeploymentTimes,observeDeploymentFact,observeDeploymentQuestions} from "@/rexyn/sessionTiming";
@@ -513,8 +516,9 @@ try {
     await shot("D12-fee-tail");
     await page.evaluate(() => {
       window.fees.comparison.compared = 2;
+      window.publishInbox("a".repeat(64));
     });
-    await wait("报价覆盖或费用口径不完整");
+    await text("报价覆盖或费用口径不完整").waitFor({ timeout: 1400 });
     assert(await button("批准并购买").isDisabled());
     assert(
       await text("报价覆盖或费用口径不完整").evaluate((el) => {
@@ -574,6 +578,7 @@ try {
      await page.getByRole("combobox",{name:"可用区"}).selectOption("zone-b");
      await page.getByRole("radio",{name:prepaid?"使用本机已有密钥对":"本机新建密钥对"}).click();
      if(prepaid)await page.getByRole("combobox",{name:"本机公钥指纹"}).selectOption("pub_test");
+     await verifyIntakeRefresh(page,prepaid);
      await shot(prepaid?"C01-term":"C01-hour");
      await button("确认需求").click();
      await page.waitForFunction(()=>!!window.intakeChoice);
@@ -658,6 +663,7 @@ try {
     await wait("请在右侧完成登录，完成后自动继续");
     assert.equal(await button("打开控制台").count(),0);
     await shot("C32-login");
+    await verifyGrantLabels({page,button,wait});
     await page.evaluate(()=>window.showRecovery("blocked",{state:"review",version:9}));
     await button("批准临时授权").waitFor();
     assert(await button("批准临时授权").isDisabled());

@@ -30,28 +30,75 @@ export const camDOM = String.raw`(arg=>{
  const txt=(document.body?.innerText||"").slice(0,200000);
  if(query('input[type=password], input[autocomplete=one-time-code], iframe[src*="captcha"],[data-mfa-challenge]').length||/请扫码登录|登录验证|请输入验证码|完成安全验证|二次身份验证|微信扫码验证/.test(txt))return stop("login_required");
  if(!txt.trim()||query('[aria-busy=true],.app-cam-loading,.tea-loading').length)return {};
- // 总览上的 APPID、余额和其他长数字不能作为 UIN。只接受明确的账号标记或精确角色标识。
- const owner=query('header,[role=banner],[data-account-id],[data-uin],.topnav-user,.tc-user-info,.app-cam-account,[class*=account-info],[class*=user-info],[role=menu]');
+ // 窄页头会只显示头像，角色表单也可能分行排版。按标签与同一行的值核对，
+ // 禁止把 APPID、消息数、昵称或聊天文字推断成账号。长编号始终保持字符串。
+ const compact=s=>s.replace(/[\s\u200b\u200e\u200f\uFEFF]/g,"");
+ const detail=location.pathname==="/cam/role/detail";
+ const arn="qcs::cam::uin/"+account+":roleName/"+role;
+ const fields=new Map();
+ if(detail){
+   if(new URL(location.href).searchParams.get("roleId")!==roleId)return stop("account_changed");
+   for(const row of query(".app-cam-form__item,.tea-form__item")){
+     const label=only(query(".app-cam-form__label,.tea-form__label",row).filter(e=>e.closest(".app-cam-form__item,.tea-form__item")===row));
+     const key=compact(text(label)).replace(/[:：]$/,"").toLowerCase();
+     if(!["rolearn","角色arn","角色id","角色名称"].includes(key))continue;
+     const kind=key==="角色id"?"id":key==="角色名称"?"name":"arn";
+     if(fields.has(kind))return stop("inventory_incomplete");
+     const control=only(query(".app-cam-form__controls,.tea-form__controls",row));
+     const value=control&&(only(query(".app-cam-form__text,.tea-form__text",control))||control);
+     fields.set(kind,compact(text(value)));
+   }
+ }
+ const avatar=only(query('.qc-header-nav .sdk-nav-v2-nav-user-info .sdk-nav-v2-nav-user-info-account-avatar'));
+ const owner=query('header,[role=banner],[data-account-id],[data-uin],.qc-header-nav,.topnav-user,.tc-user-info,.app-cam-account,[class*=account-info],[class*=user-info],[role=menu]');
+ // 账号菜单在窄屏可能挂到页头以外。只认唯一账号入口对应的厂商菜单和显式账号标签。
+ if(avatar)owner.push(...query('.sdk-menus-dropdown__overlay,.sdk-nav-v2-user-info,.sdk-nav-v2-nav-user-info-account-popup').filter(e=>!e.closest('form,[role=dialog],table')));
  const ids=new Set();
  for(const e of owner){
    const s=text(e);
-   for(const id of [e.dataset.accountId,e.dataset.uin,/^\d{5,32}$/.test(s)?s:null])if(id)ids.add(id);
-   for(const m of s.matchAll(/(?:\bUIN\b|主账号\s*ID|主账号\s*UIN|账号\s*UIN)\s*[:：]?\s*(\d{5,32})(?!\d)/gi))ids.add(m[1]);
+   for(const id of [e.dataset.accountId,e.dataset.uin,e.matches("header,[role=banner]")&&/^\d{5,32}$/.test(s)?s:null])if(id)ids.add(id);
+   for(const m of s.matchAll(/(?:\bUIN\b|主账号\s*(?:ID|UIN)|账号\s*UIN)\s*[:：]?\s*(\d{5,32})(?!\d)/gi))ids.add(m[1]);
+   if(e.matches('.qc-header-nav,.sdk-nav-v2-nav-user-info,[class*="sdk-nav-v2-user"],.sdk-menus-dropdown__overlay,.sdk-nav-v2-nav-user-info-account-popup,[role=menu],.tc-user-info,.topnav-user,[class*=account-info]')){
+     for(const m of s.matchAll(/(?:^|\s)(?:主)?[账帐][户号]\s*ID\s*[:：]?\s*(\d{5,32})(?!\d)/gi))ids.add(m[1]);
+   }
  }
- const arn="qcs::cam::uin/"+account+":roleName/"+role;
- const arnMatches=location.pathname==="/cam/role/detail"?(txt.match(/qcs::cam::uin\/\d+:roleName\/[a-zA-Z0-9_.@+=,-]+/g)||[]):[];
- if(ids.size>1||ids.size&&!ids.has(account)||arnMatches.some(value=>value!==arn))return stop("account_changed");
- if(!ids.has(account)&&!arnMatches.includes(arn)){
-   // 账号标记可在悬停菜单中出现。每个文档只试一次只读展开，不触发提交。
+ if(ids.size>1||ids.size&&!ids.has(account))return stop("account_changed");
+ let roleVerified=false;
+ if(detail){
+   if(fields.size){
+     const values={arn,id:roleId,name:role};
+     for(const [key,value] of fields){
+       if(!value||value==="-"||value==="加载中")return {waiting:"role_unverified"};
+       if(value!==values[key])return stop("account_changed");
+     }
+     if(fields.size!==3)return {waiting:"role_unverified"};
+     roleVerified=true;
+   }else{
+     // 旧版扁平角色详情没有独立字段。只接受唯一且完整的角色标识。
+     const matches=txt.match(/qcs::cam::uin\/\d+:roleName\/[a-zA-Z0-9_.@+=,-]+/g)||[];
+     if(matches.some(value=>value!==arn))return stop("account_changed");
+     if(matches.length!==1)return {waiting:"role_unverified"};
+     roleVerified=true;
+   }
+ }
+ if(!roleVerified&&!ids.has(account)){
+   if(op==="proof")return {waiting:"account_unverified"};
+   // 紧凑模式的头像只支持真实悬停。主进程再次核实同一页面和坐标后仅发送移动事件。
+   if(avatar&&!avatar.closest("form,a,[role=dialog]")&&goal(avatar)){
+     const r=avatar.getBoundingClientRect();
+     if(r.width>=8&&r.height>=8&&r.width<=180&&r.height<=100)
+       return {waiting:"account_unverified",hover:{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}};
+   }
    const menu=only(query('button[aria-label="账号信息"],button[aria-label="账户信息"],[data-role="account-menu"],.topnav-user,.tc-user-info')) ||
      only(query('header p,[role=banner] p,.tc-topbar p,.tea-topnav p').filter(e=>text(e)==="主账号"&&!e.closest("a,button,form")));
-   if(menu&&goal(menu)&&!globalThis.__rexynAccountShown){
+   if(!arg.probeOnly&&menu&&goal(menu)&&!globalThis.__rexynAccountShown){
      globalThis.__rexynAccountShown=true;
      menu.dispatchEvent(new MouseEvent("mouseover",{bubbles:true}));
      menu.dispatchEvent(new MouseEvent("mouseenter"));
    }
    return {waiting:"account_unverified"};
  }
+ if(op==="proof")return ok(true);
  const buttons="button,[role=button],a:not([href]),a[href^='javascript:']";
  const dlg=only(query('.app-cam-dialog,.tea-dialog,[role=dialog]').filter(d=>!d.parentElement.closest('.app-cam-dialog,.tea-dialog,[role=dialog]')));
  const tableRows=root=>query("tr,[role=row]",root).filter(e=>query("td,[role=cell]",e).length);
@@ -64,14 +111,14 @@ export const camDOM = String.raw`(arg=>{
    return {id:m[1],name:text(a)};
  }
  const pageCount=(scope)=>{const counts=[...scope.matchAll(/共\s*(\d+)\s*(?:项|条|个)/g)];return counts.length===1?Number(counts[0][1]):undefined};
- const paginated=()=>query('[aria-label="下一页"]:not([disabled]):not([aria-disabled=true]),.tea-pagination__next:not(.is-disabled):not([disabled]),.app-cam-pagination__next:not(.is-disabled):not([disabled])').length>0;
+ const paginated=()=>query('[aria-label="下一页"]:not([disabled]):not([aria-disabled=true]),.tea-pagination__next:not(.is-disabled):not([disabled]),.app-cam-pagination__next:not(.is-disabled):not([disabled]),.app-cam-pagination__nextbtn:not(.is-disabled):not([disabled]):not([aria-disabled=true])').length>0;
  const fullList=(count,scope=txt)=>{
    if(paginated())return false;
    const total=pageCount(scope);
    if(total!==undefined)return total===count;
    return count===0&&!/共\s*\d+/.test(scope)&&/暂无数据|暂无关联|暂无记录|无搜索结果|未找到相关|未关联任何|没有相关/.test(scope);
  };
- const rolePage=()=>location.pathname==="/cam/role/detail"&&new URL(location).searchParams.get("roleId")===roleId&&arnMatches.includes(arn);
+ const rolePage=()=>roleVerified;
  const monaco=()=>query(".monaco-editor");
  const editor=()=>{
    const all=monaco();
@@ -104,7 +151,9 @@ export const camDOM = String.raw`(arg=>{
  if(op==="bindings"){
    if(!rolePage()||dlg)return {};
    const list=policyLinks(document).map(item);
-   if(list.some(v=>!v)||!fullList(list.length))return {};
+   const pages=query(".app-cam-pagination__state");
+   if(paginated()||pages.length>1)return stop("inventory_incomplete");
+   if(list.some(v=>!v)||!fullList(list.length,pages.length?text(pages[0]):txt))return {};
    return ok(list);
  }
  if(op==="search"){

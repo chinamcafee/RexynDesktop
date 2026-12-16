@@ -15,6 +15,7 @@ export interface AuthorityTicket extends ReviewTicket {
   deploymentId: string;
   driver: string;
   roleId?: string;
+  closing?: boolean;
   owned: Binding;
   policy: { account: string; role: string; name: string; document: string; until: string };
 }
@@ -25,6 +26,7 @@ export type AuthorityPort = {
   enter(): Promise<void>;
   replace(text: string): Promise<void>;
   readEditor(): Promise<string>;
+  hoverAccount(point: { x: number; y: number }, verify: () => Promise<boolean>): Promise<void>;
   readOnlyTab(point: { x: number; y: number }, verify: () => Promise<boolean>): Promise<void>;
   check(): void;
   dispatch(before: AuthorityObservation): Promise<void>;

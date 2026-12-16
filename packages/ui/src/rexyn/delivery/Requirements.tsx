@@ -13,7 +13,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog.js";
 import { bridge, errorText } from "../bridge.js";
-import type { Delivery } from "./useDelivery.js";
+import { useWorkspaceCursor, type Delivery } from "./useDelivery.js";
 
 type Item = { id: string; label: string };
 type Card = {
@@ -449,10 +449,14 @@ export function RequirementsInbox({
   }, [id]);
   const [card, set] = useState<Card>();
   const [issue, fail] = useState("");
+  const cursor = useWorkspaceCursor();
+  // 只有切换目标才丢弃表单。其它任务更新时重新核对服务端版本，保留当前草稿。
   useEffect(() => {
-    if (!session && !id) return;
     set(undefined);
     fail("");
+  }, [session, id]);
+  useEffect(() => {
+    if (!session && !id) return;
     let live = true,
       timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -500,7 +504,7 @@ export function RequirementsInbox({
       live = false;
       clearTimeout(timer);
     };
-  }, [session, id, t]);
+  }, [session, id, t, cursor]);
   if (!id && explicit) return null;
   if (!card || (session && card.session !== session) || (id && card.id !== id))
     return issue ? <p role="alert">{issue}</p> : null;

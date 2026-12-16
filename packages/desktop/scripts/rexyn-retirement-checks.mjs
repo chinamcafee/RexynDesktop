@@ -1,3 +1,4 @@
+import { verifyInboxWatch } from "./rexyn-grant-sync-checks.mjs";
 import assert from "node:assert/strict";
 
 export async function verifyRetirement({ page, button, wait, shot, errors }) {
@@ -10,6 +11,7 @@ export async function verifyRetirement({ page, button, wait, shot, errors }) {
         allowRemoval: false,
         inboxItems: [],
         inboxLate: false,
+        inboxWatch: null,
         stillPresent: false,
         scopeDrift: false,
         conflictPage: false,
@@ -88,6 +90,8 @@ export async function verifyRetirement({ page, button, wait, shot, errors }) {
       version: 3,
     },
   };
+  await verifyInboxWatch({ page, shot, inboxReview, reset });
+  const tray = page.getByTestId("rexyn-inbox");
   const inboxItems = [
     inboxReview,
     {
@@ -102,7 +106,6 @@ export async function verifyRetirement({ page, button, wait, shot, errors }) {
   ];
   await page.setViewportSize({ width: 394, height: 754 });
   await reset({ retirement: reviewWith(""), inboxItems });
-  const tray = page.getByTestId("rexyn-inbox");
   await tray.getByText("剩余 6 项 · 释放 4 项").waitFor();
   await shot("D02-dark");
   await page.evaluate(() => {
