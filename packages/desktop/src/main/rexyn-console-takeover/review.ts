@@ -160,4 +160,4 @@ export async function executeManagedReview(
   }
 }
 
-export { executeAuthority, parseAuthorityTicket, type AuthorityTicket } from "./authority.js";
+export { executeAuthority, authorityPageReady, parseAuthorityTicket, type AuthorityTicket } from "./authority.js";

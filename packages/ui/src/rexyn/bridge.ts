@@ -21,6 +21,7 @@ export interface RexynBridgeResponse {
 
 /** 主进程要求打开的控制台页面；标签页由渲染层开进右侧浏览器面板。 */
 export interface RexynConsoleOpenRequest {
+  tab_id?: string;
   session_id?: string;
   expires_at?: string;
   task_id: string;

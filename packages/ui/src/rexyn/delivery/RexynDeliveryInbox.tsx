@@ -1,7 +1,8 @@
 import { EgressReview } from "./EgressReview.js";
 import { RequirementsInbox } from "./Requirements.js";
 import { OrderReconcile } from "../retirement/OrderReconcile.js";
-import { ShieldCheck } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox.js";
+import { ShieldCheck, Loader2, ShieldAlert } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
   AlertDialog,
@@ -16,6 +17,7 @@ import { AuthorityPanel } from "../AuthorityPanel.js";
 import { ReviewStatus } from "./DeliveryEvidence.js";
 import {
   heldReview,
+  focusDelivery,
   pendingReconciliation,
   useDeliveryApprovals,
   useDeliveryAction,
@@ -39,6 +41,18 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
   const t = useDeliveryText();
   const { busy, error, decide, egress } = useDeliveryAction();
   const [verified, setVerified] = useState(false);
+  const delegation =
+    job.state === "review" &&
+    i.recovery &&
+    Array.isArray(i.recovery.actions) &&
+    i.recovery.actions.length &&
+    i.recovery.actions.every((a) => typeof a === "string" && /^[\w:.-]+$/.test(a)) &&
+    Number.isInteger(i.recovery.minutes) &&
+    i.recovery.minutes > 0 &&
+    i.recovery.minutes <= 15
+      ? i.recovery
+      : undefined;
+  const [delegate, setDelegate] = useState(!!delegation);
   const pricing = c && !facts.machineId;
   const monthly = c?.billing === "PREPAID";
   const limit = monthly ? c.monthlyLimitCents : c?.hourlyLimitCents;
@@ -100,6 +114,32 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="min-h-0 space-y-3 overflow-y-auto pr-1">
+          {delegation ? (
+            <div className="rounded-xl border border-border bg-surface px-3 py-2.5">
+              <label className="flex items-center gap-2 font-medium text-ui-sm">
+                <Checkbox
+                  aria-label={t("autoGrant")}
+                  checked={delegate}
+                  disabled={busy}
+                  onCheckedChange={(v) => setDelegate(v === true)}
+                />
+                {t("autoGrant")}
+              </label>
+              <p className="mt-1 text-ui-caption text-foreground-subtle">
+                {t("grantScope", { region: i.region, minutes: delegation.minutes })}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1">
+                {delegation.actions.map((action) => (
+                  <code
+                    key={action}
+                    className="break-all rounded bg-background px-1.5 py-0.5 text-ui-caption"
+                  >
+                    {action}
+                  </code>
+                ))}
+              </div>
+            </div>
+          ) : null}
           {job.code ? (
             <p className="rounded-lg bg-warning-surface p-2 text-ui-sm text-warning-surface-foreground">
               {job.current ? t("step." + job.current) : t("blocked")} · {job.code}
@@ -115,7 +155,9 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
           ].includes(job.code ?? "") ? (
             <OrderReconcile origin={{ ...i, deploymentId: i.sourceDeploymentId }} />
           ) : null}
-          {job.state === "blocked" ? <ReviewStatus item={item} busy={busy} /> : null}
+          {job.state === "blocked" && !item.authority ? (
+            <ReviewStatus item={item} busy={busy} />
+          ) : null}
           {item.egressEligible ? <EgressReview job={job} busy={busy} onAction={egress} /> : null}
           {item.managedAuthority || job.code?.startsWith("authority_") ? (
             <AuthorityPanel
@@ -307,7 +349,7 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
             <Button
               type="button"
               size="sm"
-              onClick={() => void decide(job, "approve")}
+              onClick={() => void decide(job, "approve", delegation ? delegate : undefined)}
               disabled={
                 busy ||
                 locked ||
@@ -324,13 +366,113 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
   );
 }
 
+function GrantDialog({ item, dismiss }: { item: Delivery; dismiss: () => void }) {
+  const { job } = item;
+  const { intent: i } = job;
+  const t = useDeliveryText();
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) dismiss();
+      }}
+    >
+      <AlertDialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] gap-3 overflow-y-auto p-5 sm:max-w-xl">
+        <AlertDialogHeader>
+          <AlertDialogTitle className="flex items-center gap-2">
+            <ShieldAlert className="size-4" />
+            {t("grantTitle")}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {i.projectName} · {i.stageName.toUpperCase()} · {i.identityId}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AuthorityPanel
+          trigger="delivery"
+          origin={{
+            ...job,
+            projectId: i.projectId,
+            environmentId: i.environmentId,
+            deploymentId: i.sourceDeploymentId,
+          }}
+          onOpen={dismiss}
+        />
+        <AlertDialogFooter>
+          <Button onClick={dismiss} variant="ghost" size="sm">
+            {t("later")}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function GrantProgress({ item }: { item: Delivery }) {
+  const t = useDeliveryText();
+  const a = item.authority;
+  if (!a) return null;
+  const waiting =
+    ["issued", "queued", "preparing", "verified", "restored"].includes(a.state) ||
+    (a.state === "review" && a.automatic);
+  const label =
+    a.issue === "login_required"
+      ? "grantLogin"
+      : a.issue === "window_inactive"
+        ? "grantFocus"
+        : a.closing
+          ? "grantClose"
+          : a.state === "active"
+            ? "grantVerified"
+            : waiting
+              ? a.step === "create" || a.step === "attach"
+                ? "grantApplying"
+                : "grantInspect"
+              : a.state === "review"
+                ? "grantReview"
+                : a.state === "cancelled" || a.state === "closed"
+                  ? "grantEnded"
+                  : "grantAttention";
+  const Icon = waiting ? Loader2 : ShieldCheck;
+  return (
+    <div
+      role="status"
+      data-testid="recovery-progress"
+      className="fixed top-10 inset-x-5 z-40 mx-auto flex w-fit max-w-[90vw] flex-wrap items-center gap-2 rounded-xl border border-border bg-popover px-3 py-2 text-ui-sm text-popover-foreground shadow-md"
+    >
+      <Icon
+        className={waiting ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"}
+        aria-hidden
+      />
+      <span>{t(label)}</span>
+      <Button size="sm" variant="outline" onClick={() => focusDelivery(item.job.id)}>
+        {t(a.state === "active" ? "grantResume" : "grantOpen")}
+      </Button>
+    </div>
+  );
+}
+
 export function RexynDeliveryInbox({
   sessionId,
   openPanel,
 }: { sessionId?: string; openPanel?: (url: string) => void } = {}) {
-  const { selection, dismiss, error, panel } = useDeliveryApprovals(sessionId);
+  const { selection, dismiss, error, panel, recovery } = useDeliveryApprovals(sessionId);
   const [hidden, setHidden] = useState("");
   const t = useDeliveryText();
+  if (
+    selection?.authority &&
+    selection.job.state === "blocked" &&
+    selection.authority.state !== "stopped" &&
+    selection.authority.state !== "active"
+  ) {
+    return (
+      <GrantDialog
+        key={selection.job.id + "-" + selection.authority.id}
+        item={selection}
+        dismiss={dismiss}
+      />
+    );
+  }
+  if (!selection && recovery && !error) return <GrantProgress item={recovery} />;
   const handoff = panel?.consolePanel;
   const notice = panel ? panel.job.id + "-" + panel.job.version : "";
   if (

@@ -1,9 +1,26 @@
 import { createHash } from "node:crypto";
 import type { AuthorityTicket, AuthorityObservation, AuthorityPort } from "./authorityContract.js";
-import { camDOM } from "./camDOM.js";
+import { camDOM, readCamEditor } from "./camDOM.js";
 
 const origin = "https://console.cloud.tencent.com";
 const start = origin + "/cam";
+// 经过身份服务登录后可能回到总览。这里只允许从受管标签导航离开，
+// 总览本身不提供任何角色、账号或策略的写入证明。
+function landing(url: string) {
+  try {
+    const u = new URL(url);
+    return (
+      u.origin === origin &&
+      !u.username &&
+      !u.password &&
+      !u.hash &&
+      url === u.href &&
+      ["/", "/cam/overview", "/cam/"].includes(u.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
 const roles = start + "/role";
 const policies = start + "/policy";
 function site(url: string) {
@@ -47,6 +64,7 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
   let href = "";
   async function read<T>(op: string, expected = "", wait = true): Promise<T> {
     const end = Date.now() + (wait ? 4700 : 0);
+    let failure = "inventory_incomplete";
     do {
       const arg = {
         op,
@@ -59,15 +77,44 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
         expected,
         until: Math.min(Date.parse(t.expiresAt), Date.now() + 3000),
       };
-      const v = await p.evaluate<{ error?: string; value?: T }>(
-        camDOM + "(" + JSON.stringify(arg) + ")",
-      );
+      const readPage = (modelText?: string, probeOnly = false) =>
+        p.evaluate<{
+          error?: string;
+          waiting?: string;
+          value?: T;
+          model?: boolean;
+          point?: { x: number; y: number };
+        }>(camDOM + "(" + JSON.stringify({ ...arg, modelText, probeOnly }) + ")");
+      let v = await readPage();
+      if (v?.point) {
+        if (op !== "syntax" && op !== "usage") throw new Error("navigation_changed");
+        const point = v.point;
+        await p.readOnlyTab(point, async () => {
+          const next = await readPage(undefined, true);
+          return next?.point?.x === point.x && next.point.y === point.y;
+        });
+        return true as T;
+      }
+      if (v?.model) {
+        // 只接受当前详情或已填写草稿的完整模型。提交前再次比对，不能靠可见片段推断。
+        if (!["doc", "draftCheck", "create"].includes(op)) throw new Error("editor_unverified");
+        const raw = await p.readEditor();
+        let content: unknown;
+        try {
+          content = JSON.parse(raw);
+        } catch {
+          throw new Error("editor_unverified");
+        }
+        if (canonical(content) !== proof) throw new Error("editor_unverified");
+        v = await readPage(raw);
+      }
+      failure = v?.waiting === "account_unverified" ? "account_unverified" : "inventory_incomplete";
       if (v?.error) throw new Error(v.error);
       if (v?.value !== undefined) return v.value;
       if (!wait) break;
       await delay(160);
     } while (Date.now() < end);
-    throw new Error("inventory_incomplete");
+    throw new Error(failure);
   }
   async function go(url: string) {
     if (!site(url)) throw new Error("navigation_changed");
@@ -178,4 +225,11 @@ function accepts(t: AuthorityTicket) {
     (!t.owned.id || /^[1-9]\d+$/.test(t.owned.id))
   );
 }
-export const camAuthority = { id: "cam-role-v1", site, accepts, run };
+export const camAuthority = {
+  id: "cam-role-v1",
+  site,
+  landing,
+  accepts,
+  run,
+  readEditor: readCamEditor,
+};

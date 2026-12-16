@@ -1260,16 +1260,22 @@ export function App({
     const open = (payload: RexynConsoleOpenRequest) => {
       if (!live || !payload?.url) return;
       // 迟到的通知不可在新会话或远程窗口展示，过期的登录请求不自动恢复。
-      if (payload.session_id && (payload.session_id !== localConsoleSession || !(Date.parse(payload.expires_at ?? "") > Date.now()))) return;
+      if (
+        payload.session_id &&
+        (payload.session_id !== localConsoleSession || !(Date.parse(payload.expires_at ?? "") > Date.now()))
+      ) return;
+      // 已登录的控制台可能已跳转到详情。同一任务仍按主进程给出的精确标签定位。
+      if (payload.tab_id && (!payload.session_id || !/^browser:[0-9a-f-]{36}$/.test(payload.tab_id))) return;
       setWorkspaceMainView("chat");
-      // 同一个控制台会被 attach 再要一次（任务复活、重复点接管），按 URL 复用标签，
-      // 不要开出一排一模一样的登录页。
-      handleOpenBrowserUrl({
-        url: payload.url,
-        ...(payload.session_id ? {sessionId:payload.session_id} : {}),
-        disposition: "foreground-tab",
-        reuseExistingTab: true,
-      });
+      handleOpenBrowserUrl(
+        {
+          url: payload.url,
+          ...(payload.session_id ? { sessionId: payload.session_id } : {}),
+          disposition: "foreground-tab",
+          reuseExistingTab: true,
+        },
+        payload.tab_id,
+      );
     };
     const off = api.onConsoleOpen(open);
     void api.drainConsoleOpens?.(localConsoleSession).then((pending) => pending.forEach(open)).catch(() => {});

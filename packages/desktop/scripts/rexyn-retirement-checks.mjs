@@ -12,6 +12,8 @@ export async function verifyRetirement({ page, button, wait, shot, errors }) {
         inboxLate: false,
         stillPresent: false,
         scopeDrift: false,
+        conflictPage: false,
+        lostReceipt: false,
         retirement: null,
         grant: null,
         grantCommand: null,
@@ -293,6 +295,39 @@ export async function verifyRetirement({ page, button, wait, shot, errors }) {
   await button("确认删除").waitFor();
   await button("取消").click();
   assert.equal(await page.evaluate(() => window.writes.length), 1);
+  await reset({ conflictPage: true });
+  await open();
+  await button("核对已释放资源").click();
+  await button("核对并继续").click();
+  await page.getByRole("textbox").fill("示例服务");
+  await button("确认退役").click();
+  await page.getByText("清单已更新，请核对本次变化").waitFor({ timeout: 4000 });
+  assert.equal(await button("确认退役").count(), 0);
+  assert.deepEqual(
+    await page.evaluate(() => window.retireWrites.map((q) => q.action || q.recheck?.id || q.mode)),
+    ["reconcile", "approve", "retire-10"],
+  );
+  await shot("R20-replanned");
+  await button("核对并继续").click();
+  assert.equal(await page.getByRole("textbox").inputValue(), "");
+  await page.keyboard.press("Escape");
+  await reset({ lostReceipt: true });
+  await open();
+  await button("核对已释放资源").click();
+  await button("核对并继续").click();
+  await page.getByRole("textbox").fill("示例服务");
+  await button("确认退役").click();
+  await wait("回收中");
+  await next("complete");
+  await button("删除部署登记").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.retireWrites.map((q) => q.action || q.mode)), [
+    "reconcile",
+    "approve",
+  ]);
+  await page.keyboard.press("Escape");
+  console.log(
+    "retirement refresh: replaced stale preview, cleared consent, lost decision read back once",
+  );
   await reset({ stillPresent: true });
   await open();
   await button("核对已释放资源").click();

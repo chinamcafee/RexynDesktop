@@ -24,6 +24,8 @@ export type AuthorityPort = {
   evaluate<T>(code: string): Promise<T>;
   enter(): Promise<void>;
   replace(text: string): Promise<void>;
+  readEditor(): Promise<string>;
+  readOnlyTab(point: { x: number; y: number }, verify: () => Promise<boolean>): Promise<void>;
   check(): void;
   dispatch(before: AuthorityObservation): Promise<void>;
 };

@@ -1129,6 +1129,7 @@ export interface PlatformChannelMap {
       remoteSessionId: string | undefined;
       sessionId: string;
       tabId?: string;
+      tabOrigin?: "agent" | "user";
       browserId: string;
       browserGeneration: number;
     };

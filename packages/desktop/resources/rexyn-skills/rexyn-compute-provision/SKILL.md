@@ -17,7 +17,12 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 模板或工作台请求受管交付时，本节优先。先使用 `rexyn_delivery_preflight` 核对版本、镜像、仓库清单与原资源。已有安装、未完成订单、可见性未知和确认缺失四种情况不得混用。保留旧记录，禁止用 Shell 查找密钥、手工加载 ssh-agent 或重建副本。使用 `rexyn_delivery_start` 的工作台项目与环境编号。默认 `mode=all`，仅明确选了独立阶段才用 install、initialize 或 access。受管新购只传本人签署的 requirements_id。计费方式、时长、单价预算、云身份、地域、可用区和 SSH 由桌面采集，勿重复询问或再传计算参数。
 
-同一任务执行云端网络、按量采购、主机信任、仓库配置与受管访问。用 `rexyn_delivery_status` 读取原任务。在 review、running 和 waiting 时继续长轮询，不另发采购命令，不做独立网络变更。确认是外部权限缺口后，限原身份、原范围按下文专用存储或云授权流程操作。补权须用 `rexyn_cloud_grant` 传当前 `delivery_id`、`identity_id` 和厂商，按返回的范围逐条核对。只使用原任务的 `rexyn_delivery_resume`。若控制台要求本人登录或验证但未明确通过，必须暂停。无人回答、超时和拒绝都不允许选择其它通道、另建策略或修改权限绕过。手工隧道与旧服务标签不能作为成功证据。
+同一任务处理网络、采购、主机信任、仓库配置和受管访问。调用 `rexyn_delivery_status`，传原交付的 id、version。出现 `authority` 就只在原任务上等待，同时传 `authority_version`。交付版本与权限版本可能分别变化。不可对受管任务调用独立接管、手动推进、整表回写、手动续跑、网页脚本或截图找卡片。
+
+- `wait_console` 由桌面自动定位原角色和实际策略标签。已签范围内核实缺权后自动补齐，完成回读、换票、续办。身份页的全部缺口与本次任务分开。
+- `verify_identity` 只提示本人在原页登录或完成验证一次。受信页返回后系统自动核对，不发聊天确认题。只有 `approve_authority` 才提示本人在原部署核对权限清单。费用另审。
+- `review_authority` 或 `diagnose_permission` 显示本次具体原因。无新证据时不要重开总览、反复检查身份或申请更大范围。已开始退役立即跟踪原退役任务。
+- 没有受管权限任务时，独立的增量授权才通过 `rexyn_cloud_grant` 提交原身份范围建议。手工隧道与旧服务标签不能作为交付成功证据。
 
 ## 完整交付的专用存储授权
 
@@ -28,7 +33,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 - 只使用当前安装包的受管能力。`rexyn_cloud_tools` 自检不代表在线身份有效。工具声明、API 实际权限、桌面登录和预算分别核对。不要用 Bash、系统安装的 CLI、云厂商配置文件或另一个身份替代执行路径。
 - 新购从原需求回执生成提案。先审网络范围再审批价格。报价过期、工具不可用、操作未核实或订单待对账时只按原任务的下一步执行。
 - 出现受管授权任务时在原会话核对授权范围，等待本人审批或登录，禁止并行提权、代填验证码、读取 Cookie、整表回写或重试原写入。其它授权仅按独立控制台方案办理。
-- 查看凭据、订单或授权只走只读路径。确认策略已生效后仅同步实际授权，再用 `rexyn_delivery_status` 获取最新版本和摘要，在原会话 `rexyn_delivery_resume`。控制台打开不代表授权完成，以原主体 SDK 再次核验为准。历史任务完成但 `liveAccess=false` 时，在原安装上启动独立访问阶段，不购买新机。
+- 查看凭据、订单或授权只走只读路径。仅在独立流程中，确认策略已生效后仅同步实际授权，再用 `rexyn_delivery_status` 获取最新版本和摘要，在原会话 `rexyn_delivery_resume`。控制台打开不代表授权完成，以原主体 SDK 再次核验为准。历史任务完成但 `liveAccess=false` 时，在原安装上启动独立访问阶段，不购买新机。
 
 
 ### 同一任务的实际执行顺序
@@ -42,9 +47,9 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 ## 云身份接管和增权
 
 - 所有入口来自当前注册表和 `rexyn_cloud_vendors` 的能力清单。使用 `rexyn_cloud_identities` 和 `rexyn_cloud_use_identity` 核对身份、环境、角色、权限和区域。多身份明确选定。已有授权可用时不重新接管。只读驱动不得创建、修改角色或尝试采购。
-- 需要控制台时调用 `rexyn_cloud_attach_console` 打开内置浏览器原窗口。同一任务只打开一次。页面就绪仍须核验主体。若需本人验证，由本人在可信页面完成，确认后 `rexyn_cloud_task_advance` 重新核对。禁止读取、提交或转发验证码、Cookie、二维码和登录凭据。
+- 仅在独立接管时调用 `rexyn_cloud_attach_console` 打开内置浏览器原窗口。同一任务只打开一次。页面就绪仍须核验主体。若需本人验证，由本人在可信页面完成，仅用该工具返回的 `ct-` 编号调用 `rexyn_cloud_task_advance` 重新核对。禁止读取、提交或转发验证码、Cookie、二维码和登录凭据。
 - `rexyn_console_takeover` 获取厂商描述符和流程。只按核准范围创建或复用角色、绑定最小策略、创建引导身份并限定换票。保留已有的身份保护。核实信任主体和被允许的角色。临时票据不进入对话、文件、命令参数或应用。禁止给引导身份加业务权限或签发主账号密钥。只用受管身份登记入口 `rexyn_cloud_identity_register`，检查回执和实际换票。不能安全交接机密时交给本人在受管界面完成。
-- `rexyn_cloud_grant` 必须核对原身份及所需动作。计费、资源写入和对象访问分别核实。模板中存在的额外权限均须单独批准。只同步实际已绑定的完整策略清单，不补空白、不伪造 `actions`。通过 `rexyn_cloud_grants_sync` 回写并复算缺口，再以云上实际操作的回读为准。禁止因通用拒绝或签名失败直接增权。
+- 独立流程的 `rexyn_cloud_grant` 必须核对原身份及所需动作。计费、资源写入和对象访问分别核实。模板中存在的额外权限均须单独批准。只同步实际已绑定的完整策略清单，不补空白、不伪造 `actions`。通过 `rexyn_cloud_grants_sync` 回写并复算缺口，再以云上实际操作的回读为准。禁止因通用拒绝或签名失败直接增权。
 - Browser Use 先核实站点、身份、目标、当前框架和控件。一次合并同屏读取，单次定位最多 10 秒。只在确认未发出输入、目标可见且已授权时，才允许交给桌面受控图形操作。遮挡、超时、页面变化、窗口失焦或不确定时停下。每次提交后独立只读回查。不可用的执行通道直接交还，禁止通过桌面之外的程序重放。
 
 ## 逐步采购（没有受管交付任务时）

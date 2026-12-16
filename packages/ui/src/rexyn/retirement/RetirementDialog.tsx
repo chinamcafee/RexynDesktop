@@ -148,7 +148,7 @@ type Props = {
 };
 export function RetirementDialog({ project, close, remove, finish }: Props) {
   const t = useRetirementText();
-  const { busy, failure, plan, run } = useRetirement(project);
+  const { busy, failure, plan, run, retry, notice } = useRetirement(project);
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
   const [checked, setChecked] = useState(false);
@@ -284,6 +284,11 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
             </div>
           ) : (
             <>
+              {notice && !challenge ? (
+                <div role="status" className="break-words rounded-lg bg-surface p-2 text-warning">
+                  {notice}
+                </div>
+              ) : null}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <span
@@ -511,7 +516,7 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
                 </Button>
               )}
               {failed && (
-                <Button disabled={active} onClick={() => void run({ type: "load" })}>
+                <Button disabled={active} onClick={() => void retry()}>
                   <RefreshCw aria-hidden />
                   {t("refresh")}
                 </Button>
@@ -536,7 +541,7 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
                 <Button
                   variant={canPause ? "outline" : "default"}
                   disabled={active}
-                  onClick={() => void run({ type: "plan", mode: plan.mode })}
+                  onClick={() => void run({ type: "load", recheck: plan })}
                 >
                   {t("refresh")}
                 </Button>

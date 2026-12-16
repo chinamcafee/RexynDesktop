@@ -286,6 +286,7 @@ window.addEventListener("DOMContentLoaded", updateRendererProcessTitle, {
  */
 /** 与 main/rexynConsoleExecutor.ts 的 RexynConsoleOpenPayload 保持同形（preload 与 main 分开打包，不能直接 import）。 */
 interface RexynConsoleOpenPayload {
+  tab_id?: string;
   session_id?: string;
   expires_at?: string;
   task_id: string;
@@ -686,6 +687,7 @@ contextBridge.exposeInMainWorld("zcode", {
       remoteSessionId: string | undefined;
       sessionId: string;
       tabId?: string;
+      tabOrigin?: "agent" | "user";
       browserId: string;
       browserGeneration: number;
     }) => void,
@@ -698,6 +700,7 @@ contextBridge.exposeInMainWorld("zcode", {
         remoteSessionId: string | undefined;
         sessionId: string;
         tabId?: string;
+        tabOrigin?: "agent" | "user";
         browserId: string;
         browserGeneration: number;
       },

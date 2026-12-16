@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { bridge, errorText } from "../bridge.js";
+import { bridge, BridgeRequestError, errorText } from "../bridge.js";
 import type { DeploymentProject } from "../useDeploymentProjects.js";
 
 export function useRetirementText() {
@@ -67,7 +67,7 @@ const base = "/api/v2/access/workspace/";
 const endpoint = base + "retirements";
 type RequestKind = "load" | "planning" | "saving";
 type Command =
-  | { type: "load"; poll?: boolean }
+  | { type: "load"; poll?: boolean; recheck?: RetirementPlan }
   | { type: "plan"; mode: RetirementMode; batch?: boolean }
   | {
       type: "decide";
@@ -139,6 +139,31 @@ function validPlan(row: RetirementPlan, scope: Scope) {
   );
 }
 
+// “重新核对”原本只 GET 已失效的草稿，每次都会拿回同一摘要。
+// 只有明确未签成的预览可以重算，未知响应和已受理任务只读回执。
+const previewConflicts = new Set([
+  "retirement_changed",
+  "retirement_source_changed",
+  "retirement_inventory_changed",
+  "retirement_expired",
+  "retirement_access_changed",
+  "retirement_cloud_changed",
+  "retirement_ledger_changed",
+  "retirement_decision_changed",
+  "retirement_blocked",
+]);
+function unchanged(a: RetirementPlan, b: RetirementPlan) {
+  return a.id === b.id && a.version === b.version && a.digest === b.digest;
+}
+function refreshPreview(scope: Scope, p: RetirementPlan) {
+  return bridge<RetirementPlan>(endpoint, "POST", {
+    ...scope,
+    mode: p.mode,
+    ...(p.batch ? { batch: true } : {}),
+    recheck: { id: p.id, digest: p.digest, version: p.version },
+  });
+}
+
 // 旧侧栏只能重试删除。新入口先从同一部署来源读回范围，审批与续办只引用
 // Bridge 已保存的清单。轮询不会创建计划，响应丢失时只能重新读取。
 export function useRetirement(project: DeploymentProject) {
@@ -147,6 +172,8 @@ export function useRetirement(project: DeploymentProject) {
   const [plan, setPlan] = useState<RetirementPlan>();
   const [busy, setBusy] = useState<RequestKind>();
   const [failure, setFailure] = useState("");
+  const [notice, setNotice] = useState("");
+  const stale = useRef<RetirementPlan | undefined>(undefined);
   const sequence = useRef<symbol | undefined>(undefined);
   const waiting = useRef(false);
   const origin = useRef<Scope | undefined>(undefined);
@@ -160,6 +187,7 @@ export function useRetirement(project: DeploymentProject) {
       if (!poll)
         setBusy(command.type === "load" ? "load" : command.type === "plan" ? "planning" : "saving");
       setFailure("");
+      setNotice("");
       try {
         if (!origin.current || (command.type === "load" && !poll)) {
           const result = await bridge<{ deployments?: Workspace[] }>(base + "deployments");
@@ -185,10 +213,21 @@ export function useRetirement(project: DeploymentProject) {
         }
         const scope = origin.current;
         let result: RetirementPlan | { state: "idle" };
+        const read = () =>
+          bridge<RetirementPlan | { state: "idle" }>(endpoint + "?" + new URLSearchParams(scope));
+        let recovered = false;
         if (command.type === "load") {
-          result = await bridge<RetirementPlan | { state: "idle" }>(
-            endpoint + "?" + new URLSearchParams(scope),
-          );
+          const previous = command.recheck;
+          if (previous && previous.state === "review" && validPlan(previous, scope)) {
+            result = await refreshPreview(scope, previous);
+            if (seq !== sequence.current) return;
+            if (
+              validPlan(result, scope) &&
+              result.state === "review" &&
+              !unchanged(result, previous)
+            )
+              setNotice(t("replanned"));
+          } else result = await read();
         } else if (command.type === "plan") {
           result = await bridge<RetirementPlan>(endpoint, "POST", {
             ...scope,
@@ -204,16 +243,43 @@ export function useRetirement(project: DeploymentProject) {
             (command.action !== "reject" && p.cloudWrite && !command.acknowledged)
           )
             throw new Error(t("invalid"));
-          result = await bridge<RetirementPlan>(endpoint + "/decide", "POST", {
-            ...scope,
-            id: p.id,
-            digest: p.digest,
-            version: p.version,
-            action: command.action,
-            confirm: true,
-            confirmName: name,
-            destroy: p.cloudWrite,
-          });
+          try {
+            result = await bridge<RetirementPlan>(endpoint + "/decide", "POST", {
+              ...scope,
+              id: p.id,
+              digest: p.digest,
+              version: p.version,
+              action: command.action,
+              confirm: true,
+              confirmName: name,
+              destroy: p.cloudWrite,
+            });
+          } catch (error) {
+            if (seq !== sequence.current) return;
+            const conflict = error instanceof BridgeRequestError && error.status === 409;
+            const refresh =
+              command.action === "approve" &&
+              p.state === "review" &&
+              conflict &&
+              previewConflicts.has(error.code);
+            if (refresh) stale.current = p;
+            // 重核只替换未消费的原清单。回执可能丢失时先确认原签名有没有生效，不再提交决定。
+            if (
+              !refresh &&
+              error instanceof BridgeRequestError &&
+              error.status > 0 &&
+              error.status < 500 &&
+              error.status !== 409
+            )
+              throw error;
+            result = await (refresh ? refreshPreview(scope, p) : read());
+            if (seq !== sequence.current) return;
+            if (result.state === "idle" || !validPlan(result, scope) || unchanged(result, p))
+              throw error;
+            recovered = true;
+            if (result.state === "review")
+              setNotice(t("replanned") + (refresh ? " · " + errorText(error) : ""));
+          }
         }
         if (seq !== sequence.current) return;
         if (result?.state === "idle" && command.type === "load" && !poll) {
@@ -223,13 +289,15 @@ export function useRetirement(project: DeploymentProject) {
         if (
           result?.state === "idle" ||
           !validPlan(result, scope) ||
-          (command.type === "decide" &&
+          (!recovered &&
+            command.type === "decide" &&
             (command.action === "pause"
               ? result.state !== "review" || result.mode !== command.plan.mode
               : result.id !== command.plan.id || result.digest !== command.plan.digest))
         ) {
           throw new Error(t("invalid"));
         }
+        stale.current = undefined;
         setPlan(result.state === "rejected" ? undefined : result);
       } catch (error) {
         if (seq === sequence.current) {
@@ -247,6 +315,7 @@ export function useRetirement(project: DeploymentProject) {
   );
   useEffect(() => {
     origin.current = undefined;
+    stale.current = undefined;
     setPlan(undefined);
     void run({ type: "load" });
     return () => {
@@ -260,7 +329,8 @@ export function useRetirement(project: DeploymentProject) {
     const timer = window.setTimeout(() => void run({ type: "load", poll: true }), 1200);
     return () => window.clearTimeout(timer);
   }, [plan, run]);
-  return { plan, busy, failure, run };
+  const retry = useCallback(() => run({ type: "load", recheck: stale.current }), [run]);
+  return { plan, busy, failure, run, retry, notice };
 }
 
 export function retirementHelp(code: string) {

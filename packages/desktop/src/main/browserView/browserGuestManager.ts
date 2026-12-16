@@ -198,6 +198,8 @@ interface ManagedTab {
   mediaActive: boolean;
   /** 最近一次 renderer 上报的「属于当前对话」；未上报前不静音。 */
   currentTask?: boolean;
+  // 逻辑激活可早于 React 真正换页。只有渲染层驻留回报能证明标签已经显示。
+  rendererVisible?: boolean;
   cachedUrl: string;
   cachedTitle: string;
   cachedFaviconUrl: string | null;
@@ -451,9 +453,7 @@ function safeNumber(read: () => number | undefined): number | undefined {
 
 function resolveIabDownloadPath(item: GuestDownloadItem): string | null {
   if (process.env.REXYN_BROWSER_AUTO_SAVE_DOWNLOADS === "0") return null;
-  const root =
-    process.env.REXYN_HOME?.trim() ||
-    join(homedir(), ".RexynDesktop");
+  const root = process.env.REXYN_HOME?.trim() || join(homedir(), ".RexynDesktop");
   const directory = join(root, "downloads");
   try {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -461,7 +461,10 @@ function resolveIabDownloadPath(item: GuestDownloadItem): string | null {
     return null;
   }
   const suggested = safeStr(() => item.getFilename(), "") || `download-${Date.now()}`;
-  const leaf = basename(suggested).replace(/[\x00-\x1f]/g, "_").slice(0, 180) || `download-${Date.now()}`;
+  const leaf =
+    basename(suggested)
+      .replace(/[\x00-\x1f]/g, "_")
+      .slice(0, 180) || `download-${Date.now()}`;
   let target = join(directory, leaf);
   if (existsSync(target)) {
     const dot = leaf.lastIndexOf(".");
@@ -617,6 +620,7 @@ export class BrowserGuestManager {
       visible: boolean,
       owner: BrowserGuestExecutionContext,
       tabId?: string,
+      tabOrigin?: "agent" | "user",
     ) => void,
     private readonly onViewportChanged?: (
       viewport: BrowserViewportSize | null,
@@ -836,7 +840,10 @@ export class BrowserGuestManager {
     tab.cdpAttached = cdpAttached;
     tab.guestLifecycle = "attached";
     tab.guestTeardownFlight = undefined;
-    if (!isSameGuest) tab.guestGeneration += 1;
+    if (!isSameGuest) {
+      tab.guestGeneration += 1;
+      tab.rendererVisible = undefined;
+    }
     tab.hasAttachedGuest = true;
     tab.attachFailure = undefined;
     tab.rebindRequested = false;
@@ -853,6 +860,7 @@ export class BrowserGuestManager {
       this.restoreNaturalViewportAfterBackground(tab);
     } else if (options?.active === false) {
       tab.active = false;
+      tab.rendererVisible = false;
       this.residencyCoordinator.report(tab.tabId, {
         selected: false,
         visible: false,
@@ -889,7 +897,7 @@ export class BrowserGuestManager {
       // 被选中。把 inactive guest 也回放为 visible=true 会让 renderer 在用户切换后
       // 又激活旧 tab；关闭后迟到的同类事件还会复活 tab shell。只有非 inactive attach 才能
       // 沿用 scope 可见性，显式选中仍由 selectTab/browserVisibilitySet 通知。
-      this.onVisibilityChanged?.(true, tab.owner, tab.tabId);
+      this.onVisibilityChanged?.(true, tab.owner, tab.tabId, tab.origin);
     }
     if (shouldRestoreAfterRebind) {
       // guest-destroyed 只重放 Ready 时，新 guest 的初始 URL 是 about:blank；若直接
@@ -960,8 +968,13 @@ export class BrowserGuestManager {
     const tab = this.tabs.get(owner.tabId);
     return (
       !!tab &&
+      // 初挂载时还有浏览器初始化命令。等它们完成再领取，不能把它误报成用户在接管。
+      !tab.pendingCdpCommands &&
+      !tab.viewportMutation &&
+      !tab.guestTeardownFlight &&
       tab.active &&
       tab.currentTask !== false &&
+      tab.rendererVisible !== false &&
       tab.lifecycle === "active" &&
       tab.guestLifecycle === "attached"
     );
@@ -1000,6 +1013,7 @@ export class BrowserGuestManager {
       this.tabs.get(tab.tabId) === tab &&
       tab.active &&
       tab.currentTask !== false &&
+      tab.rendererVisible !== false &&
       tab.guest === guest &&
       tab.guestLifecycle === "attached" &&
       tab.lifecycle === "active" &&
@@ -1059,6 +1073,7 @@ export class BrowserGuestManager {
     if (payload.faviconUrl !== undefined) tab.cachedFaviconUrl = payload.faviconUrl;
     tab.loading = payload.loading;
     tab.currentTask = payload.currentTask;
+    tab.rendererVisible = payload.selected && payload.visible && payload.currentTask;
     this.applyGuestAudioMuted(tab);
     this.residencyCoordinator.report(tab.tabId, {
       selected: payload.selected,
@@ -1422,7 +1437,7 @@ export class BrowserGuestManager {
       this.visibilityByScope.set(key, command.visible);
       const active = this.activeTabByScope.get(key);
       const selected = active ? this.tabs.get(active) : this.ownedTabs(context).at(-1);
-      this.onVisibilityChanged?.(command.visible, context, selected?.tabId);
+      this.onVisibilityChanged?.(command.visible, context, selected?.tabId, selected?.origin);
       return this.withMeta({ ok: true, elapsedMs: Date.now() - startedAt }, context, selected);
     }
 
@@ -1808,6 +1823,25 @@ export class BrowserGuestManager {
             message: "browser guest destroyed",
           },
           elapsedMs: Date.now() - startedAt,
+        },
+        context,
+        tab,
+      );
+    }
+    // 模型可跨调用复用同一个 Tab。此时用户可能已在看另一个标签，
+    // 即使上次 claim 成功也不能向未显示的网页派发本次操作。
+    if (
+      !(await this.followForegroundTab(tab, guest, context, command, running.controller.signal))
+    ) {
+      return this.withMeta(
+        {
+          ok: false,
+          elapsedMs: Date.now() - startedAt,
+          error: {
+            code: "backend_unavailable",
+            message: "The target browser tab is no longer visible in this session.",
+            sideEffect: "none",
+          },
         },
         context,
         tab,
@@ -3056,6 +3090,50 @@ export class BrowserGuestManager {
     return tab;
   }
 
+  private async followForegroundTab(
+    tab: ManagedTab,
+    guest: GuestWebContents,
+    context: InternalExecutionContext,
+    command: BrowserCommand,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (
+      !this.onVisibilityChanged ||
+      tab.claimable ||
+      tab.lifecycle !== "active" ||
+      context.remoteSessionId ||
+      context.clientMode !== "desktop-continuous" ||
+      tab.currentTask !== true ||
+      this.visibilityByScope.get(scopeKey(tab.owner)) === false ||
+      command.method === "getState" ||
+      command.method === "screenshot" ||
+      (command.method === "playwright" && command.action.name === "waitForEvent")
+    )
+      return true;
+    if (tab.active && tab.rendererVisible) return true;
+    const generation = tab.guestGeneration;
+    const current = () =>
+      this.tabs.get(tab.tabId) === tab &&
+      tab.guest === guest &&
+      tab.guestGeneration === generation &&
+      tab.guestLifecycle === "attached" &&
+      tab.currentTask === true &&
+      tab.lifecycle === "active" &&
+      sameScope(tab.owner, context) &&
+      this.visibilityByScope.get(scopeKey(tab.owner)) !== false &&
+      !safeBool(() => guest.isDestroyed(), true);
+    if (!current() || signal.aborted) return false;
+    // 只发送一次选择通知，不根据网址、索引或标题猜测操作对象。旧页面的
+    // active=true 不作为切换回执；等待期间换会话、关闭、换代或取消都不发送输入。
+    this.onVisibilityChanged(true, tab.owner, tab.tabId, tab.origin);
+    const result = await waitForCondition(
+      () => !current() || !!(tab.rendererVisible && tab.active),
+      2200,
+      signal,
+    );
+    return result === "matched" && current() && tab.active && tab.rendererVisible === true;
+  }
+
   private selectTab(tab: ManagedTab, notifyRenderer: boolean): void {
     const key = scopeKey(tab.owner);
     // 同一 browser scope 最多只能有一个 active tab；旧 attach 路径只把新 tab 设为 active，
@@ -3070,7 +3148,7 @@ export class BrowserGuestManager {
     this.activeTabByScope.set(key, tab.tabId);
     if (!notifyRenderer) return;
     this.visibilityByScope.set(key, true);
-    this.onVisibilityChanged?.(true, tab.owner, tab.tabId);
+    this.onVisibilityChanged?.(true, tab.owner, tab.tabId, tab.origin);
     // activateTab / claim 都以 selectTab(tab, true) 收口；attach 路径走 notifyRenderer=false
     // 且已自行调用恢复，不会重复。
     this.maybeRestoreBackgroundViewport(tab);

@@ -30,12 +30,28 @@ export const camDOM = String.raw`(arg=>{
  const txt=(document.body?.innerText||"").slice(0,200000);
  if(query('input[type=password], input[autocomplete=one-time-code], iframe[src*="captcha"],[data-mfa-challenge]').length||/请扫码登录|登录验证|请输入验证码|完成安全验证|二次身份验证|微信扫码验证/.test(txt))return stop("login_required");
  if(!txt.trim()||query('[aria-busy=true],.app-cam-loading,.tea-loading').length)return {};
- const owner=query('header,header *,nav [aria-label],[role=banner],[role=banner] *,[data-account-id],.topnav-user,.tc-user-info,.app-cam-account,[class*=account-info],[class*=user-info]');
- const ids=owner.flatMap(e=>[e.dataset.accountId,...(text(e).match(/(?:^|\D)\d{5,32}(?!\d)/g)||[]).map(x=>x.trim().replace(/^\D/,""))]).filter(Boolean);
+ // 总览上的 APPID、余额和其他长数字不能作为 UIN。只接受明确的账号标记或精确角色标识。
+ const owner=query('header,[role=banner],[data-account-id],[data-uin],.topnav-user,.tc-user-info,.app-cam-account,[class*=account-info],[class*=user-info],[role=menu]');
+ const ids=new Set();
+ for(const e of owner){
+   const s=text(e);
+   for(const id of [e.dataset.accountId,e.dataset.uin,/^\d{5,32}$/.test(s)?s:null])if(id)ids.add(id);
+   for(const m of s.matchAll(/(?:\bUIN\b|主账号\s*ID|主账号\s*UIN|账号\s*UIN)\s*[:：]?\s*(\d{5,32})(?!\d)/gi))ids.add(m[1]);
+ }
  const arn="qcs::cam::uin/"+account+":roleName/"+role;
- const arnMatches=(txt.match(/qcs::cam::uin\/\d+:roleName\/[a-zA-Z0-9_.@+=,-]+/g)||[]);
- if(ids.length&&!ids.includes(account)||arnMatches.length&&!arnMatches.includes(arn))return stop("account_changed");
- if(!ids.includes(account)&&!arnMatches.includes(arn))return {};
+ const arnMatches=location.pathname==="/cam/role/detail"?(txt.match(/qcs::cam::uin\/\d+:roleName\/[a-zA-Z0-9_.@+=,-]+/g)||[]):[];
+ if(ids.size>1||ids.size&&!ids.has(account)||arnMatches.some(value=>value!==arn))return stop("account_changed");
+ if(!ids.has(account)&&!arnMatches.includes(arn)){
+   // 账号标记可在悬停菜单中出现。每个文档只试一次只读展开，不触发提交。
+   const menu=only(query('button[aria-label="账号信息"],button[aria-label="账户信息"],[data-role="account-menu"],.topnav-user,.tc-user-info')) ||
+     only(query('header p,[role=banner] p,.tc-topbar p,.tea-topnav p').filter(e=>text(e)==="主账号"&&!e.closest("a,button,form")));
+   if(menu&&goal(menu)&&!globalThis.__rexynAccountShown){
+     globalThis.__rexynAccountShown=true;
+     menu.dispatchEvent(new MouseEvent("mouseover",{bubbles:true}));
+     menu.dispatchEvent(new MouseEvent("mouseenter"));
+   }
+   return {waiting:"account_unverified"};
+ }
  const buttons="button,[role=button],a:not([href]),a[href^='javascript:']";
  const dlg=only(query('.app-cam-dialog,.tea-dialog,[role=dialog]').filter(d=>!d.parentElement.closest('.app-cam-dialog,.tea-dialog,[role=dialog]')));
  const tableRows=root=>query("tr,[role=row]",root).filter(e=>query("td,[role=cell]",e).length);
@@ -47,13 +63,27 @@ export const camDOM = String.raw`(arg=>{
    if(path.origin!==location.origin||!m||!text(a)||m[2]&&decodeURIComponent(m[2])!==text(a))return null;
    return {id:m[1],name:text(a)};
  }
- const pageCount=()=>{const counts=[...txt.matchAll(/共\s*(\d+)\s*(?:项|条|个)/g)];return counts.length===1?Number(counts[0][1]):undefined};
- const fullList=count=>!query('[aria-label="下一页"]:not([disabled]):not([aria-disabled=true]),.tea-pagination__next:not(.is-disabled):not([disabled]),.app-cam-pagination__next:not(.is-disabled):not([disabled])').length &&
-    (pageCount()===count||count===0&&/暂无数据|暂无关联|暂无记录|无搜索结果|未找到相关|未关联任何|没有相关/.test(txt));
+ const pageCount=(scope)=>{const counts=[...scope.matchAll(/共\s*(\d+)\s*(?:项|条|个)/g)];return counts.length===1?Number(counts[0][1]):undefined};
+ const paginated=()=>query('[aria-label="下一页"]:not([disabled]):not([aria-disabled=true]),.tea-pagination__next:not(.is-disabled):not([disabled]),.app-cam-pagination__next:not(.is-disabled):not([disabled])').length>0;
+ const fullList=(count,scope=txt)=>{
+   if(paginated())return false;
+   const total=pageCount(scope);
+   if(total!==undefined)return total===count;
+   return count===0&&!/共\s*\d+/.test(scope)&&/暂无数据|暂无关联|暂无记录|无搜索结果|未找到相关|未关联任何|没有相关/.test(scope);
+ };
  const rolePage=()=>location.pathname==="/cam/role/detail"&&new URL(location).searchParams.get("roleId")===roleId&&arnMatches.includes(arn);
- const editor=()=>only(query('textarea[aria-label*="Editor content"],textarea[aria-label="策略语法"],textarea[aria-label="策略内容"]'));
+ const monaco=()=>query(".monaco-editor");
+ const editor=()=>{
+   const all=monaco();
+   if(all.length===1)return only(Array.from(all[0].querySelectorAll('textarea.inputarea,textarea[aria-label*="Editor content"],textarea[aria-label*="编辑器"]')));
+   if(all.length)return null;
+   return only(query('textarea[aria-label*="Editor content"],textarea[aria-label="策略语法"],textarea[aria-label="策略内容"]'));
+ };
+ const needsModel=()=>monaco().length&&!arg.modelText;
  function json(){
-   for(const s of [editor()?.value,...query('.monaco-editor .view-lines, pre,code').map(text)]){
+   // Monaco 的可见行与 textarea 都可能只是片段，绝不把它们当成完整策略。
+   const texts=monaco().length?[arg.modelText]:[editor()?.value,...query('pre,code').map(text)];
+   for(const s of texts){
      if(!s||s.length>24000)continue;
      try{
        const v=JSON.parse(s.replaceAll("\u00a0"," "));
@@ -78,37 +108,58 @@ export const camDOM = String.raw`(arg=>{
    return ok(list);
  }
  if(op==="search"){
-   const input=only(query('input[placeholder*="搜索策略名"]',expected==="dialog"?dlg||document.createElement("div"):document));
+   const input=only(query('input[placeholder*="搜索策略名"],input[type=search][aria-label*="策略名"]',expected==="dialog"?dlg||document.createElement("div"):document));
    if(!input)return {};
    return fill(input,name)?ok(true):stop("navigation_changed");
  }
  if(op==="policy"){
-   const input=only(query('input[placeholder*="搜索策略名"]'));
-   if(!input||input.value!==name)return {};
+   const input=only(query('input[placeholder*="搜索策略名"],input[type=search][aria-label*="策略名"]'));
+   if(!input||!(input.value===name||input.value===""&&exact(document,".tea-tag,[role=option][aria-selected=true]",name)))return {};
    const links=policyLinks(document), found=links.filter(a=>text(a)===name);
    if(!links.length&&fullList(0))return ok(null);
    const a=only(found),v=a&&item(a);
    if(!v||!fullList(links.length)||policyId&&v.id!==policyId)return {};
    return ok({...v,path:new URL(a.href).pathname});
  }
+ // 只有无文字的受控详情页签能走图形通道，且不能在弹窗、表单或遮挡后点击。
+ function graphic(label){
+   const el=only(query('button[type="button"][role=radio],button[type="button"][role=tab]').filter(e=>!text(e)&&e.getAttribute("aria-label")===label));
+   if(!el)return {};
+   if(!location.pathname.startsWith("/cam/policy/detail/"+policyId+"&")&&location.pathname!=="/cam/policy/detail/"+policyId || !txt.includes(name) || dlg || el.closest("form,a,[role=dialog]") || el.form || !goal(el))return stop("navigation_changed");
+   const box=el.getBoundingClientRect();
+   if(box.width>240||box.height>90||box.width<8||box.height<8)return stop("navigation_changed");
+   return {point:{x:Math.round(box.x+box.width/2),y:Math.round(box.y+box.height/2)}};
+ }
  if(op==="syntax"){
-   if(json())return ok(true);
+   if(json()||monaco().length===1)return ok(true);
    const option=only(query('label,[role=radio],.app-cam-radio').filter(e=>/^(?:\{\s*\}\s*)?JSON$/i.test(text(e))));
-   return option?click(option):{};
+   if(!option)return graphic("JSON");
+   return arg.probeOnly?{}:click(option);
  }
  if(op==="doc"){
+   if(needsModel())return {model:true};
    const match=txt.match(/版本\s*(\d+)\s*[（(]\s*当前\s*[）)]/);
    const raw=json();
    return match&&raw&&txt.includes(name)?ok({version:match[1],raw}):{};
  }
  if(op==="usage"){
    let el=exact(document,"[role=tab],a,button,li","策略用法")||exact(document,"span","策略用法");
-   return el?click(el):{};
+   if(!el)return graphic("策略用法");
+   return arg.probeOnly?{}:click(el);
  }
  if(op==="relations"){
    if(!txt.includes(name)||!txt.includes("策略用法"))return {};
-   const rows=tableRows(document).filter(r=>!r.closest('[hidden]')&&!/暂无数据|暂无关联|无搜索结果|未关联任何|没有相关/.test(text(r)));
-   if(!fullList(rows.length))return {};
+   // 详情页可能同时显示策略摘要、版本历史和用法。只接受唯一用法区的记录。
+   const headings=query('h1,h2,h3,h4,h5,h6,[role=heading]').filter(e=>text(e)==="作为权限策略使用");
+   if(headings.length>1)return stop("inventory_incomplete");
+   const marker=headings[0], label="作为权限策略使用";
+   if(!marker&&txt.includes(label))return {};
+   const scope=marker?txt.slice(txt.indexOf(label)+label.length):txt;
+   const rows=tableRows(document).filter(r=>(!marker||marker.compareDocumentPosition(r)&Node.DOCUMENT_POSITION_FOLLOWING)&&!r.closest('[hidden]')&&!/^(?:暂无数据|暂无关联|无搜索结果|未关联任何|没有相关)$/.test(text(r)));
+   const empty=scope.includes("此策略尚未用作任何用户或用户组或角色的权限策略");
+   if(empty){
+      if(rows.length||paginated()||/共\s*[1-9]|已关联\s*[1-9]|关联的用户组|已作为权限边界/.test(scope))return stop("inventory_incomplete");
+   }else if(!fullList(rows.length,scope))return {};
    for(const row of rows){
       const a=only(query('a[href*="/cam/role/detail"]',row));
       if(!a||text(a)!==role||new URL(a.href).origin!==location.origin||new URL(a.href).searchParams.get("roleId")!==roleId)return stop("inventory_incomplete");
@@ -127,6 +178,7 @@ export const camDOM = String.raw`(arg=>{
    const e=editor();e.focus();return document.activeElement===e?ok(true):stop("editor_unverified");
  }
  if(op==="draftCheck"||op==="create"){
+   if(needsModel())return {model:true};
    const v=json(),input=only(query('input[placeholder*="请输入策略名"]'));
    if(input?.value!==name||!v||query(".squiggly-error,.squiggly-warning,[aria-invalid=true]").length)return {};
    if(op==="draftCheck")return ok(v);
@@ -162,3 +214,20 @@ export const camDOM = String.raw`(arg=>{
  }
  return stop("navigation_changed");
 })`;
+
+// 仅此固定、只读的表达式在编辑器所在页面读取唯一模型。调用端先后验证
+// 同一受管页面、版本和文档摘要，不允许传入页面脚本或通过剪贴板获取内容。
+export const readCamEditor = String.raw`(()=>{
+ if(window.top!==window||document.visibilityState!=="visible"||
+    location.origin!=="https://console.cloud.tencent.com"||
+    !(location.pathname==="/cam/policy/createV2"||location.pathname.startsWith("/cam/policy/detail/")))return null;
+ const editors=Array.from(document.querySelectorAll(".monaco-editor")).filter(e=>e.getClientRects().length&&e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.closest("[inert],[aria-hidden=true]"));
+ const service=window.monaco?.editor;
+ if(editors.length!==1||!service)return null;
+ const views=(service.getEditors?.()||[]).filter(e=>{const n=e.getDomNode?.();return n&&(n===editors[0]||n.contains(editors[0])||editors[0].contains(n))});
+ const models=views.length?views.map(view=>view.getModel?.()):service.getModels?.();
+ if(!Array.isArray(models)||models.length!==1||!models[0]||models[0].isDisposed?.())return null;
+ const text=models[0].getValue?.();
+ if(typeof text!=="string"||!text||text.length>24000)return null;
+ try{const v=JSON.parse(text);return v?.version==="2.0"&&Array.isArray(v.statement)?text:null}catch{return null}
+})()`;

@@ -37,9 +37,9 @@ export const REXYN_CONVERSATION_RULES = `【对话约定】
 - 回退前独立确认范围和影响，核对云上撤销结果后只用 rexyn_cloud_rollback 清理原身份。保留未决记录，禁止直接改文件或删除厂商的整套凭据。
 - 云侧异步操作未确认时保留原记录，先核对实际状态，避免重复提交。
 - MFA 二维码：先确认弹窗在页面可见，再让我在右侧浏览器面板扫码，不要复制到会话。本人验证没有明确通过时，拒绝、取消、未作答或超时都必须停止该动作，保留当前任务等待处理。不得通过换账号、临时增权、改走 API 等路径代替本人确认。
-- 操作被拒绝时先核对云厂商、身份、凭据、地域、参数、能力和已有副作用。确认缺少权限后，在原会话用 rexyn_cloud_grant 提交最小范围建议，经批准后由控制台补齐，再调 rexyn_cloud_grants_sync 回写。
-- 先权限、后调研：这条链路只依赖工具返回。缺云权限时第一件事是把控制台打开给我，不要先读仓库、列目录、翻历史会话或核对工具清单；这些前置工作在我登录之前一律不做。
-- 需要本人登录时调用 rexyn_cloud_attach_console，一次只打开原控制台。页面就绪仍需核实主体。等待本人在可信窗口完成验证后调用 rexyn_cloud_task_advance 请求复核。受管控件由桌面独占时只用 rexyn_delivery_status 等待交还。
+- 操作被拒绝先核对原身份、地域、参数、动作与已发生的副作用。出现 authority 时由桌面在原会话驱动受管页面，登录后自动核验，已签署范围内的限定创建缺权自动补齐并续办。只用 rexyn_delivery_status 等待，同时传原交付 id、version 和非零的 authority_version。禁止另开总览、并行浏览、反复查身份总缺口或发聊天确认题。
+- 本人登录与高风险审批由桌面提示一次。未确认不得更换身份、重放写入或放大范围。退役优先，不恢复原交付。
+- 独立接管才用 rexyn_cloud_attach_console，且只用它返回的独立任务编号调用 rexyn_cloud_task_advance。独立补权才用 rexyn_cloud_grant 提交建议、rexyn_cloud_grants_sync 同步已验证的实际权限。
 - **一次只对一朵云**：本次要接管哪朵云以提示词里的 vendor_id 为准（没有就问我），标题、控制台域名、策略名、角色叫法都必须跟着这一朵走。不要把其它云的控制台域名、策略名或产品名当成本次的例子——那是串云，会直接做错对象。
 - 登录后由你接管浏览器：授权确认后，立刻加载并使用 $control-browser（Browser Use）接管右侧同一个标签页，继续完成后续的点击、填写、读取；不要让我自己去控制台点菜单。只有 MFA、短信/邮箱验证码、主账号密码、扫码登录这类必须由人完成的环节，才用 AskUserQuestion 请我完成这一步，我完成后你继续。密钥只用于 rexyn_cloud_save_key，禁止在对话、思考摘要、总结或文件里回显 SecretKey。
 - 本人验证须由我在原页面完成，登录和发码、填写、提交都不交由会话执行。禁止将验证码、二维码、Cookie 或密钥发到对话。
@@ -159,5 +159,5 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 1. 先用 rexyn_workspace_list 核对原项目和环境，再用 rexyn_delivery_preflight 核对默认镜像、清单和历史状态。旧项目传工作台项目与环境两个编号，follow_job 继续原任务，review_original 先查 latest.id 并按未完成步骤续跑，review_orphan、verify_machine 或 reconcile_order 时保留现场并先对账，不重购、不手改项目库。用 rexyn_cloud_vendors 核对云厂商。只合并询问缺失的项目名、环境和云。用 rexyn_cloud_identities 核对该云现有身份。identity_required 时先核对环境与绑定，仅确有需要且经授权时用 rexyn_console_takeover 接管并验证。身份清单读取失败先恢复读取。新建项目调用 ${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 中的 RexynProjectCreate 一次。新购必须传 collect_compute=true，等待原桌面需求卡。无需重复发起预算或 SSH 的聊天问答。
 2. 参考 ${REXYN_COMPUTE_PROVISION_MARKDOWN} 的受管交付分支。计费方式、按量的元/小时上限或包年包月时长与元/月上限、云身份、地域、可用区和 SSH 登录方式由需求卡一次采集。仅有合格公钥才提供本机已有密钥，取消或过期不继续。已建空项目用 rexyn_delivery_intake 获取同一需求卡，等待原 id，复用已有机器或安装不新购。
 3. 用工作台 projectId、environmentId 作为 project_id、environment_id，工作台 deploymentId 仅作为 source_deployment_id。新购只传需求回执 requirements_id，不传 compute、identity_id、region 等覆盖值。一次调用 rexyn_delivery_start，application=kkrepo、mode=all。未指定存储时采用同地域专用私有桶、最小控制和运行权限。由 Bridge 在范围确认和费用审批后执行。不要额外发起采购、建网、安装、裸 SSH 转发或手工发布。保持身份不变，不读取凭据文件。
-4. 保留原任务的 delivery_id、版本和摘要，使用 rexyn_delivery_status 的 nextAction，受管授权在原会话核对角色、必要权限与期限。等待桌面处理，不调用外部命令。退役时只对账并以可签任务为准。需要复盘时用 rexyn_lifecycle_timing 核对本次耗时，区分本人等待和未归因时间。
+4. 保留原任务的 delivery_id、版本和摘要，使用 rexyn_delivery_status 的 nextAction，出现 authority 时同时传 authority_version 等待自动处理。登录回跳或受管补权无需聊天确认，不调用独立接管工具或外部命令。退役时只对账并以可签任务为准。需要复盘时用 rexyn_lifecycle_timing 核对本次耗时，区分本人等待和未归因时间。
 5. 完整交付必须收到 complete，并核对机器和安装编号、仓库数量、Docker / Helm / Raw 内容校验、发布回执、受管入口和服务级租约。汇报到期时间和工作台入口。缺任一证据时明确指出未完成阶段。`;

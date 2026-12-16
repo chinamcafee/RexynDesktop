@@ -1441,6 +1441,8 @@ export function openOrActivateBrowserSidePaneByUrl(
   current: WorkspaceSidePaneState | null,
   options: {
     initialUrl: string;
+    /** 受管操作按已验证的会话和标签定位，禁止同网址的其他页面接收任务。 */
+    managedTabId?: string;
     /** 新建时用的 tab id；缺席即现生成。命中已有 tab 时忽略。 */
     tabId?: string;
     ownerTaskId?: string | null;
@@ -1448,6 +1450,24 @@ export function openOrActivateBrowserSidePaneByUrl(
     remoteSessionId?: string | null;
   },
 ): WorkspaceSidePaneState {
+  if (options.managedTabId) {
+    const target = current?.tabs.find((t) => t.id === options.managedTabId);
+    if (current && target) {
+      if (
+        target.type !== "browser" ||
+        target.ownerTaskId !== options.ownerTaskId ||
+        target.workspaceKey !== options.workspaceKey ||
+        (target.remoteSessionId ?? "") !== (options.remoteSessionId ?? "")
+      )
+        return current;
+      return setActiveSidePaneTab(current, target.id) ?? current;
+    }
+    return openBrowserSidePane(current, {
+      ...options,
+      tabId: options.managedTabId,
+      activate: true,
+    });
+  }
   const existing = findBrowserSidePaneTabByUrl(current, options);
   if (existing) return activateSidePaneTab(current, existing);
   return activateBrowserSidePane(current, {
@@ -1566,24 +1586,36 @@ export function applyBrowserUseSidePaneVisibilityEvent(
     tabId: string;
     browserId?: string;
     browserGeneration?: number;
+    tabOrigin?: "user" | "agent";
   },
   activeScope: BrowserUseSidePaneScope,
 ): {
   state: WorkspaceSidePaneState | null;
   shouldReveal: boolean;
   didMatch: boolean;
+  shellId?: string;
 } {
-  const target = current?.tabs.find(
-    (tab): tab is BrowserUseSidePaneTab =>
+  // 经接管的普通标签仍然是 browser，原先只查 browser-use 会让总览一直占据前台。
+  const target = current?.tabs.find((tab) => {
+    if (tab.type !== "browser" && tab.type !== "browser-use") return false;
+    if (
+      tab.workspaceKey !== options.workspaceKey ||
+      (tab.remoteSessionId ?? "") !== (options.remoteSessionId ?? "")
+    )
+      return false;
+    if (options.tabOrigin === "user")
+      return (
+        tab.type === "browser" && tab.id === options.tabId && tab.ownerTaskId === options.sessionId
+      );
+    return (
       tab.type === "browser-use" &&
       tab.tabId === options.tabId &&
-      tab.workspaceKey === options.workspaceKey &&
-      (tab.remoteSessionId ?? "") === (options.remoteSessionId ?? "") &&
       tab.sessionId === options.sessionId &&
       (options.browserId === undefined || tab.browserId === options.browserId) &&
       (options.browserGeneration === undefined ||
-        tab.browserGeneration === options.browserGeneration),
-  );
+        tab.browserGeneration === options.browserGeneration)
+    );
+  });
   if (!target) {
     // 旧 visibility 路径复用了 ready 的 open helper。main 已关闭 tab 后，队列中
     // 迟到的 visible=true 会在 renderer 重建无 main authority 的僵尸 shell，之后点击关闭必然
@@ -1599,6 +1631,7 @@ export function applyBrowserUseSidePaneVisibilityEvent(
     state: shouldReveal ? setActiveSidePaneTab(current, target.id) : current,
     shouldReveal,
     didMatch: true,
+    shellId: target.id,
   };
 }
 

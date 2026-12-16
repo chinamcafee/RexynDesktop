@@ -93,7 +93,18 @@ app.whenReady().then(async()=>{
  });
  const background=process.env.REXYN_TEST_REVIEW_BACKGROUND==="1";
  const win=new BrowserWindow({width:560,height:340,show:!background,focusable:!background,title:"Rexyn • isolated guest",webPreferences:{webviewTag:true}});
- const mgr=new BrowserGuestManager();
+ let autoSelect=false;
+ const signals=[];
+ const viewed={windowId:win.id,workspaceKey:"test",sessionId:ticket.session,tabId:"tab",loading:false,currentTask:true};
+ const mgr=new BrowserGuestManager(undefined,undefined,undefined,undefined,(visible,owner,tabId,origin)=>{
+   signals.push({visible,owner,tabId,origin});
+   if(autoSelect && visible && tabId==="tab"){
+     setTimeout(async()=>{
+       await win.webContents.executeJavaScript("document.querySelector('webview').style.display='flex';document.getElementById('overview').style.display='none'");
+       await mgr.reportResidency({...viewed,selected:true,visible:true});
+     },75);
+   }
+ });
  const attached= new Promise(resolve=>win.webContents.once("did-attach-webview",(_event,w)=>resolve(w)));
  await win.loadURL("data:text/html,"+encodeURIComponent('<body style="margin:0"><webview style="width:100vw;height:100vh" src="'+ticket.start+'"></webview></body>'));
  const guest=await attached;
@@ -152,6 +163,35 @@ app.whenReady().then(async()=>{
   assert.equal(begins,name==="session"?0:1);
   assert.deepEqual(Object.keys(result).sort(),["browser","computer","result"]);
   console.log("review",name,result.result,"navigations",targets-before);
+ }
+ // A normal tab acquired by Browser Use must become visible again even if
+ // another same-origin overview was selected after the initial claim.
+ if(!background){
+  const owner={...mgr.getTabOwner("tab"),browserId:"legacy-iab",browserGeneration:0};
+  const issue=(id,method,extra={})=>mgr.execute({...owner,requestId:id},{method,tabId:"tab",...extra});
+  assert((await issue("claim","claimTab")).ok);
+  await win.webContents.executeJavaScript("document.body.insertAdjacentHTML('beforeend','<main id=overview>Overview</main>');document.querySelector('webview').style.display='none'");
+  await mgr.reportResidency({...viewed,selected:false,visible:false});
+  signals.length=0;
+  await issue("query","getState");
+  assert.equal(signals.length,0);
+  autoSelect=true;
+  const checked=await issue("action","evaluate",{expression:"document.visibilityState"});
+  assert.equal(signals.length,1,"foreground request must select actual guest");
+  assert.equal(signals[0].origin,"user");
+  assert.equal(signals[0].tabId,"tab");
+  assert(checked.ok && checked.value==="visible",JSON.stringify(checked));
+  autoSelect=false;
+  await mgr.reportResidency({...viewed,selected:false,visible:false});
+  const blocked=await issue("no-ack","evaluate",{expression:"window.neverSent=1"});
+  assert.equal(blocked.error?.sideEffect,"none");
+  assert(!await guest.executeJavaScript("window.neverSent"));
+  signals.length=0;
+  await mgr.reportResidency({...viewed,currentTask:false,selected:false,visible:false});
+  await issue("background","evaluate",{expression:"document.title"});
+  assert.equal(signals.length,0,"other conversation must not be revealed");
+  await mgr.reportResidency({...viewed,selected:true,visible:true});
+  console.log("follow: current human tab, visibility barrier, no-input on lost acknowledgement, background isolation");
  }
  // Real loopback fetch + signature bytes, while using a disposable local Bridge fixture.
  scenario="plain";

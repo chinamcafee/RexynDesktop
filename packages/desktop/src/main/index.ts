@@ -539,11 +539,12 @@ const browserGuestManager = new BrowserGuestManager(
       });
     }
   },
-  (visible, owner, tabId) => {
+  (visible, owner, tabId, tabOrigin) => {
     const win = BrowserWindow.fromId(owner.windowId);
     if (win && !win.isDestroyed()) {
       win.webContents.send(PlatformChannels.BrowserViewVisibility, {
         visible,
+        tabOrigin,
         workspaceKey: owner.workspaceKey,
         remoteSessionId: owner.remoteSessionId,
         sessionId: owner.sessionId,

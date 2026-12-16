@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { ShieldCheck, Loader2, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Checkbox } from "@/components/ui/checkbox.js";
@@ -13,6 +13,8 @@ interface Grant {
   digest: string;
   state: string;
   approved: boolean;
+  delegated?: boolean;
+  automatic?: boolean;
   account: string;
   role: string;
   session: string;
@@ -53,9 +55,35 @@ interface Props {
 }
 export function useAuthorityText() {
   const { intl } = useZCodeIntl();
-  return (id: string, params?: Record<string, number | string>) =>
-    intl.formatMessage({ id: "rexyn.authority." + id }, params);
+  return useCallback(
+    (id: string, params?: Record<string, number | string>) =>
+      intl.formatMessage({ id: "rexyn.authority." + id }, params),
+    [intl],
+  );
 }
+
+const issues: Record<string, string> = {
+  account_changed: "wrong",
+  principal_changed: "wrong",
+  account_unverified: "unknown",
+  panel_unavailable: "window",
+  window_inactive: "window",
+  control_held: "held",
+  navigation_changed: "nav",
+  baseline_changed: "baseline",
+  local_conflict: "baseline",
+  inventory_incomplete: "inventory",
+  inventory_conflict: "inventory",
+  editor_unverified: "editor",
+  permission_ineffective: "ineffective",
+  renew_failed: "renew",
+  scope_changed: "scope",
+  expired: "scope",
+  name_conflict: "conflict",
+  policy_changed: "conflict",
+  binding_changed: "conflict",
+  shared_binding: "conflict",
+};
 
 export function AuthorityPanel(props: Props) {
   const { origin: o, trigger } = props;
@@ -102,6 +130,12 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
         const row = list.items.find((x) => x.state !== "closed" && x.state !== "cancelled");
         if (
           row &&
+          (row.job !== job || row.trigger !== trigger) &&
+          !(trigger === "retirement" && row.closing)
+        )
+          throw new Error(t("invalid"));
+        if (
+          row &&
           (!row.id ||
             !row.session ||
             !Array.isArray(row.rights) ||
@@ -124,13 +158,13 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
       live = false;
       clearTimeout(timer);
     };
-  }, [query, revision]);
+  }, [query, revision, job, trigger, t]);
   useEffect(() => {
     ack(false);
     accept(false);
     confirmRevoke(false);
   }, [grant?.version, grant?.digest]);
-  const hasGrant=Boolean(grant);
+  const hasGrant = Boolean(grant);
   useEffect(() => {
     if (!hasGrant) return;
     const timer = setInterval(() => tick(Date.now()), 1000);
@@ -221,7 +255,7 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
         <span className="font-medium">{status}</span>
         {grant?.step ? (
           <span className="ml-auto font-mono text-ui-caption text-foreground-subtle">
-            {grant.step}
+            {t("step." + grant.step)}
           </span>
         ) : null}
       </div>
@@ -283,7 +317,16 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
               {t("changed")}
             </p>
           ) : null}
-          {grant.issue ? <p className="break-all text-warning">{grant.issue}</p> : null}
+          {grant.delegated ? (
+            <p className="text-foreground-subtle">
+              {t("delegated")} · {t("autoScope")}
+            </p>
+          ) : null}
+          {grant.issue && grant.issue !== "login_required" && !grant.pending ? (
+            <p className="break-all text-warning">
+              {t("issue." + (issues[grant.issue] ?? "other"))}
+            </p>
+          ) : null}
           {grant.pending && grant.state === "attention" ? (
             <p role="alert">{t("deferred")}</p>
           ) : null}
@@ -340,7 +383,10 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
                 {t("job")}
               </Button>
             ) : null}
-            {!waiting && (!review || expired) ? (
+            {!waiting &&
+            grant.issue !== "login_required" &&
+            grant.issue !== "permission_ineffective" &&
+            (!review || expired) ? (
               <Button
                 disabled={busy}
                 variant="outline"

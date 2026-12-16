@@ -18,6 +18,7 @@ type Scope = { projectId: string; environmentId: string };
 type Intent = Scope & {
   sourceDeploymentId: string;
   requirementsId?: string;
+  recovery?: { driver: string; minutes: number; steps?: string[]; actions: string[] };
   application: string;
   projectName: string;
   stageName: string;
@@ -84,6 +85,16 @@ export interface DeliveryProof {
 export interface Delivery {
   egressEligible?: boolean;
   managedAuthority?: boolean;
+  recoverySession?: string;
+  authority?: {
+    id?: string;
+    version?: number;
+    state: string;
+    step?: string;
+    automatic?: boolean;
+    closing?: boolean;
+    issue?: string;
+  };
   consolePanel?: { session: string; url: string; state: string };
   proof?: DeliveryProof;
   canRequestConsole?: boolean;
@@ -282,6 +293,10 @@ function useDeliveryList(query: string | undefined) {
     refresh: () => setRefresh((id) => id + 1),
   };
 }
+function choiceKey(item: Delivery) {
+  const { job, authority } = item;
+  return [job.id, job.version, authority?.id, authority?.version].join("-");
+}
 export function useDeliveryApprovals(sessionId?: string) {
   const active = useDeliverySelection((s) => s.active);
   const { rows, error, loading } = useDeliveryList(
@@ -292,19 +307,33 @@ export function useDeliveryApprovals(sessionId?: string) {
         : "?active=1",
   );
   const [deferred, setDeferred] = useState<string[]>([]);
-  const selection = rows.find(({ job }) =>
+  // 只有原本机会话展示受管过程，只有明确进入审核的版本才打断用户。
+  const recovery = sessionId
+    ? rows.find(
+        (row) =>
+          row.recoverySession === sessionId &&
+          row.job.state === "blocked" &&
+          !!row.authority &&
+          row.authority.state !== "stopped",
+      )
+    : undefined;
+  const selection = rows.find((row) =>
     active
-      ? job.id === active && ["review", "blocked", "failed"].includes(job.state)
-      : job.state === "review" && !deferred.includes(job.id + "-" + job.version),
+      ? row.job.id === active && ["review", "blocked", "failed"].includes(row.job.state)
+      : (row.job.state === "review" ||
+          (row === recovery && row.authority?.state === "review" && !row.authority.automatic)) &&
+        !deferred.includes(choiceKey(row)),
   );
   useEffect(() => {
     if (active && !selection && !loading && !error) focusDelivery("");
   }, [active, selection, loading, error]);
   return {
     selection,
+    recovery,
     panel: sessionId
       ? rows.find(
           (item) =>
+            !item.authority &&
             item.consolePanel?.session === sessionId &&
             item.job.state === "blocked" &&
             !pendingReconciliation(item),
@@ -312,8 +341,7 @@ export function useDeliveryApprovals(sessionId?: string) {
       : undefined,
     error: active ? error : undefined,
     dismiss: () => {
-      if (selection)
-        setDeferred((ids) => [...ids.slice(-48), selection.job.id + "-" + selection.job.version]);
+      if (selection) setDeferred((ids) => [...ids.slice(-48), choiceKey(selection)]);
       focusDelivery("");
     },
   };
@@ -370,7 +398,11 @@ export function useDeliveryAction() {
       ),
     request: (scope: Scope, mode: Phase) =>
       submit("", { ...scope, mode, application: "kkrepo" }, true),
-    decide: (job: Delivery["job"], action: "approve" | "reject" | "pause") =>
+    decide: (
+      job: Delivery["job"],
+      action: "approve" | "reject" | "pause",
+      delegateRecovery?: boolean,
+    ) =>
       submit(
         "/decide",
         {
@@ -380,6 +412,7 @@ export function useDeliveryAction() {
           projectId: job.intent.projectId,
           environmentId: job.intent.environmentId,
           action,
+          ...(action === "approve" && delegateRecovery !== undefined ? { delegateRecovery } : {}),
           confirm: true,
         },
         false,

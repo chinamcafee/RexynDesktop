@@ -1,9 +1,11 @@
 import { BrowserWindow, net, webContents, type WebContents } from "electron";
+import { randomUUID } from "node:crypto";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
 import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
 import {
   executeAuthority,
+  authorityPageReady,
   parseAuthorityTicket,
   type AuthorityTicket,
   executeManagedReview,
@@ -21,6 +23,7 @@ interface Executor {
   main(id: number): boolean;
 }
 export interface RexynConsoleOpenPayload {
+  tab_id?: string;
   session_id?: string;
   expires_at?: string;
   task_id: string;
@@ -72,6 +75,8 @@ export function stopRexynConsoleExecutor(): void {
   stopping = true;
   pending.clear();
   localSessions.clear();
+  boundTabs.clear();
+  returns.clear();
 }
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -116,6 +121,7 @@ async function pollLoop(ex: Executor): Promise<void> {
     try {
       const status = ex.supervisor.status();
       if (status.mode === "managed" && status.running && status.pid) {
+        await checkReturns(ex, status.pid);
         const ticket = parseReviewTicket(
           await bridge("/api/v2/access/workspace/console/claim", {}, ex.supervisor),
         );
@@ -147,7 +153,7 @@ async function pollLoop(ex: Executor): Promise<void> {
     } catch {
       // Bridge 启停、窗口销毁或回执丢失都不重放。由原任务保留未决状态。
     }
-    await delay(POLL_INTERVAL_MS);
+    await waitForConsoleChange();
   }
 }
 
@@ -187,7 +193,7 @@ function open(
   return target;
 }
 
-async function openReview(ex: Executor, t: ReviewTicket, live: () => boolean) {
+async function openReview(ex: Executor, t: ReviewTicket, live: () => boolean, tabId?: string) {
   if (!t.session) return;
   // 先在原会话展示，不抢系统焦点。没有唯一匹配窗口时绝不投给其它主窗口。
   const deadline = Math.min(Date.parse(t.expiresAt), Date.now() + 7000);
@@ -205,6 +211,7 @@ async function openReview(ex: Executor, t: ReviewTicket, live: () => boolean) {
         ex,
         {
           task_id: t.id,
+          ...(tabId ? { tab_id: tabId } : {}),
           vendor_id: t.vendor,
           url: t.start,
           title: t.label,
@@ -226,6 +233,7 @@ async function waitForGuest(
   expires?: string,
   login?: string,
   target?: string,
+  tabId?: string,
 ): Promise<WebContents | undefined> {
   const deadline = expires ? Math.min(Date.parse(expires), Date.now() + 15000) : Date.now() + 8000;
   while (
@@ -249,8 +257,10 @@ async function waitForGuest(
               guest.hostWebContents === win.webContents)) &&
           !guest.isLoadingMainFrame() &&
           ex.manager.isActiveLocalGuest(guest.id, win.id, session) &&
+          (!tabId || ex.manager.getTabOwnerByWebContentsId(guest.id)?.tabId === tabId) &&
           consoleLocation(url, guest.getURL(), login) !== "other" &&
-          (!session ||
+          (tabId ||
+            !session ||
             guest.getURL() === url ||
             guest.getURL() === target ||
             consoleLocation(url, guest.getURL(), login) === "login"),
@@ -325,6 +335,108 @@ async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void>
 }
 
 const authorityPath = "/api/v2/access/workspace/console/authority/";
+type BoundTab = { tabId: string; pid: number; owner?: number; guest?: number };
+const boundTabs = new Map<string, BoundTab>();
+const returns = new Map<
+  string,
+  { tab: BoundTab; ticket: AuthorityTicket; version: number; until: number }
+>();
+
+// 同一受管任务从本人登录、角色详情到策略详情都使用同一标签。
+// 不按标题、同域名或标签顺序猜测，也不复用另一窗口的页面。
+function authorityTab(ex: Executor, t: AuthorityTicket, pid: number) {
+  const key = JSON.stringify([t.session, t.job, t.vendor, t.identity]);
+  const prior = boundTabs.get(key);
+  if (
+    prior &&
+    prior.pid === pid &&
+    prior.guest &&
+    prior.owner &&
+    ex.manager.getTabOwnerByWebContentsId(prior.guest)?.tabId === prior.tabId &&
+    localSessions.get(prior.owner) === t.session
+  )
+    return prior;
+  const tab: BoundTab = { pid, tabId: "browser:" + randomUUID() };
+  boundTabs.set(key, tab);
+  for (const [other, value] of boundTabs) {
+    if (
+      value !== tab &&
+      (value.pid !== pid || !value.guest || !ex.manager.getTabOwnerByWebContentsId(value.guest))
+    )
+      boundTabs.delete(other);
+  }
+  return tab;
+}
+
+// 登录回跳和切回原窗口直接唤醒原来的领取循环，避免在下次轮询前丢掉很短的前台窗口。
+// 事件只负责唤醒，不能用作已经登录或已批准的证据。
+function waitForConsoleChange(): Promise<void> {
+  if (!returns.size) return delay(POLL_INTERVAL_MS);
+  return new Promise((resolve) => {
+    const clear: Array<() => void> = [];
+    const done = () => {
+      clearTimeout(timer);
+      clear.forEach((f) => f());
+      resolve();
+    };
+    const timer = setTimeout(done, POLL_INTERVAL_MS);
+    for (const { tab } of returns.values()) {
+      const guest = tab.guest ? webContents.fromId(tab.guest) : undefined;
+      const host = tab.owner ? webContents.fromId(tab.owner) : undefined;
+      const win = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : undefined;
+      if (win && !win.isDestroyed()) {
+        win.once("focus", done);
+        clear.push(() => win.off("focus", done));
+      }
+      if (guest && !guest.isDestroyed()) {
+        guest.once("did-stop-loading", done);
+        guest.once("did-navigate-in-page", done);
+        clear.push(() => {
+          guest.off("did-stop-loading", done);
+          guest.off("did-navigate-in-page", done);
+        });
+      }
+    }
+  });
+}
+
+async function checkReturns(ex: Executor, pid: number) {
+  for (const [id, entry] of returns) {
+    const { tab, ticket: t, version } = entry;
+    const guest = tab.guest ? webContents.fromId(tab.guest) : undefined;
+    const host = tab.owner ? webContents.fromId(tab.owner) : undefined;
+    const win = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : undefined;
+    if (
+      tab.pid !== pid ||
+      Date.now() >= entry.until ||
+      !win ||
+      !guest ||
+      guest.isDestroyed() ||
+      win.isDestroyed() ||
+      ex.manager.getTabOwnerByWebContentsId(guest.id)?.tabId !== tab.tabId
+    ) {
+      returns.delete(id);
+      continue;
+    }
+    const foreground = () =>
+      !stopping &&
+      ex.supervisor.status().pid === pid &&
+      guestIsVisible(win, guest) &&
+      ex.main(win.webContents.id) &&
+      localSessions.get(win.webContents.id) === t.session &&
+      ex.manager.isActiveLocalGuest(guest.id, win.id, t.session) &&
+      !guest.isLoadingMainFrame();
+    if (!foreground() || !(await authorityPageReady(t, guest)) || !foreground()) continue;
+    // 只发一次受管只读重核请求。签名与作用域校验在 Bridge，旧版本回执不得再派发。
+    returns.delete(id);
+    await bridge(
+      authorityPath + "returned",
+      { deploymentId: t.deploymentId, id: t.id, digest: t.digest, session: t.session, version },
+      ex.supervisor,
+    );
+  }
+}
+
 async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
   const live = () =>
     !stopping && ex.supervisor.status().pid === pid && ex.supervisor.status().running;
@@ -336,10 +448,25 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
     step: t.step,
   };
   try {
-    const win = await openReview(ex, t, live);
+    returns.delete(t.id);
+    const tab = authorityTab(ex, t, pid);
+    const win = await openReview(ex, t, live, tab.tabId);
     const guest = win
-      ? await waitForGuest(ex, win, t.start, t.session, t.expiresAt, t.login, t.target)
+      ? await waitForGuest(ex, win, t.start, t.session, t.expiresAt, t.login, t.target, tab.tabId)
       : undefined;
+    if (win && guest) {
+      if (tab.guest && (tab.guest !== guest.id || tab.owner !== win.webContents.id)) {
+        if (live())
+          await bridge(
+            authorityPath + "report",
+            { ...ref, result: "navigation_changed" },
+            ex.supervisor,
+          );
+        return;
+      }
+      tab.guest = guest.id;
+      tab.owner = win.webContents.id;
+    }
     const result =
       win && guest && guestIsVisible(win, guest)
         ? await executeAuthority(
@@ -364,7 +491,29 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
               localSessions.get(win.webContents.id) === t.session,
           )
         : { result: guest ? "window_inactive" : "panel_unavailable" };
-    if (live()) await bridge(authorityPath + "report", { ...ref, ...result }, ex.supervisor);
+    if (live()) {
+      const reply = (await bridge(
+        authorityPath + "report",
+        { ...ref, ...result },
+        ex.supervisor,
+      )) as { state?: string; version?: number; issue?: string } | undefined;
+      if (
+        win &&
+        guest &&
+        (result.result === "login_required" || result.result === "window_inactive") &&
+        reply?.state === "attention" &&
+        reply.issue === result.result &&
+        reply.version === ref.version + 1 &&
+        live()
+      ) {
+        returns.set(t.id, {
+          tab,
+          ticket: t,
+          version: reply.version,
+          until: Date.now() + 15 * 60 * 1000,
+        });
+      }
+    }
   } finally {
     pending.delete(t.id);
   }

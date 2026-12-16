@@ -874,7 +874,7 @@ export function useAppPanels(options: {
   );
 
   const handleOpenBrowserUrl = useCallback(
-    (request: string | EmbeddedBrowserOpenUrlRequest) => {
+    (request: string | EmbeddedBrowserOpenUrlRequest, managedTabId?: string) => {
       const payload: EmbeddedBrowserOpenUrlRequest =
         typeof request === "string" ? { url: request, disposition: "foreground-tab" } : request;
       const sourceWorkspaceKey = payload.workspaceKey ?? activeWorkspaceKeyRef.current;
@@ -885,6 +885,8 @@ export function useAppPanels(options: {
         sourceWorkspaceKey === activeWorkspaceKeyRef.current &&
         (sourceRemoteSessionId ?? "") === (workspaceRemoteSessionId ?? "") &&
         sourceSessionId === sidePaneOwnerIdRef.current;
+      if (managedTabId && (!isCurrentOwner || sourceRemoteSessionId || !supportsEmbeddedBrowser))
+        return;
       if (!supportsEmbeddedBrowser) {
         // Web 端没有内置浏览器面板，这里退回浏览器新标签，至少保证外链是可访问的。
         window.open(payload.url, "_blank", "noopener,noreferrer");
@@ -917,6 +919,7 @@ export function useAppPanels(options: {
       commitOpenedSidePaneState((current) =>
         reuseExistingTab
           ? openOrActivateBrowserSidePaneByUrl(current, {
+              ...(managedTabId ? { managedTabId } : {}),
               initialUrl: payload.url,
               ownerTaskId: sourceSessionId,
               workspaceKey: sourceWorkspaceKey,
@@ -938,7 +941,6 @@ export function useAppPanels(options: {
       commitOpenedSidePaneState,
       revealSidePaneForCurrentOwner,
       supportsEmbeddedBrowser,
-      workspaceAbsPath,
       workspaceRemoteSessionId,
     ],
   );
@@ -1104,10 +1106,10 @@ export function useAppPanels(options: {
             ownerTaskId: sidePaneOwnerIdRef.current,
           },
         );
-        if (result.didMatch) {
+        if (result.didMatch && result.shellId) {
           activeTabByOwnerRef.current.set(
             `${payload.workspaceKey}::${payload.sessionId}`,
-            `browser-use:${payload.tabId}`,
+            result.shellId,
           );
         } else {
           // visibility 与 browser command 同数量级，忽略迟到事件只记开发日志，避免生产刷盘。
@@ -1140,6 +1142,7 @@ export function useAppPanels(options: {
     isDesktop,
     platform,
     revealSidePaneForCurrentOwner,
+    setIsSidePaneCollapsed,
     workspaceRemoteSessionId,
   ]);
 

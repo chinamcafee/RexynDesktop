@@ -159,6 +159,10 @@ try {
       {vendor:"fourth",label:"第四云",state:"ready",digest:"2d".repeat(32),version:"1.6",inventory:true,actions:34,delivery:false},
       {vendor:"read",label:"Inventory",state:"cloud_tool_integrity",inventory:true,actions:0,delivery:false}]});
   }
+  if(q.path.startsWith("/api/v2/access/workspace/authority")){
+    if(q.method==="POST")throw new Error("unexpected automatic decision in renderer");
+    return reply({supported:true,items:[{...window.recovery,id:"authority-1",version:9,job:"job-1",digest:"proof",trigger:"delivery",session:"sess_test",identity:"example:deploy",region:"region-test",vendor:"example",role:"deployment-role",account:"demo",name:"short-grant",reviewUntil:"2099-01-02T04:00:00Z",until:"2099-01-02T04:05:00Z",rights:[{action:"example:Import",resource:"*"}],wildcard:true}]});
+  }
   if(q.path==="/api/v2/workspace/deliveries/console"){
     window.assist="inspecting";window.reviewRequest=q.body;return reply(makeView(),202)
   }
@@ -184,6 +188,16 @@ try {
     if(q.method==="POST"){window.proposals.push(q.body);window.scenario="review";return reply(makeView(),202)}
     if(window.scenario==="error")return reply({error:{message:"交付服务不可用",details:"private-marker"}},503);
     if(window.retirementFrozen)return reply({retirementFrozen:true,deliveries:[]});
+    if(window.recovery){
+      const view=makeView();
+      view.job.intent={...intent,recovery:{driver:"example-role",minutes:15,steps:["network"],actions:["private-network:Create","compute:CreateGroup"]}};
+      if(view.job.state==="blocked"){
+       view.authority=window.recovery;view.managedAuthority=true;view.recoverySession='sess_test';
+       view.job.current="network";view.job.code="network_authorization";
+       view.consolePanel={session:"sess_test",url:"https://cloud.example.invalid/identity",state:"subject_unverified"};
+      }
+      return reply({deliveries:[view]});
+    }
     if(q.path.includes("sessionId=sess_test")&&window.needsPanel)return reply({deliveries:[{...makeView(),consolePanel:{session:"sess_test",url:"https://cloud.example.invalid/identity",state:"panel_unavailable"}}]});
     return reply({deliveries:window.scenario==="empty"||q.path.includes("active=1")&&window.scenario!=="review"?[]:[makeView()]});
   }
@@ -216,6 +230,11 @@ try {
   const options=(type==="billing"?["按量付费","包年包月"]:type==="monthly"?["10.00 元/月","20.00 元/月"]:budget?["50 分/小时（¥0.50/h）","100 分/小时（¥1.00/h）"]:["本机密钥","使用密码"]).map(value=>({value,label:value}));
   const request={requestId:type+"-"+key,questions:[{header:type==="billing"?"计费方式":type==="monthly"?"月预算":budget?"预算/小时":"SSH 登录方式",question,options}]};
   root.render(<ZCodeIntlProvider initialLocale="zh-CN"><div className="min-h-screen p-6 bg-background text-foreground"><ElicitationDialog request={request} onRespond={(_id,_action,body)=>{window.answer=body}} /></div></ZCodeIntlProvider>);
+ };
+ window.showRecovery=(state,progress)=>{
+   window.scenario=state;window.recovery=progress;
+   focusDelivery("");
+   root.render(<ZCodeIntlProvider key={"grant-"+progress.state+progress.version} initialLocale="zh-CN"><RexynDeliveryInbox sessionId="sess_test" openPanel={()=>{throw new Error("legacy overview")}}/></ZCodeIntlProvider>);
  };
  window.showWaiting=()=>{
    window.needsPanel=true;window.scenario="blocked";
@@ -620,6 +639,45 @@ try {
     await button("打开控制台").click();
     assert.equal(await page.evaluate(()=>window.openedReview),"https://cloud.example.invalid/identity");
     await page.evaluate(()=>{window.needsPanel=false;window.scenario="empty";});
+    await page.evaluate(()=>window.showRecovery("review",{state:"start",version:1}));
+    const delegation=page.getByRole("checkbox",{name:"自动补齐本次创建所需的临时权限"});
+    await delegation.waitFor({timeout:5000});
+    assert(await delegation.isChecked());
+    await wait("private-network:Create");
+    await shot("C31-delegation");
+    await button("授权并继续").click();
+    await page.waitForFunction(()=>window.decisions.at(-1)?.delegateRecovery===true);
+    await page.evaluate(()=>window.showRecovery("review",{state:"start",version:2}));
+    await delegation.click();
+    await button("授权并继续").click();
+    await page.waitForFunction(()=>window.decisions.at(-1)?.delegateRecovery===false);
+    await page.evaluate(()=>window.showRecovery("blocked",{state:"issued",step:"inspect",version:3,automatic:true}));
+    await wait("正在核对原角色和权限");
+    assert.equal(await button("打开控制台").count(),0);
+    await page.evaluate(()=>window.showRecovery("blocked",{state:"attention",issue:"login_required",version:4}));
+    await wait("请在右侧完成登录，完成后自动继续");
+    assert.equal(await button("打开控制台").count(),0);
+    await shot("C32-login");
+    await page.evaluate(()=>window.showRecovery("blocked",{state:"review",version:9}));
+    await button("批准临时授权").waitFor();
+    assert(await button("批准临时授权").isDisabled());
+    assert.equal(await button("授权并继续").count(),0);
+    assert.equal(await button("打开控制台").count(),0);
+    await shot("C33-approval");
+    await button("稍后处理").click();
+    await button("查看授权").click();
+    await button("批准临时授权").waitFor();
+    assert(await button("批准临时授权").isDisabled());
+    await page.evaluate(()=>window.showRecovery("blocked",{state:"active",validated:4,version:10,verifiedAt:new Date().toISOString()}));
+    await button("核对交付范围").click();
+    await button("授权并继续").waitFor();
+    await page.waitForFunction(()=>document.querySelector('[data-testid="authority-panel"]') && Array.from(document.querySelectorAll("button")).some(b=>b.textContent.trim()==="授权并继续"&&!b.disabled));
+    assert.equal(await button("批准临时授权").count(),0);
+    assert.equal(await button("打开控制台").count(),0);
+    await button("稍后处理").click();
+    console.log("active grant: original scope available, no duplicate grant or overview");
+    await page.evaluate(()=>{window.recovery=null;window.scenario="empty"});
+    console.log("delivery authority: signed choice, login handoff, review and defer, no competing overview");
     await page.evaluate(() => {
       window.toolsError = false;
       window.showEnv();

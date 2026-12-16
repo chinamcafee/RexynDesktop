@@ -1210,6 +1210,7 @@ export interface IPlatformService {
       remoteSessionId: string | undefined;
       sessionId: string;
       tabId?: string;
+      tabOrigin?: "agent" | "user";
       browserId: string;
       browserGeneration: number;
     }) => void,

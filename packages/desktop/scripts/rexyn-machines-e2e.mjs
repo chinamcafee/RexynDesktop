@@ -41,6 +41,21 @@ try {
     join(root, "entry.tsx"),
     `
  import "@/styles.css";
+ import { applyBrowserUseSidePaneVisibilityEvent as reveal, openOrActivateBrowserSidePaneByUrl as showConsole } from "@/lib/workspaceSidePane";
+ window.checkTabs=()=>{
+    const scope={workspaceKey:"w",ownerTaskId:"s"};
+    const owned={workspaceKey:"w",sessionId:"s",tabOrigin:"user",tabId:"browser:policy",browserId:"engine",browserGeneration:8};
+    const base={tabs:[
+      {id:"browser:policy",type:"browser",initialUrl:"https://console.invalid/role",...scope},
+      {id:"browser:overview",type:"browser",initialUrl:"https://console.invalid/",...scope},
+      {id:"browser-use:agent",tabId:"agent",type:"browser-use",sessionId:"s",workspaceKey:"w",browserId:"engine",browserGeneration:8},
+    ],activeTabId:"browser:overview"};
+    const pick=(over,other={})=>reveal(base,{...owned,...over},{...scope,...other}).state.activeTabId;
+    const activations=[pick({}),pick({sessionId:"foreign"}),pick({remoteSessionId:"r"}),pick({workspaceKey:"other"}),pick({tabId:"closed"}),pick({},{ownerTaskId:"foreign"}),
+          pick({tabOrigin:"agent",tabId:"agent",browserGeneration:7}),pick({tabOrigin:"agent",tabId:"agent"})];
+    const view=showConsole(base,{...scope,initialUrl:"https://console.invalid/",managedTabId:"browser:policy"});
+    return [activations,view.activeTabId,view.tabs.length];
+ };
  import {createRoot} from "react-dom/client";
  import {RexynMachinesPanel} from "@/rexyn/RexynMachinesPanel";
  import {ZCodeIntlProvider} from "@/i18n/IntlProvider";
@@ -101,8 +116,18 @@ try {
     }
     for(const [key,id] of Object.entries(scope))if(q.body[key]!==id)throw Error("scope");
     window.retireWrites.push(q.body);
+    if(q.body.recheck){
+      const r=q.body.recheck;
+      if(!live||live.state!=="review"||r.id!==live.id||r.digest!==live.digest||live.version!==r.version||live.mode!==q.body.mode||Boolean(live.batch)!==Boolean(q.body.batch))throw Error("wrong refresh target");
+      if(window.conflictPage){
+        window.conflictPage=false;
+        window.retirement={...live,id:"retire-new",version:1,digest:"new-proof",actions:[{kind:"workspace",id:"original",effect:"retain",state:"pending"}]};
+        return reply(window.retirement,202);
+      }
+    }
     if(q.path.endsWith("/decide")){
      if(!live||q.body.id!==live.id||q.body.digest!==live.digest||q.body.version!==live.version||q.body.confirmName!==project.name||q.body.confirm!==true||q.body.destroy!==live.cloudWrite)throw Error("wrong decision");
+     if(window.conflictPage)return reply({error:{code:"retirement_inventory_changed",message:"本机登记、工作目录或待回收项已变化"}},409);
      if(q.body.action==="pause"){
        if(!live.canPause||q.body.destroy)throw Error("unexpected pause");
        window.retirement={...live,id:"retire-after-pause",digest:"new-review-only",canApprove:true,canPause:false,blockers:[],actions:[{kind:"order_approval",id:"card-1",effect:"close",state:"pending"}]};
@@ -111,6 +136,10 @@ try {
      if(q.body.action==="reject"){window.retirement=null;return reply({...live,state:"rejected"})}
      if(q.body.action!==(live.state==="blocked"?"resume":"approve"))throw Error("unexpected action");
      live.version++;live.state="running";live.code="";live.completed=2;live.actions.forEach((item,i)=>item.state=i<2?"done":"pending");
+     if(window.lostReceipt){
+       window.lostReceipt=false;
+       return reply({error:{code:"transport",message:"连接中断"}},503);
+     }
      return reply(live,202);
     }
     const mode=q.body.mode,cloud=mode==="destroy";
@@ -612,6 +641,9 @@ try {
     "machine pool, structured errors, guarded targets, recovery and access navigation passed",
   );
   await verifyRemoval();
+  const result=await page.evaluate(()=>window.checkTabs());
+  assert.deepEqual(result,[["browser:policy",...Array(6).fill("browser:overview"),"browser-use:agent"],"browser:policy",3]);
+  console.log("renderer follows claimed tab; stale, foreign, remote and closed tabs ignored");
   await verifyRetirement({ page, button, wait, shot, errors });
   await page.setViewportSize({width:392,height:760});
   await page.evaluate(()=>window.showFinish("remote"));
