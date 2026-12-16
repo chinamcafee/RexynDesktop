@@ -357,7 +357,7 @@ export class ZCodeProtocolAgentServer {
       deps: resolvedDeps,
       logger: this.logger,
       appRuntimePreferences: {
-        askUserQuestionAutoResolutionEnabled: true,
+        askUserQuestionAutoResolutionEnabled: false,
         modelIoFullRetentionEnabled: false,
         offPeakToolEnabled: false,
         // 动态工作流灰度门 fail-closed：Host 必须显式 workspace/updateDynamicWorkflowPolicy

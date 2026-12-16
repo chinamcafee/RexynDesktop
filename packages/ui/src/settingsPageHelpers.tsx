@@ -895,7 +895,7 @@ export function AgentBehaviorSectionContent({
   messageStreamShowReasoning,
   messageStreamShowTodos,
   zcodeInteractionBehavior,
-  askUserQuestionAutoResolutionEnabled = true,
+  askUserQuestionAutoResolutionEnabled = false,
   modelIoFullRetentionEnabled = false,
   onNativeSearchEnhancementsEnabledChange,
   onTotalTokensReminderEnabledChange = async () => {},

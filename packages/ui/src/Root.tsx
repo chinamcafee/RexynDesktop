@@ -405,34 +405,28 @@ function RootInner({
     services.zcodeAgentService,
   ]);
 
+  const settingsReady = !!appSettings;
+  const autoContinueQuestions = appSettings?.askUserQuestionAutoResolutionEnabled === true;
+  const retainModelIo = appSettings?.modelIoFullRetentionEnabled === true;
+  const recommendPlugins = appSettings?.pluginAutoRecommendationEnabled === true;
   useEffect(() => {
-    if (!appSettings) {
-      return;
-    }
-    void services.zcodeAgentService
-      .syncAppRuntimePreferences({
-        askUserQuestionAutoResolutionEnabled:
-          appSettings.askUserQuestionAutoResolutionEnabled !== false,
-        modelIoFullRetentionEnabled: appSettings.modelIoFullRetentionEnabled === true,
-        pluginAutoRecommendationEnabled: appSettings.pluginAutoRecommendationEnabled === true,
-      })
-      .catch((error) => {
-        logger.warn("[settings] 初始化运行时偏好失败", error);
-      });
-    void services.botsService
-      .syncAppRuntimePreferences({
-        askUserQuestionAutoResolutionEnabled:
-          appSettings.askUserQuestionAutoResolutionEnabled !== false,
-        modelIoFullRetentionEnabled: appSettings.modelIoFullRetentionEnabled === true,
-        pluginAutoRecommendationEnabled: appSettings.pluginAutoRecommendationEnabled === true,
-      })
-      .catch((error) => {
-        logger.warn("[settings] 初始化 Bot 运行时偏好失败", error);
-      });
+    if (!settingsReady) return;
+    const preferences = {
+      askUserQuestionAutoResolutionEnabled: autoContinueQuestions,
+      modelIoFullRetentionEnabled: retainModelIo,
+      pluginAutoRecommendationEnabled: recommendPlugins,
+    };
+    void services.zcodeAgentService.syncAppRuntimePreferences(preferences).catch((error) => {
+      logger.warn("[settings] 初始化运行时偏好失败", error);
+    });
+    void services.botsService.syncAppRuntimePreferences(preferences).catch((error) => {
+      logger.warn("[settings] 初始化 Bot 运行时偏好失败", error);
+    });
   }, [
-    appSettings?.askUserQuestionAutoResolutionEnabled,
-    appSettings?.modelIoFullRetentionEnabled,
-    appSettings?.pluginAutoRecommendationEnabled,
+    settingsReady,
+    autoContinueQuestions,
+    retainModelIo,
+    recommendPlugins,
     services.botsService,
     services.zcodeAgentService,
   ]);

@@ -35,6 +35,9 @@ describe("AskUserQuestion 自动继续设置 GUI 候选", () => {
     const acceleratedDeadlineMs = Math.ceil(300_000 / clockScale);
 
     await prepareV4ConversationE2E();
+    await openAgentBehaviorSettings();
+    expect(await readAutoResolutionSwitch()).toBe(false);
+    await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
     await setAutoResolutionEnabled(true);
 
     await sendV4Prompt(

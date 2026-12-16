@@ -67,6 +67,7 @@ export type V4InteractionAutoResolution =
 export interface V4InteractionRegistrationOptions {
   sessionId: string;
   kind: "askUserQuestion" | "pluginInstall" | "other";
+  requireAnswer?: boolean;
   fullAccess?: (mode: "guarded" | "yolo") => Promise<void>;
   initialAutoResolution?: V4InteractionAutoResolution;
   onAutoResolutionUpdated?: (state: V4InteractionAutoResolution) => void | Promise<void>;
@@ -122,8 +123,9 @@ export class V4InteractionRegistry {
       options,
       token,
       autoResolutionEligible:
-        previous?.autoResolutionEligible ??
-        (options?.kind === "askUserQuestion" ? this.askUserQuestionAutoResolutionEnabled : false),
+        !options?.requireAnswer &&
+        (previous?.autoResolutionEligible ??
+          (options?.kind === "askUserQuestion" && this.askUserQuestionAutoResolutionEnabled)),
       ...(previous?.autoResolution || options?.initialAutoResolution
         ? { autoResolution: previous?.autoResolution ?? options?.initialAutoResolution }
         : {}),

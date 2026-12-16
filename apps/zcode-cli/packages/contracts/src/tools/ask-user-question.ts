@@ -7,6 +7,8 @@ import { z } from "zod";
 import { toToolJsonSchema } from "./json-schema.js";
 
 export const ASK_USER_QUESTION_TOOL_NAME = "AskUserQuestion";
+// 这个标记只能禁止超时自动回答，不授予工具权限。
+export const REQUIRED_QUESTION_CALL_PREFIX = "required_question_";
 export const ASK_USER_QUESTION_TOOL_CHIP_WIDTH = 12;
 
 const HTML_PREVIEW_MARKER_PATTERN = /<!doctype\b|<!--|<\/?\s*[a-z][a-z0-9:-]*(?:\s[^<>]*)?>/i;

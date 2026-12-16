@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CoreErrorType,
+  REQUIRED_QUESTION_CALL_PREFIX,
   createSessionId,
   createToolCallId,
   SessionEventType,
@@ -42,6 +43,7 @@ function harness(
   options: {
     onVisible?: (id: string, registry: V4InteractionRegistry) => void;
     clientError?: number;
+    requiredQuestion?: boolean;
     clientResponse?: () => PermissionBrokerResult;
   } = {},
 ) {
@@ -129,7 +131,19 @@ function harness(
     name = "Bash",
     input: unknown = { command: "rm -rf fixture" },
     signal?: AbortSignal,
-  ) => executor.execute({ id: createToolCallId("guarded-wire-tool"), name, input }, { signal });
+  ) =>
+    executor.execute(
+      {
+        id: options.requiredQuestion
+          ? ((REQUIRED_QUESTION_CALL_PREFIX + createToolCallId()) as ReturnType<
+              typeof createToolCallId
+            >)
+          : createToolCallId("guarded-wire-tool"),
+        name,
+        input,
+      },
+      { signal },
+    );
   return {
     run,
     answer,
@@ -189,6 +203,21 @@ describe("Guarded real executor → protocol broker → V4 command → result", 
     expect(h.interactions.has(h.requests[0]!.requestId)).toBe(false);
     expect(h.projection.getSnapshot().pendingInteractions).toEqual([]);
     expect(h.saveProjectPermission).not.toHaveBeenCalled();
+  });
+
+  it("holds a required decision through an hour and delivers one explicit answer", async () => {
+    vi.useFakeTimers();
+    const h = harness({ requiredQuestion: true });
+    await h.interactions.setAskUserQuestionAutoResolutionEnabled(true);
+    const pending = h.run("AskUserQuestion", questionInput);
+    await vi.advanceTimersByTimeAsync(3600000);
+    expect(h.requests).toHaveLength(1);
+    const id = h.requests[0]!.requestId;
+    expect(h.interactions.has(id)).toBe(true);
+    expect(h.projection.getSnapshot().pendingInteractions).toHaveLength(1);
+    await h.answer(id, { action: "accept", content: { answers: { [QUESTION]: "Blue" } } });
+    expect((await pending).modelContent).toContain("Blue");
+    expect(h.projection.getSnapshot().pendingInteractions).toEqual([]);
   });
 
   it.each(["Blue", "Custom teal", ""])(

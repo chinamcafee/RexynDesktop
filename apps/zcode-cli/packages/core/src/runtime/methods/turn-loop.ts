@@ -35,6 +35,7 @@ import {
   type RuntimeMessageEntry,
 } from "../../agent/message-history.js";
 import type { AgentRuntimeInternal } from "../internal.js";
+import { runLoginWaitStep } from "./turn-tools.js";
 import { runModelBackedTurnStep } from "./turn-model-step.js";
 import { latestContextTokens, querySourceForTask } from "./turn-model-step-usage.js";
 import { inputRoleOf, isRealUserPrompt } from "../helpers/provider-entry-origins.js";
@@ -251,6 +252,19 @@ export async function runRegularTurnLoop(
         messages,
       ),
     );
+
+    // 先兑现本人操作的等待。若让模型先发结束回复，当前轮次便失去等待和复查机会。
+    const wait = state.loginWait;
+    state.loginWait = undefined;
+    if (
+      wait &&
+      !drainedSteerForNextRequest?.userSteered &&
+      tools.some((t) => t.name === "AskUserQuestion") &&
+      tools.some((t) => t.name === "mcp__rexyn-bridge__rexyn_delivery_status")
+    ) {
+      if ((await runLoginWaitStep(this, state, wait, prepared.toolSearch)) === "break") break;
+      continue;
+    }
 
     // 生产包需要知道 Turn 是否已经跨过 provider 边界；这里只记录请求元数据，
     // 不记录 prompt、消息内容或 streaming chunk，避免泄露内容并控制日志量。

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { raceClientRequestWithV4Interaction } from "./interaction-response-race.js";
 import {
   ASK_USER_QUESTION_TOOL_NAME,
+  REQUIRED_QUESTION_CALL_PREFIX,
   CoreErrorType,
   createCoreError,
   AskUserQuestionInputSchema,
@@ -661,6 +662,8 @@ function createInteractionRegistrationOptions(
   return {
     sessionId: String(request.sessionId),
     kind,
+    requireAnswer:
+      kind === "askUserQuestion" && request.toolCallId.startsWith(REQUIRED_QUESTION_CALL_PREFIX),
     ...(initialAutoResolution ? { initialAutoResolution } : {}),
     ...(kind === "askUserQuestion" && context
       ? {

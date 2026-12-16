@@ -332,6 +332,22 @@ describe("V4InteractionRegistry", () => {
     expect(registry.has("ask-stopped")).toBe(false);
   });
 
+  it("keeps required questions pending even when ordinary questions auto-resolve", async () => {
+    vi.useFakeTimers();
+    const registry = new V4InteractionRegistry();
+    const resolve = vi.fn();
+    registry.register("required", resolve, {
+      kind: "askUserQuestion",
+      sessionId: "s1",
+      requireAnswer: true,
+    });
+    await registry.setAskUserQuestionAutoResolutionEnabled(true);
+    await vi.advanceTimersByTimeAsync(3600000);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(registry.resolve("required", { action: "decline" })).toBe(true);
+    expect(resolve).toHaveBeenCalledOnce();
+  });
+
   it("keeps newly registered AskUserQuestion pending while auto-resolution is disabled", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-13T00:00:00.000Z"));

@@ -169,7 +169,7 @@ export function useSettings(options: { cacheKey?: string; services?: IServiceAcc
             currentSettings?.pluginAutoRecommendationEnabled === true,
           askUserQuestionAutoResolutionEnabled:
             patch.askUserQuestionAutoResolutionEnabled ??
-            currentSettings?.askUserQuestionAutoResolutionEnabled !== false,
+            currentSettings?.askUserQuestionAutoResolutionEnabled === true,
           modelIoFullRetentionEnabled:
             patch.modelIoFullRetentionEnabled ??
             currentSettings?.modelIoFullRetentionEnabled === true,

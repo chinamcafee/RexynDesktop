@@ -1,4 +1,13 @@
-import { sortByCompleteIndex, type ToolSearchExecutionContext } from "@zcode/contracts";
+import { z } from "zod";
+import { commitAssistantToTurnRequest } from "./turn-output-token-continuation.js";
+import {
+  ASK_USER_QUESTION_TOOL_NAME,
+  REQUIRED_QUESTION_CALL_PREFIX,
+  createToolCallId,
+  createMessageId,
+  sortByCompleteIndex,
+  type ToolSearchExecutionContext,
+} from "@zcode/contracts";
 import { createPartId, TurnMachineImpl } from "../deps.js";
 import type {
   MessageId,
@@ -10,6 +19,7 @@ import type {
 import {
   emitStreamingToolLedgerUpdate,
   throwIfTurnAborted,
+  stringifyToolResultOutput,
   toRecordInput,
 } from "../helpers/index.js";
 import type { RuntimeModelTextResult, StreamedToolExecutionResult } from "../types.js";
@@ -44,6 +54,7 @@ export async function executeToolCallsForModelStep(
     result: RuntimeModelTextResult;
     streamedToolResults?: StreamedToolExecutionResult[];
     toolCalls: ToolCallInput[];
+    loginWait?: RegularTurnLoopState["loginWait"];
   },
 ): Promise<"continue" | "break"> {
   const model = state.model;
@@ -267,7 +278,11 @@ export async function executeToolCallsForModelStep(
     throwIfTurnAborted(state.turnAbortSignal);
   }
 
-  const stopTurnResult = results.find((result) => result.turnControl?.stopTurnAfterResult === true);
+  const answer = options.loginWait?.stage === "ask" ? results[0] : undefined;
+  const confirmed = answer?.success && loginAnswer.safeParse(answer.output).success;
+  const stopTurnResult =
+    results.find((result) => result.turnControl?.stopTurnAfterResult === true) ??
+    (answer && !confirmed ? answer : undefined);
   if (stopTurnResult) {
     await persistToolModelStepFinish(this, state, options);
     if (stopTurnResult.turnControl?.reason === "automation_create_limit") {
@@ -316,7 +331,24 @@ export async function executeToolCallsForModelStep(
   if (coreToolCalls.length > 0 && results.length === coreToolCalls.length) {
     state.completedRealToolResultBatch = true;
   }
-  await drainInlineGuideForNextRequest(this, state);
+  const steered = await drainInlineGuideForNextRequest(this, state);
+  if (
+    !steered &&
+    !isAutomationMutationRestrictedTurn(state) &&
+    !isOffPeakCreateRestrictedTurn(state) &&
+    this.config.taskType !== "subagent_child"
+  ) {
+    if (confirmed && options.loginWait) {
+      state.loginWait = { ...options.loginWait, stage: "verify" };
+    } else if (!results.some((r) => r.toolName === ASK_USER_QUESTION_TOOL_NAME)) {
+      const status = results.findLast((r) => r.toolName === deliveryStatus);
+      if (status?.success)
+        state.loginWait = readLoginWait(
+          status,
+          toolCallById.get(status.toolCallId as ToolCallId)?.input,
+        );
+    }
+  }
   recordCompletedToolBatch(state);
   this.logger?.debug("After inject, message count", {
     compactToolTurnsSinceLastCompact: state.compactTracking?.toolTurnsSinceCompact,
@@ -324,4 +356,152 @@ export async function executeToolCallsForModelStep(
     reactiveCompactAttemptedInCurrentModelStep: state.reactiveCompactAttemptedInCurrentModelStep,
   });
   return "continue";
+}
+
+const deliveryStatus = "mcp__rexyn-bridge__rexyn_delivery_status";
+const question = "请在原会话右侧的内置浏览器完成登录或本人验证。是否已完成？请勿发送密码或验证码。";
+const done = "已完成登录";
+const loginAnswer = z.object({ answers: z.object({ [question]: z.literal(done) }) });
+const revision = z.number().int().positive();
+const loginScope = z.object({
+  id: z.string().min(1),
+  project_id: z.string().min(1),
+  environment_id: z.string().min(1),
+  version: revision.optional(),
+  authority_version: revision.optional(),
+});
+const loginReceipt = z.object({
+  nextAction: z.object({
+    kind: z.literal("verify_identity"),
+    actor: z.literal("operator"),
+    reason: z.literal("login_required"),
+    terminal: z.literal(false),
+    taskId: z.string(),
+    version: revision,
+  }),
+  authority: z.object({
+    state: z.literal("attention"),
+    issue: z.literal("login_required"),
+    version: revision,
+    closing: z.literal(false).optional(),
+  }),
+  job: z.object({
+    id: z.string(),
+    version: revision,
+    state: z.literal("blocked"),
+    projectId: z.string(),
+    environmentId: z.string(),
+  }),
+});
+
+// 只认本次查询的结构化登录回执。工具输出里的建议、标题和链接不能决定卡片内容或授权。
+function readLoginWait(
+  result: ToolExecutionResult,
+  input: unknown,
+): RegularTurnLoopState["loginWait"] {
+  const scope = loginScope.safeParse(input);
+  if (!scope.success) return;
+  let value: unknown;
+  try {
+    value = JSON.parse(stringifyToolResultOutput(result));
+  } catch {
+    return;
+  }
+  const receipt = loginReceipt.safeParse(value);
+  if (!receipt.success) return;
+  const { job, authority, nextAction } = receipt.data;
+  const { project_id, environment_id, id, version, authority_version } = scope.data;
+  if (
+    job.projectId !== project_id ||
+    job.environmentId !== environment_id ||
+    job.id !== id ||
+    nextAction.taskId !== id ||
+    job.version !== nextAction.version ||
+    job.version < (version ?? 0) ||
+    authority.version < (authority_version ?? 0)
+  )
+    return;
+  return {
+    stage: "ask",
+    scope: {
+      project_id,
+      environment_id,
+      id,
+      version: job.version,
+      authority_version: authority.version,
+    },
+  };
+}
+
+// 沿用真实工具调度、取消、权限及持久化路径。用户的回答只触发原范围的只读核验。
+export async function runLoginWaitStep(
+  runtime: AgentRuntimeInternal,
+  state: RegularTurnLoopState,
+  wait: NonNullable<RegularTurnLoopState["loginWait"]>,
+  toolSearch: ToolSearchExecutionContext,
+) {
+  const assistantMessageId = createMessageId();
+  const assistantCreatedAt = runtime.now().getTime();
+  const modelTraceContext = state.turnTraceContext;
+  const call =
+    wait.stage === "ask"
+      ? {
+          id: REQUIRED_QUESTION_CALL_PREFIX + createToolCallId(),
+          name: ASK_USER_QUESTION_TOOL_NAME,
+          input: {
+            questions: [
+              {
+                header: "确认登录",
+                question,
+                multiSelect: false,
+                options: [
+                  {
+                    label: done,
+                    description: "重新查询原任务。实际登录状态由桌面核验，此回答不代表授权。",
+                  },
+                  {
+                    label: "稍后处理",
+                    description: "暂停本轮跟进，保留原任务。不会延长授权有效期。",
+                  },
+                ],
+              },
+            ],
+          },
+        }
+      : {
+          id: createToolCallId(),
+          name: deliveryStatus,
+          input: { ...wait.scope, wait_seconds: 18 },
+        };
+  const result = { finishReason: "tool-calls", text: "", toolCalls: [call], usage: {} };
+  await runtime.persistAssistantMessage(
+    assistantMessageId,
+    state.currentUserMessageId,
+    assistantCreatedAt,
+    undefined,
+    modelTraceContext,
+    state.model,
+  );
+  await runtime.persistPart(
+    {
+      id: createPartId(),
+      sessionID: runtime.sessionId,
+      messageID: assistantMessageId,
+      type: "step-start",
+    },
+    modelTraceContext,
+  );
+  state.modelResponse = "";
+  state.toolCallCount++;
+  state.turnMachine = new TurnMachineImpl(state.turnMachine.receiveModelResponse(""));
+  commitAssistantToTurnRequest(runtime, state, result, [call]);
+  return executeToolCallsForModelStep.call(runtime, state, {
+    assistantCreatedAt,
+    assistantMessageId,
+    modelTraceContext,
+    result,
+    toolCalls: [call],
+    toolSearch,
+    loginWait: wait,
+  });
 }

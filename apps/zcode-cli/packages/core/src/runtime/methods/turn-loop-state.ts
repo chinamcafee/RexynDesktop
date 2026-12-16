@@ -85,6 +85,17 @@ export interface TurnRequestState {
 }
 
 export interface RegularTurnLoopState {
+  /** 只由当前轮次的实时回执产生，不从历史重放。 */
+  loginWait?: {
+    stage: "ask" | "verify";
+    scope: {
+      project_id: string;
+      environment_id: string;
+      id: string;
+      version: number;
+      authority_version: number;
+    };
+  };
   offPeakExecutionId?: string;
   activeTurn?: ActiveTurnSteeringState;
   /** Host admission 显式传入的本轮 automation 身份；不能从持久 task metadata 推断。 */

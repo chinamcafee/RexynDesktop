@@ -838,7 +838,7 @@ export function SettingsPage({
   const totalTokensReminderEnabled = sharedSettings?.totalTokensReminderEnabled === true;
   const agentAlwaysBackgroundEnabled = sharedSettings?.agentAlwaysBackgroundEnabled !== false;
   const askUserQuestionAutoResolutionEnabled =
-    sharedSettings?.askUserQuestionAutoResolutionEnabled !== false;
+    sharedSettings?.askUserQuestionAutoResolutionEnabled === true;
   const modelIoFullRetentionEnabled = sharedSettings?.modelIoFullRetentionEnabled === true;
   const [dataBaseDir, setDataBaseDir] = useState("");
   const [terminalInheritSystemProfile, setTerminalInheritSystemProfile] = useState(true);

@@ -925,3 +925,133 @@ describe("connecting MCP servers without ToolSearch", () => {
     }
   });
 });
+
+describe("managed user decision wait", () => {
+  it.each(["已完成登录", "稍后处理", "skip", "loading", "otherScope", "expired"])(
+    "keeps the live turn paired: %s",
+    async (choice) => {
+      const server = "rexyn-bridge";
+      const name = "rexyn_delivery_status";
+      const scope = {
+        project_id: "project",
+        environment_id: "env",
+        id: "delivery_abc",
+        version: 12,
+      };
+      const answer = deferred<void>();
+      const questions: string[] = [];
+      const calls: unknown[] = [];
+      const shouldAsk = ["已完成登录", "稍后处理", "skip"].includes(choice);
+      const { runtime, requests } = createRuntime({
+        label: "decision-" + choice,
+        servers: { [server]: stdioServer() },
+        snapshot: {
+          [server]: {
+            status: mcpStatus("connected", { toolCount: 1 }),
+            tools: [
+              {
+                ...tool(server, name),
+                inputSchema: { type: "object", additionalProperties: true },
+              },
+            ],
+          },
+        },
+        permissionBroker: {
+          requestPermission: async (request) => {
+            if (request.toolName !== "AskUserQuestion")
+              return { decision: "allow", reason: "fixture" };
+            const input = request.input as { questions: { header: string; question: string }[] };
+            const q = input.questions[0]!;
+            questions.push(q.header);
+            await answer.promise;
+            if (choice === "skip") return { decision: "deny", reason: "cancelled" };
+            return {
+              decision: "modify",
+              modifiedInput: { ...input, answers: { [q.question]: choice } },
+            };
+          },
+        },
+        mcpPort: {
+          callTool: async (req) => {
+            calls.push(req.arguments);
+            const result = {
+              nextAction: {
+                kind: choice === "loading" ? "wait_page" : "verify_identity",
+                actor: "operator",
+                reason: "login_required",
+                version: 16,
+                taskId: scope.id,
+                terminal: false,
+              },
+              job: {
+                id: scope.id,
+                version: 16,
+                state: "blocked",
+                projectId: choice === "otherScope" ? "foreign" : "project",
+                environmentId: "env",
+              },
+              authority: {
+                state: "attention",
+                version: 3,
+                issue: choice === "expired" ? "expired" : "login_required",
+                closing: false,
+              },
+            };
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify(
+                    calls.length === 1
+                      ? result
+                      : { nextAction: { kind: "wait_console", actor: "desktop" } },
+                  ),
+                },
+              ],
+            };
+          },
+        },
+        respond: (_, i) =>
+          i === 0
+            ? {
+                text: "",
+                finishReason: "tool-calls",
+                usage: {},
+                toolCalls: [
+                  {
+                    id: "status-call",
+                    name: "mcp__rexyn-bridge__rexyn_delivery_status",
+                    input: scope,
+                  },
+                ],
+              }
+            : undefined,
+      });
+      const turn = runtime.executeTurn("follow delivery");
+      try {
+        if (shouldAsk) {
+          await vi.waitFor(() => expect(questions).toEqual(["确认登录"]));
+          expect(requests).toHaveLength(1);
+          expect(calls).toEqual([scope]);
+        }
+        answer.resolve();
+        await turn;
+        expect(calls).toEqual(
+          choice === "已完成登录"
+            ? [scope, { ...scope, version: 16, authority_version: 3, wait_seconds: 18 }]
+            : [scope],
+        );
+        if (!shouldAsk) expect(questions).toEqual([]);
+        if (choice === "已完成登录") {
+          expect(messagesText(requests[1])).toContain("已完成登录");
+          expect(requests).toHaveLength(2);
+        }
+        if (choice === "稍后处理" || choice === "skip") expect(requests).toHaveLength(1);
+      } finally {
+        answer.resolve();
+        await turn;
+        runtime.beginShutdown();
+      }
+    },
+  );
+});

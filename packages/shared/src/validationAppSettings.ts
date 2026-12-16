@@ -573,7 +573,7 @@ const appSettingsObjectSchema = z.object({
   messageStreamShowReasoningMigrationInitialized: z.boolean().default(true),
   messageStreamShowTodos: z.boolean().default(false),
   zcodeInteractionBehavior: zcodeInteractionBehaviorSchema.default("queue"),
-  askUserQuestionAutoResolutionEnabled: z.boolean().default(true),
+  askUserQuestionAutoResolutionEnabled: z.boolean().default(false),
   pluginAutoRecommendationEnabled: z.boolean().default(false),
   modelIoFullRetentionEnabled: z.boolean().default(false),
   dynamicWorkflowMode: dynamicWorkflowModeSettingSchema,

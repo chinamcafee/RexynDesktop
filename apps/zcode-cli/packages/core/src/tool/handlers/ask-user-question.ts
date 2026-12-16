@@ -19,7 +19,7 @@ const MAX_ASK_USER_QUESTION_MODEL_BYTES = 100_000;
 
 const ASK_USER_QUESTION_DESCRIPTION =
   [
-    "Use this tool only when you are blocked on a decision that is genuinely the user's to make: one you cannot resolve from the request, the code, or sensible defaults.",
+    "Prefer this tool over ending the turn when a user decision or personal action is required. Wait for the answer, then verify actual state before continuing. Never ask for passwords or codes or use an answer as a dedicated approval.",
     "",
     "Usage notes:",
     '- Users will always be able to select "Other" to provide custom text input',

@@ -3150,7 +3150,7 @@ export function createZCodeAgentService(
                   // 同一 RPC 承载 runtime 创建与首次执行两个时机；必须继续传递
                   // 已校验的 scope，避免首次执行为了 Shell 再次等待远端 client config。
                   (await resolveSessionRuntimePreferences?.(parsed.data.scope)) ?? {
-                    askUserQuestionAutoResolutionEnabled: true,
+                    askUserQuestionAutoResolutionEnabled: false,
                     nativeSearchEnhancementsEnabled: true,
                     memoryEnabled: false,
                   },

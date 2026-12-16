@@ -22,7 +22,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 - `wait_console` 由桌面自动定位原角色和实际策略标签。已签范围内核实缺权后自动补齐，完成回读、换票、续办。身份页的全部缺口与本次任务分开。
 - `focus_console` 按原因提示切回原会话、窗口或标签。`open_console` 表示原页确实不可用，在原任务重新核对。`wait_page` 等待原页加载，`check_page` 核对页面超时。后台仅允许原受管标签被动读取，切回前台后重新核验再输入。
 - `verify_account`、`verify_operator`、`verify_role`、`check_permission` 分别核对所属账号、网页登录人、目标角色与读取权限。指定身份先用 SDK 查角色和直接关联。受管网页按页面元素核验账号和操作人。不得用角色详情代替登录人，禁止提取 Cookie、令牌或验证码。证据冲突时停止，不重复要求登录或扩大授权。
-- `verify_identity` 只提示本人在原页登录或完成验证一次。受信页返回后系统自动核对，不发聊天确认题。只有 `approve_authority` 才提示本人在原部署核对权限清单。费用另审。
+- `verify_identity` 由当前会话的“确认登录”提问框持续等待本人操作，不要结束任务或另发重复问题。本人选择已完成只触发原任务状态复查，登录以桌面核验为准。暂缓或取消时停止跟进，不代签、不延长授权。只有 `approve_authority` 才提示本人在原部署核对权限清单。费用另审。
 - `review_authority` 或 `diagnose_permission` 显示本次具体原因。无新证据时不要重开总览、反复检查身份或申请更大范围。已开始退役立即跟踪原退役任务。
 - 没有受管权限任务时，独立的增量授权才通过 `rexyn_cloud_grant` 提交原身份范围建议。手工隧道与旧服务标签不能作为交付成功证据。
 
