@@ -261,3 +261,21 @@ export const readCamEditor = String.raw`(()=>{
  if(typeof text!=="string"||!text||text.length>24000)return null;
  try{const v=JSON.parse(text);return v?.version==="2.0"&&Array.isArray(v.statement)?text:null}catch{return null}
 })()`;
+
+// 固定写脚本：只在 CAM 策略编辑页把唯一 Monaco 模型设为已批准的策略文档。
+// 调用前已由主进程核对账号、操作人与独占租约；写入后仍由 readCamEditor 再次核对。
+export function writeCamEditor(value: string) {
+  const encoded = JSON.stringify(value);
+  return `(()=>{
+ if(window.top!==window||document.visibilityState!=="visible"||
+    location.origin!=="https://console.cloud.tencent.com"||
+    !(location.pathname==="/cam/policy/createV2"||location.pathname.startsWith("/cam/policy/detail/")))return false;
+ const editors=Array.from(document.querySelectorAll(".monaco-editor")).filter(e=>e.getClientRects().length&&e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.closest("[inert],[aria-hidden=true]"));
+ const service=window.monaco?.editor;
+ if(editors.length!==1||!service)return false;
+ const views=(service.getEditors?.()||[]).filter(e=>{const n=e.getDomNode?.();return n&&(n===editors[0]||n.contains(editors[0])||editors[0].contains(n))});
+ const models=views.length?views.map(view=>view.getModel?.()):service.getModels?.();
+ if(!Array.isArray(models)||models.length!==1||!models[0]||models[0].isDisposed?.())return false;
+ try{models[0].setValue(${encoded});return models[0].getValue?.()===${encoded};}catch{return false;}
+})()`;
+}

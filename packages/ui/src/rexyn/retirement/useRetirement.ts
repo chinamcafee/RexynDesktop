@@ -178,8 +178,8 @@ export function useRetirement(project: DeploymentProject) {
   const waiting = useRef(false);
   const origin = useRef<Scope | undefined>(undefined);
   const run = useCallback(
-    async (command: Command) => {
-      if (waiting.current) return;
+    async (command: Command): Promise<boolean> => {
+      if (waiting.current) return false;
       const seq = Symbol("retirement");
       sequence.current = seq;
       waiting.current = true;
@@ -191,7 +191,7 @@ export function useRetirement(project: DeploymentProject) {
       try {
         if (!origin.current || (command.type === "load" && !poll)) {
           const result = await bridge<{ deployments?: Workspace[] }>(base + "deployments");
-          if (seq !== sequence.current) return;
+          if (seq !== sequence.current) return false;
           const matches = result.deployments?.filter((x) => x?.deploymentId === id) ?? [];
           const target = matches[0];
           if (
@@ -220,7 +220,7 @@ export function useRetirement(project: DeploymentProject) {
           const previous = command.recheck;
           if (previous && previous.state === "review" && validPlan(previous, scope)) {
             result = await refreshPreview(scope, previous);
-            if (seq !== sequence.current) return;
+            if (seq !== sequence.current) return false;
             if (
               validPlan(result, scope) &&
               result.state === "review" &&
@@ -255,7 +255,7 @@ export function useRetirement(project: DeploymentProject) {
               destroy: p.cloudWrite,
             });
           } catch (error) {
-            if (seq !== sequence.current) return;
+            if (seq !== sequence.current) return false;
             const conflict = error instanceof BridgeRequestError && error.status === 409;
             const refresh =
               command.action === "approve" &&
@@ -273,7 +273,7 @@ export function useRetirement(project: DeploymentProject) {
             )
               throw error;
             result = await (refresh ? refreshPreview(scope, p) : read());
-            if (seq !== sequence.current) return;
+            if (seq !== sequence.current) return false;
             if (result.state === "idle" || !validPlan(result, scope) || unchanged(result, p))
               throw error;
             recovered = true;
@@ -281,10 +281,10 @@ export function useRetirement(project: DeploymentProject) {
               setNotice(t("replanned") + (refresh ? " · " + errorText(error) : ""));
           }
         }
-        if (seq !== sequence.current) return;
+        if (seq !== sequence.current) return false;
         if (result?.state === "idle" && command.type === "load" && !poll) {
           setPlan(undefined);
-          return;
+          return true;
         }
         if (
           result?.state === "idle" ||
@@ -299,11 +299,13 @@ export function useRetirement(project: DeploymentProject) {
         }
         stale.current = undefined;
         setPlan(result.state === "rejected" ? undefined : result);
+        return true;
       } catch (error) {
         if (seq === sequence.current) {
           setPlan(undefined);
           setFailure(errorText(error));
         }
+        return false;
       } finally {
         if (seq === sequence.current) {
           waiting.current = false;

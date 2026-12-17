@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
+import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { Button } from "@/components/ui/button.js";
 import { Checkbox } from "@/components/ui/checkbox.js";
 import { Input } from "@/components/ui/input.js";
@@ -149,14 +150,18 @@ type Props = {
 export function RetirementDialog({ project, close, remove, finish }: Props) {
   const t = useRetirementText();
   const { busy, failure, plan, run, retry, notice } = useRetirement(project);
+  const platform = useOptionalPlatform();
+  const canClearCloudLogin = typeof platform?.clearEmbeddedBrowserData === "function";
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
   const [checked, setChecked] = useState(false);
+  const [clearCloudLogin, setClearCloudLogin] = useState(false);
   const [expired, setExpired] = useState(false);
   const [verified, setVerified] = useState(false);
   useEffect(() => {
     setConfirming(false);
     setChecked(false);
+    setClearCloudLogin(false);
     setTyped("");
     setVerified(false);
   }, [plan?.id, plan?.digest, plan?.version, project.id]);
@@ -197,6 +202,7 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
   const choose = () => {
     setTyped("");
     setChecked(false);
+    setClearCloudLogin(false);
     setConfirming(true);
   };
   const decide = () => {
@@ -208,13 +214,22 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
       setConfirming(false);
       return;
     }
+    const clearLogin = clearCloudLogin;
     setConfirming(false);
+    setClearCloudLogin(false);
     void run({
       type: "decide",
       action: resume ? "resume" : "approve",
       plan,
       name: typed,
       acknowledged: checked,
+    }).then(async (ok) => {
+      if (!ok || !clearLogin) return;
+      try {
+        await platform?.clearEmbeddedBrowserData?.("all");
+      } catch {
+        // 清理失败不改变已提交的退役结果；可在设置里重试清理。
+      }
     });
   };
   const status = plan?.state;
@@ -454,6 +469,16 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
                         onCheckedChange={(value) => setChecked(value === true)}
                       />
                       <span>{t("danger")}</span>
+                    </label>
+                  )}
+                  {canClearCloudLogin && (
+                    <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-border bg-surface p-3">
+                      <Checkbox
+                        className="mt-0.5"
+                        checked={clearCloudLogin}
+                        onCheckedChange={(value) => setClearCloudLogin(value === true)}
+                      />
+                      <span>{t("clearCloudLogin")}</span>
                     </label>
                   )}
                   <label className="block space-y-1.5">

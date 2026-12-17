@@ -4,7 +4,7 @@ import type {
   AuthorityObservation,
   AuthorityPort,
 } from "../../authorityContract.js";
-import { camDOM, readCamEditor } from "./camDOM.js";
+import { camDOM, readCamEditor, writeCamEditor } from "./camDOM.js";
 
 const origin = "https://console.cloud.tencent.com";
 const start = origin + "/cam";
@@ -268,4 +268,5 @@ export const camAuthority = {
   accepts,
   run,
   readEditor: readCamEditor,
+  writeEditor: writeCamEditor,
 };

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Archive, CheckCircle2, FileText, LoaderCircle, Trash2 } from "lucide-react";
+import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { useOptionalBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { clearBrowserRecentVisitsForTask } from "@/store/browserRecentVisitsStore.js";
@@ -41,11 +42,14 @@ export function FinishContent({
   remove,
 }: Props & { service?: SessionPorts["service"] }) {
   const t = useRetirementText();
+  const platform = useOptionalPlatform();
+  const canClearCloudLogin = typeof platform?.clearEmbeddedBrowserData === "function";
   const [round, load] = useState(0),
     [submitting, save] = useState(false);
   const [plan, show] = useState<FinishPlan>();
   const [ask, confirm] = useState(false),
     [checked, ack] = useState(false),
+    [clearCloudLogin, ackClearCloudLogin] = useState(false),
     [typed, type] = useState("");
   const [failure, fail] = useState("");
   const writing = useRef(false),
@@ -59,6 +63,7 @@ export function FinishContent({
     confirm(false);
     type("");
     ack(false);
+    ackClearCloudLogin(false);
     show(undefined);
     fail("");
     if (!service) fail(t("finish.unavailable"));
@@ -97,12 +102,20 @@ export function FinishContent({
     save(true);
     fail("");
     const id = generation.current;
+    const clearLogin = clearCloudLogin;
     try {
       const status = await finishSession({ service, project, tasks: current.current }, plan);
       if (status === "deleted")
         clearBrowserRecentVisitsForTask(plan.address.workspacePath, plan.address.taskId);
       if (status === "archived" || status === "deleted")
         forget(plan.address.workspacePath, plan.address.taskId);
+      if ((status === "archived" || status === "deleted") && clearLogin) {
+        try {
+          await platform?.clearEmbeddedBrowserData?.("all");
+        } catch {
+          // 会话清理已完成；云登录信息清理失败可在设置里重试。
+        }
+      }
       await refresh();
       if (id === generation.current) load((n) => n + 1);
     } catch (e) {
@@ -189,6 +202,18 @@ export function FinishContent({
                       plan.report ? "finish.report" : deleting ? "finish.permanent" : "finish.hide",
                     )}
                   </label>
+                  {canClearCloudLogin && !plan.report ? (
+                    <label className="flex items-start gap-2 rounded-lg border border-border p-3">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 shrink-0"
+                        disabled={submitting}
+                        checked={clearCloudLogin}
+                        onChange={(e) => ackClearCloudLogin(e.target.checked)}
+                      />
+                      {t("finish.clearCloudLogin")}
+                    </label>
+                  ) : null}
                   {deleting ? (
                     <label className="block space-y-1.5">
                       <span>{t("finish.type", { name: project.name })}</span>

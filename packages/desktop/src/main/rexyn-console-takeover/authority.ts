@@ -390,8 +390,22 @@ export async function executeAuthority(
       check();
       await operator.verify(false);
       check();
-      guest.selectAll();
-      await bounded(guest.insertText(text));
+      const write = driver.writeEditor;
+      let applied = false;
+      if (write) {
+        // 受管编辑器（Monaco）优先直接写完整模型，避免 selectAll/insertText
+        // 在虚拟化编辑器上留下空内容；不可用时退回原生输入，再由 readEditor 核对。
+        try {
+          applied = (await bounded(guest.executeJavaScript(write(text)))) === true;
+        } catch {
+          applied = false;
+        }
+        check();
+      }
+      if (!applied) {
+        guest.selectAll();
+        await bounded(guest.insertText(text));
+      }
       await wait(180);
       check();
     },
