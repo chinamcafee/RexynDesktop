@@ -38,3 +38,15 @@ export async function bringConsoleWindowFront(
   }
   return !win.isDestroyed() && win.isFocused() && win.isVisible() && !win.isMinimized();
 }
+
+export async function foregroundConsoleWindow(
+  win: BrowserWindow | undefined,
+  session: string,
+  ensureTab?: () => Promise<unknown>,
+): Promise<void> {
+  if (!win || win.isDestroyed()) return;
+  if (!win.isFocused() || win.isMinimized() || !win.isVisible()) {
+    await bringConsoleWindowFront(win, session);
+  }
+  await ensureTab?.();
+}

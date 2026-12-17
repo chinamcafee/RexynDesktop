@@ -35,7 +35,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 1. `rexyn_delivery_status` 返回 `nextAction.kind=grant_permission` 或非恢复型 `*_authorization` 时，调用 `rexyn_cloud_grant`（`vendor_id`、`identity_id`、`delivery_id`）。工具会返回 `grant_advice`、`providerPlan`、`workflow` 并打开受管控制台；若 `console.state` 为 `queued/claimed/inspecting`，用原任务等待到 `reviewed`，不要重开页面或并行操作。
 2. 恢复任务上下文后，用 `$control-browser`（Browser Use）接管右侧同一标签页；DOM 定位不到、被遮挡或不可交互时，在 `rules` 允许下切 Computer Use 完成**同一动作**。只读核对也可用随包云 CLI/SDK（通过 `rexyn_cloud_tools`/受管调用）确认云端事实，禁止使用系统另装 CLI、私钥文件或其它身份。
 3. 严格按 `providerPlan` 与 `workflow` 补齐：存储步骤按计划创建/复用私有桶、部署角色管理策略、专用实例运行角色与数据面策略、绑定实例角色；使用角色/策略文档逐项核对名称、内容与状态，不新增通配权限、不扩大地域/桶/前缀、不改无关角色。一般权限缺口只补 `deniedAction` 对应的最小动作/资源条件；需要本人登录/MFA/短信验证码时等待提问框，不猜测验证码或 Cookie。
-4. 控制台写入成功后独立回读策略、角色、桶、实例绑定；调用 `rexyn_cloud_grants_sync` 写回实际绑定（自定义策略必须带真实 actions）。用原任务最新 `id/version/digest` 调 `rexyn_delivery_resume`，Bridge 会从原步骤重新验证并继续仓库/blob/发布/受管访问。
+4. 控制台写入成功后独立回读策略、角色、桶、实例绑定；调用 `rexyn_cloud_grants_sync` 写回实际绑定（自定义策略必须带真实 actions）。用原任务最新 `id/version/digest` 调 `rexyn_delivery_resume`，Bridge 会从原步骤重新验证并继续仓库/blob/发布/受管访问。storage 缺口可能逐项暴露，多轮出现时继续同一自动闭环，不因反复阻断就交给用户。
 5. 只有云端明确拒绝、身份/账号冲突、权限范围需要超出已签计划，或登录/验证/MFA 必须本人完成时才询问用户；不要把技术性失败、编辑器校验、超时、页面结构调整或可自动重试的资源创建交给用户处理。
 
 ## 完整交付的专用存储授权

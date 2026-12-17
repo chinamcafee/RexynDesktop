@@ -1,8 +1,13 @@
+/* oxlint-disable eslint(max-lines) -- 受管控制台执行器单循环持有返回监听、授权领取与遗留任务，拆分会引入跨模块状态竞态。 */
 import { BrowserWindow, net, webContents, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
-import { bringConsoleWindowFront, FOREGROUND_COOLDOWN_MS } from "./rexynConsoleForeground.js";
+import {
+  bringConsoleWindowFront,
+  foregroundConsoleWindow,
+  FOREGROUND_COOLDOWN_MS,
+} from "./rexynConsoleForeground.js";
 import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
 import {
   captureIdentityPage,
@@ -259,7 +264,12 @@ async function openReview(ex: Executor, t: ReviewTicket, live: () => boolean, ta
         localSessions.get(w.webContents.id) === t.session,
     );
     if (windows.length === 1) {
-      if (!windows[0]?.isFocused()) return windows[0];
+      const solo = windows[0];
+      if (!solo) return;
+      if (!solo.isFocused()) {
+        await foregroundConsoleWindow(solo, t.session);
+        if (!solo.isFocused()) return solo;
+      }
       return open(
         ex,
         {
@@ -345,6 +355,13 @@ async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void>
       (id) => ex.main(id) && localSessions.get(id) === t.session,
     );
     const win = original?.win ?? (await openReview(ex, t, live));
+    await foregroundConsoleWindow(
+      win,
+      t.session,
+      original?.guest && !original.guest.isDestroyed()
+        ? () => ex.manager.ensureConsoleVisible(original.guest!.id, win!.id, t.session)
+        : undefined,
+    );
     const guest = original
       ? original.guest
       : win && !win.isDestroyed() && win.isFocused()
