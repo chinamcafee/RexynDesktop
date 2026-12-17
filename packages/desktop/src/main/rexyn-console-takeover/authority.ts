@@ -123,7 +123,10 @@ export async function authorityPageStatus(
     return state.issue;
   // 本人登录后只交还一次读取机会。账号菜单若需展开，必须等前台重新取得独占控制。
   if (!requireProof) return "ready";
-  if (state.issue) return state.issue;
+  // 账号/操作人菜单读不到时由前台执行器自动降级为会话级证明；这里不能
+  // 提前返回 verify_account/verify_operator 把任务交给人工。
+  if (state.issue && state.issue !== "account_unverified" && state.issue !== "operator_unverified")
+    return state.issue;
   // 不在角色/策略详情页时，交给下一次 Recheck 重新导航，不在错误页套用角色证明。
   if (!driver.site(url)) return "ready";
   const problem = await roleEvidence(t, guest, driver, url);
@@ -161,9 +164,12 @@ export async function observeAuthorityReturn(
       const state = await operatorState(t, guest, current);
       if (!current()) return "busy";
       if (state.issue) {
-        if (state.menu && !win.isFocused()) return "window_inactive";
-        if (!state.menu || !["account_unverified", "operator_unverified"].includes(state.issue))
-          return state.issue;
+        const unverified =
+          state.issue === "account_unverified" || state.issue === "operator_unverified";
+        if (!unverified) return state.issue;
+        // 菜单证据读不到是可自动降级的缺口：前台执行器会走会话级证明，
+        // 失焦时由自动前台化处理，不把用户挡在人工核对上。
+        if (!win.isFocused() && !allowsPassive(t)) return "window_inactive";
       }
     }
     return win.isFocused() || allowsPassive(t) ? "ready" : "window_inactive";

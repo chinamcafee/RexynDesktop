@@ -982,6 +982,47 @@ export class BrowserGuestManager {
 
   private consoleWindow?: number;
 
+  // 受管控制台需要前台标签页证据时，切回已绑定的受管标签并等待渲染器确认。
+  // 只改变激活态，不改 owner、地址或页面内容，也不轮询时重复触发。
+  async ensureConsoleVisible(id: number, windowId: number, sessionId: string): Promise<boolean> {
+    const candidates = [...this.tabs.values()].filter(
+      (tab) => tab.guest?.id === id && tab.lifecycle !== "closed",
+    );
+    const tab = candidates[0];
+    const guest = tab?.guest;
+    if (
+      candidates.length !== 1 ||
+      !tab ||
+      !guest ||
+      !sessionId ||
+      sessionId === BROWSER_VIEW_DRAFT_SESSION_ID ||
+      this.consoleWindow !== undefined ||
+      tab.pendingCdpCommands ||
+      tab.viewportMutation ||
+      tab.guestTeardownFlight ||
+      tab.lifecycle !== "active" ||
+      tab.guestLifecycle !== "attached" ||
+      tab.owner.remoteSessionId ||
+      tab.owner.clientMode !== "desktop-continuous" ||
+      tab.owner.windowId !== windowId ||
+      tab.owner.sessionId !== sessionId
+    )
+      return false;
+    const ok = () =>
+      this.isActiveLocalGuest(id, windowId, sessionId) &&
+      tab.rendererVisible === true &&
+      tab.active;
+    if (ok()) return true;
+    this.selectTab(tab, true);
+    const until = Date.now() + 2200;
+    while (Date.now() < until) {
+      if (ok()) return true;
+      if (this.tabs.get(tab.tabId) !== tab || tab.guest !== guest) return false;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    return ok();
+  }
+
   // 曾按地址前缀取第一个 tab，同源的另一个项目也可能被操作。
   // 只为当前窗口和原会话在本机持有的可见 guest 发短时独占权。
   reserveConsoleGuest(id: number, windowId: number, sessionId: string, foreground: () => boolean) {

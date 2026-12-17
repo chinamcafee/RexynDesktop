@@ -112,13 +112,16 @@ export async function passiveInspection(
   const state = await operatorState(t, guest, valid);
   if (!valid() || guest.isDestroyed() || guest.getURL() !== url)
     return { result: "navigation_changed" };
-  if (state.issue)
-    return {
-      result:
-        state.menu && ["account_unverified", "operator_unverified"].includes(state.issue)
-          ? "window_inactive"
-          : state.issue,
-    };
+  const unverified =
+    state.issue === "account_unverified" || state.issue === "operator_unverified";
+  // 被动只读盘点拿不到账号菜单时自动降级为会话级证明；明确的换号/换人
+  // 仍由 evidenceIssue 返回并在这里拦截，写入路径另有页面探针复核。
+  if (state.issue && !unverified) return { result: state.issue };
+  const proof =
+    state.proof ||
+    (unverified
+      ? operatorDigest(t.id, t.vendor, t.policy.account, SESSION_OPERATOR_ACTOR)
+      : "");
   if (!driver.site(url) && !driver.landing(url)) return { result: "navigation_changed" };
   if (driver.site(url)) {
     const issue = await roleEvidence(t, guest, driver, url);
@@ -131,7 +134,7 @@ export async function passiveInspection(
     observation: {
       passive: true,
       sdkBindings: true,
-      operatorProof: state.proof,
+      operatorProof: proof,
       complete: true,
       account: t.policy.account,
       role: t.policy.role,

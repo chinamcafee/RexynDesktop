@@ -2,6 +2,7 @@ import { BrowserWindow, net, webContents, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
+import { bringConsoleWindowFront, FOREGROUND_COOLDOWN_MS } from "./rexynConsoleForeground.js";
 import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
 import {
   captureIdentityPage,
@@ -412,6 +413,8 @@ type ConsoleReturn = {
   evidence?: string;
   page?: string;
   loadingSince?: number;
+  foregroundTries?: number;
+  nextForegroundAt?: number;
 };
 const returns = new Map<string, ConsoleReturn>();
 
@@ -539,7 +542,23 @@ async function checkReturns(ex: Executor, pid: number) {
       if (!ex.manager.isActiveLocalGuest(guest.id, win.id, t.session)) return "tab_inactive";
       return "";
     };
-    const hidden = visibility();
+    let hidden = visibility();
+    if (
+      (hidden === "window_inactive" || hidden === "tab_inactive") &&
+      !win.isDestroyed() &&
+      ex.main(win.webContents.id) &&
+      localSessions.get(win.webContents.id) === t.session
+    ) {
+      const tries = entry.foregroundTries ?? 0;
+      if (tries < 3 && Date.now() >= (entry.nextForegroundAt ?? 0)) {
+        entry.foregroundTries = tries + 1;
+        entry.nextForegroundAt = Date.now() + FOREGROUND_COOLDOWN_MS + 200;
+        const focused = await bringConsoleWindowFront(win, t.session);
+        if (focused && guest && !guest.isDestroyed())
+          await ex.manager.ensureConsoleVisible(guest.id, win.id, t.session);
+        if (returns.get(id) === entry && Date.now() < entry.until) hidden = visibility();
+      }
+    }
     if (hidden) {
       if (hidden !== entry.issue) {
         await delay(140);
@@ -627,15 +646,17 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
     // 原标签已在眼前时不发第二次打开通知，避免导航和渲染器的面板切换互相打断。
     const host = tab.owner ? webContents.fromId(tab.owner) : undefined;
     const bound = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : undefined;
-    const selected =
-      bound &&
-      !bound.isDestroyed() &&
-      bound.isVisible() &&
-      !bound.isMinimized() &&
-      ex.main(bound.webContents.id) &&
-      localSessions.get(bound.webContents.id) === t.session &&
-      tab.guest &&
-      ex.manager.isActiveLocalGuest(tab.guest, bound.id, t.session);
+    const isSelected = () =>
+      !!(
+        bound &&
+        !bound.isDestroyed() &&
+        bound.isVisible() &&
+        !bound.isMinimized() &&
+        ex.main(bound.webContents.id) &&
+        localSessions.get(bound.webContents.id) === t.session &&
+        tab.guest &&
+        ex.manager.isActiveLocalGuest(tab.guest, bound.id, t.session)
+      );
     const owners = BrowserWindow.getAllWindows().filter(
       (w) =>
         !w.isDestroyed() &&
@@ -643,7 +664,21 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         localSessions.get(w.webContents.id) === t.session,
     );
     const origin = owners.length === 1 ? owners[0] : undefined;
-    // 无前台会话时只能观察已经绑定的可见页，不发送开页、切标签或导航通知。
+    if (origin) {
+      const guestId = tab.guest;
+      const tabBound =
+        !!guestId &&
+        ex.manager.getTabOwnerByWebContentsId(guestId)?.tabId === tab.tabId &&
+        ex.manager.isActiveLocalGuest(guestId, origin.id, t.session);
+      const needWindow = !origin.isFocused() || origin.isMinimized() || !origin.isVisible();
+      if (needWindow || (guestId && !tabBound)) {
+        const focused = await bringConsoleWindowFront(origin, t.session);
+        if (focused && guestId && !tabBound)
+          await ex.manager.ensureConsoleVisible(guestId, origin.id, t.session);
+      }
+    }
+    const selected = isSelected();
+    // 自动前台化仍未取得窗口/标签时只观察已绑定的可见页，不发送开页或导航通知。
     const deferred =
       !!origin && !selected && (!origin.isFocused() || origin.isMinimized() || !origin.isVisible());
     const win =
