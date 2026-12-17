@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 import {
   browserEvidence,
   evidenceIssue,
   operatorDigest,
   guardedAction,
+  toggleAccountDrawer,
+  type DrawerBinding,
 } from "./browserIdentity.js";
 import type {
   AuthorityTicket,
@@ -63,13 +66,18 @@ export function validDirectory(t: AuthorityTicket) {
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 type Check = () => boolean;
 
-export async function operatorState(t: AuthorityTicket, guest: WebContents, valid: Check) {
-  const read = await browserEvidence(guest, t.vendor, t.policy.account, valid);
+export async function operatorState(
+  t: AuthorityTicket,
+  guest: WebContents,
+  valid: Check,
+  binding?: DrawerBinding,
+) {
+  const read = await browserEvidence(guest, t.vendor, t.policy.account, valid, binding);
   let issue = evidenceIssue(read);
   const proof =
     !issue && read.actor ? operatorDigest(t.id, t.vendor, t.policy.account, read.actor) : "";
   if (!issue && t.operatorProof && proof !== t.operatorProof) issue = "operator_changed";
-  return { issue, proof, actor: read.actor, menu: read.menu };
+  return { issue, proof, actor: read.actor, menu: read.menu, drawerOpen: read.drawerOpen };
 }
 
 // No browser command port, renderer-supplied code or begin callback is available here.
@@ -162,6 +170,7 @@ export async function roleEvidence(
 // Raw identifiers live only for this foreground operation. Each page and each
 // write must still show the same independently identified operator.
 export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check: () => void) {
+  let binding: DrawerBinding | undefined;
   let actor = "",
     proof = "",
     verifiedURL = "";
@@ -175,27 +184,56 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
   };
   const read = async () => {
     check();
-    const v = await operatorState(t, guest, current);
+    const v = await operatorState(t, guest, current, binding);
     check();
     if (!v.issue && actor && actor !== v.actor) throw new Error("operator_changed");
     return v;
   };
   return {
-    async verify(allowHover: boolean) {
+    async verify(allowMenu: boolean, fresh = false) {
+      // 每次进入新页面、写前必须重读当前账号，不能用前次菜单证据跨页或跨写。
+      if (fresh && binding) allowMenu = true;
+      if (allowMenu) binding = undefined;
+      let opened: { key: string; point: { x: number; y: number } } | undefined;
+      let closing = false;
       const url = guest.getURL();
       let moved = false;
       const until = Math.min(Date.parse(t.expiresAt), Date.now() + 7200);
       for (;;) {
         const v = await read();
         if (guest.getURL() !== url) throw new Error("navigation_changed");
+        if (closing && v.drawerOpen && !v.issue && Date.now() < until) {
+          await pause(60);
+          continue;
+        }
         if (!v.issue && v.actor && v.proof) {
+          if (opened) {
+            if (!v.drawerOpen || Date.now() >= until) throw new Error("account_unverified");
+            check();
+            await toggleAccountDrawer(
+              guest,
+              t.vendor,
+              url,
+              t.policy.account,
+              opened.point,
+              opened.key,
+              v.actor,
+            );
+            check();
+            binding = { key: opened.key, actor: v.actor };
+            opened = undefined;
+            closing = true;
+            await pause(65);
+            continue;
+          }
+          if (closing && v.drawerOpen) throw new Error("account_unverified");
           actor = v.actor;
           proof = v.proof;
           verifiedURL = url;
           return;
         }
         if (
-          !allowHover ||
+          !allowMenu ||
           !["page_loading", "account_unverified", "operator_unverified"].includes(v.issue) ||
           Date.now() >= until
         )
@@ -204,6 +242,7 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
           const point = v.menu;
           const confirmed = await read();
           if (
+            confirmed.menu?.drawer !== point.drawer ||
             confirmed.menu?.x !== point.x ||
             confirmed.menu.y !== point.y ||
             confirmed.issue !== v.issue
@@ -212,8 +251,14 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
           check();
           if (guest.getURL() !== url || guest.isLoadingMainFrame())
             throw new Error("navigation_changed");
-          // 元素来自当前受管页面。只移动页内鼠标，不能点击、滚动或接管系统鼠标。
-          guest.sendInputEvent({ type: "mouseMove", x: point.x, y: point.y });
+          if (point.drawer) {
+            opened = { key: randomUUID(), point };
+            await toggleAccountDrawer(guest, t.vendor, url, t.policy.account, point, opened.key);
+            check();
+          } else {
+            // 宽屏仍使用页内悬停，不移动系统鼠标。
+            guest.sendInputEvent({ type: "mouseMove", x: point.x, y: point.y });
+          }
           moved = true;
         }
         await pause(130);
@@ -221,7 +266,7 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
     },
     guard(code: string) {
       if (!actor || verifiedURL !== guest.getURL()) throw new Error("operator_unverified");
-      return guardedAction(t.vendor, verifiedURL, t.policy.account, actor, code);
+      return guardedAction(t.vendor, verifiedURL, t.policy.account, actor, code, binding);
     },
     bind(value: AuthorityObservation): AuthorityObservation {
       if (!actor || !proof) throw new Error("operator_unverified");

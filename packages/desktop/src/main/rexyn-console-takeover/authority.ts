@@ -372,7 +372,7 @@ export async function executeAuthority(
     },
     async dispatch(x) {
       check();
-      await operator.verify(false);
+      await operator.verify(false, true);
       if (sent || !(await begin(operator.bind(x)))) throw new Error("control_held");
       sent = true;
       check();

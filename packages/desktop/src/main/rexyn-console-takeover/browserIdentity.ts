@@ -17,7 +17,12 @@ export type IdentityState = {
   account: "unknown" | "verified" | "account_unverified" | "account_changed";
   operator: "unknown" | "verified" | "operator_unverified" | "operator_changed";
 };
-type Evidence = IdentityState & { actor?: string; menu?: { x: number; y: number } };
+type Evidence = IdentityState & {
+  actor?: string;
+  menu?: { x: number; y: number; drawer?: boolean };
+  drawerOpen?: boolean;
+};
+export type DrawerBinding = { key: string; actor: string };
 export const emptyState = (page: IdentityState["page"]): IdentityState => ({
   page,
   login: "unknown",
@@ -27,7 +32,7 @@ export const emptyState = (page: IdentityState["page"]): IdentityState => ({
 
 // 只读探针没有事件、滚动、导航或存储接口。只从账号区读取具名字段，角色正文和昵称不能证明登录人。
 // 它也在实际输入的同一隔离脚本内执行，避免检查和填写之间换号。
-const observe = String.raw`(({rule,href,account,until})=>{
+const observe = String.raw`(({rule,href,account,until,binding})=>{
  const state={page:"ready",login:"unknown",account:"unknown",operator:"unknown"};
  const stop=page=>({...state,page});
  if(window!==window.top||location.href!==href||Date.now()>=until)return stop("navigation_changed");
@@ -51,12 +56,16 @@ const observe = String.raw`(({rule,href,account,until})=>{
  const unique=items=>items.length===1?items[0]:null;
  const semantic=find('button[aria-label],[role=button][aria-label],[aria-haspopup=menu],[data-role=account-menu],header p,[role=banner] p')
    .filter(e=>allowed(e)&&inRoot(e)&&/^(?:账号信息|账户信息|账号菜单|我的账号|个人信息|当前账号|主账号|account(?: menu| information)?|profile)$/i.test(e.getAttribute("aria-label")||text(e)));
- const trigger=unique(semantic)||(!semantic.length&&unique(find(rule.menu).filter(e=>allowed(e)&&inRoot(e))));
+ const drawer=rule.drawer&&innerWidth<=rule.drawer.width?rule.drawer:null;
+ const candidates=drawer?find(drawer.toggle).filter(e=>allowed(e)&&inRoot(e)):[];
+ if(candidates.length>1)return {...state,account:"account_unverified",operator:"operator_unverified"};
+ const avatar=unique(candidates);
+ const trigger=avatar||unique(semantic)||(!semantic.length&&unique(find(rule.menu).filter(e=>allowed(e)&&inRoot(e))));
  if(trigger){
    const link=trigger.getAttribute("aria-controls");
    const menu=link&&document.getElementById(link);
    if(menu&&visible(menu)&&allowed(menu))roots.push(menu);
-   if(rule.portal)roots.push(...find(rule.portal).filter(allowed));
+   if(rule.portal&&!avatar)roots.push(...find(rule.portal).filter(allowed));
  }
  // 相邻内联标签的 innerText 可能没有分隔。仅在可见的账号区拼接有边界的字段。
  const labeledText=el=>{
@@ -93,11 +102,38 @@ const observe = String.raw`(({rule,href,account,until})=>{
      if(n.getAttribute("data-account-type")==="root")root=true;
      if(["member","subuser","role"].includes(n.getAttribute("data-account-type")))member=true;
    }
+   // 窄屏外层只有头像和昵称。只能从专用抽屉读取文字身份，独立结构化冲突仍须拦截。
+   if(avatar)continue;
    scan(value,rule.tenantLabels,owners);
    scan(value,rule.actorLabels,actors);
    // “主账号 ID”是归属字段，只有独立的主账号标志才能说明操作者是主账号本人。
    root ||= test("(?:^|\\s)(?:"+rule.rootBadge+")(?=\\s|$)",value);
    member ||= test(rule.memberBadge,value);
+ }
+ // 窄屏抽屉挂载在页面根部。独立解析带标签的编号，不能扫描昵称、菜单正文或角色详情。
+ const panels=avatar?find(drawer.panel).filter(allowed):[];
+ const panel=unique(panels);
+ if(panels.length>1)return stop("navigation_changed");
+ if(panel){
+   state.drawerOpen=true;
+   const within=s=>Array.from(panel.querySelectorAll(s)).filter(e=>allowed(e)&&visible(e));
+   const badge=unique(within(drawer.badge));
+   const kind=badge&&text(badge);
+   const values=within(drawer.field).map(e=>labeledText(e).replace(/\s/g,""));
+   const field=label=>{
+     const lines=values.filter(v=>v.startsWith(label+":")||v.startsWith(label+"："));
+     const v=lines.length===1&&lines[0].slice(label.length+1);
+     return v&&identifier.test(v)?v:"";
+   };
+   const owner=field(kind==="主账号"?"账号ID":"主账号ID");
+   const actor=kind==="主账号"?owner:kind==="子用户"?field("子用户ID"):"";
+   if(owner&&account&&owner!==account)return {...state,account:"account_changed"};
+   if(!owner||!actor)return {...state,account:owner?"verified":"account_unverified",operator:"operator_unverified"};
+   add(owners,owner);add(actors,actor);member=kind!=="主账号";root=!member;
+ }
+ // 收起后只接受本次前台取证在同一隔离文档、同一未变化头像上留下的短期标记。
+ if(avatar&&!panel&&binding&&globalThis.__rexynDrawer?.(binding.key,avatar)){
+   add(owners,account);add(actors,binding.actor);
  }
  // 登录、账号归属和有效操作人分别报告。退出入口只说明会话状态，不能为操作者签名。
  const signedIn=find('button,[role=menuitem],[role=button],a').some(e=>inRoot(e)&&allowed(e)&&/^(退出登录|退出登录状态|退出账号|安全退出|sign out|log out)$/i.test(text(e)));
@@ -118,7 +154,7 @@ const observe = String.raw`(({rule,href,account,until})=>{
    }
    const x=Math.round(r.x+r.width/2),y=Math.round(r.y+r.height/2);
    if(x>0&&y>0&&r.width>=8&&r.width<=220&&r.height>=8&&r.height<=110&&trigger.contains(document.elementFromPoint(x,y)))
-     return {...state,menu:{x,y}};
+     return {...state,menu:{x,y,drawer:!!avatar}};
  }
  if(!document.body.innerText.trim()&&!roots.length)return stop("page_loading");
  return state;
@@ -154,10 +190,12 @@ export function ticketLocation(start: string, href: string, login?: string, vend
   return location;
 }
 
-function probeCode(vendor: string, href: string, account: string) {
+function probeCode(vendor: string, href: string, account: string, binding?: DrawerBinding) {
   const rule = identityRules(vendor);
   if (!rule || sessionLocation(vendor, href) !== "same") throw new Error("navigation_changed");
-  return observe + "(" + JSON.stringify({ rule, href, account, until: Date.now() + 2400 }) + ")";
+  return (
+    observe + "(" + JSON.stringify({ rule, href, account, binding, until: Date.now() + 2400 }) + ")"
+  );
 }
 
 export async function browserEvidence(
@@ -165,6 +203,7 @@ export async function browserEvidence(
   vendor: string,
   account: string,
   valid: () => boolean,
+  binding?: DrawerBinding,
 ): Promise<Evidence> {
   if (!valid() || guest.isDestroyed()) return emptyState("panel_unavailable");
   const url = guest.getURL();
@@ -194,7 +233,7 @@ export async function browserEvidence(
     while (current() && Date.now() < until) {
       const state = await Promise.race([
         guest.executeJavaScriptInIsolatedWorld(1801, [
-          { code: probeCode(vendor, url, account) },
+          { code: probeCode(vendor, url, account, binding) },
         ]) as Promise<Evidence>,
         new Promise<Evidence>((resolve) => {
           timer = setTimeout(
@@ -238,8 +277,9 @@ export function guardedAction(
   account: string,
   actor: string,
   code: string,
+  binding?: DrawerBinding,
 ) {
-  const current = probeCode(vendor, url, account);
+  const current = probeCode(vendor, url, account, binding);
   return (
     "(()=>{const s=" +
     current +
@@ -347,4 +387,79 @@ export function captureIdentityPage(
       if (initial && !initial.isDestroyed()) initial.off("did-start-navigation", invalidate);
     },
   };
+}
+
+// 只有持有前台租约的执行器可调用。两次命中同一入口后，在隔离世界再次检查并只切换
+// 该 div，不按文字、坐标或抽屉内的按钮点击。页面换代或遮挡时绝不补点。
+export async function toggleAccountDrawer(
+  guest: WebContents,
+  vendor: string,
+  url: string,
+  account: string,
+  point: { x: number; y: number },
+  key: string,
+  closeFor?: string,
+) {
+  const drawer = identityRules(vendor)?.drawer;
+  if (!drawer || guest.isDestroyed() || guest.getURL() !== url || guest.isLoadingMainFrame())
+    throw new Error("navigation_changed");
+  const config = JSON.stringify({ drawer, point, key, closeFor });
+  const script = `(()=>{
+    const {drawer,point,key,closeFor}=${config};
+    const s=${probeCode(vendor, url, account)};
+    if(s.page!=="ready"||s.login==="login_required"||innerWidth>drawer.width)return false;
+    const nodes=Array.from(document.querySelectorAll(drawer.toggle)).filter(e=>e.getClientRects().length&&e.checkVisibility({opacityProperty:true,visibilityProperty:true}));
+    const a=nodes[0];
+    if(nodes.length!==1||!(a instanceof HTMLDivElement)||a.closest('a,button,form,main,article,table,[role=dialog],[inert],[hidden],[aria-hidden=true],[aria-disabled=true],[contenteditable=true]')||
+       a.querySelector('a,button,input,select,textarea,[role=button],[onclick]'))return false;
+    const box=a.getBoundingClientRect();
+    if(box.width<8||box.width>64||box.height<8||box.height>64||
+       Math.round(box.x+box.width/2)!==point.x||Math.round(box.y+box.height/2)!==point.y||
+       !a.contains(document.elementFromPoint(point.x,point.y)))return false;
+    if(!closeFor){
+      if(s.drawerOpen||!s.menu?.drawer||s.menu.x!==point.x||s.menu.y!==point.y)return false;
+      globalThis.__rexynDrawer=undefined;
+      globalThis.__rexynOpened=(token,node)=>token===key&&a===node;
+    }else{
+      if(!globalThis.__rexynOpened?.(key,a)||!s.drawerOpen||s.account!=="verified"||s.operator!=="verified"||s.actor!==closeFor)return false;
+      delete globalThis.__rexynOpened;
+      // 不保存编号。临时标记不跨文档、不跨步骤、不进被动观察；头像变化或人手介入即作废。
+      const deadline=performance.now()+8000;
+      const stop=()=>{
+        observer.disconnect();
+        for(const type of ["visibilitychange","pointerdown","keydown","pagehide"])window.removeEventListener(type,invalidate,true);
+        if(globalThis.__rexynDrawer===check)delete globalThis.__rexynDrawer;
+      };
+      // 策略列表查询会向已核实的搜索框发送 Enter。账号菜单内的按键仍立即失效。
+      const invalidate=e=>{
+        if(!e.isTrusted)return;
+        if(e.type==="keydown"&&e.key==="Enter"&&e.target instanceof HTMLInputElement&&
+           ["text","search"].includes(e.target.type)&&!e.target.closest(drawer.toggle))return;
+        stop();
+      };
+      const observer=new MutationObserver(stop);
+      const check=(token,node)=>{
+        if(observer.takeRecords().length){stop();return false}
+        return token===key&&node===a&&a.isConnected&&performance.now()<deadline;
+      };
+      observer.observe(a,{attributes:true,characterData:true,subtree:true,childList:true});
+      for(const type of ["visibilitychange","pointerdown","keydown","pagehide"])window.addEventListener(type,invalidate,true);
+      globalThis.__rexynDrawer=check;
+      setTimeout(stop,8000);
+    }
+    a.click();
+    return true;
+  })()`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const toggled: unknown = await Promise.race([
+      guest.executeJavaScriptInIsolatedWorld(1801, [{ code: script }]),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), 2500);
+      }),
+    ]);
+    if (toggled !== true) throw new Error("account_unverified");
+  } finally {
+    clearTimeout(timer);
+  }
 }

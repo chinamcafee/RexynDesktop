@@ -59,6 +59,8 @@ async function verify() {
      let created=false,attached=false,mode="plain",writes=[];
      const longRole="9210000000000000011";
      const compact=()=>mode.startsWith("compact-");
+     const drawerOnly=process.env.ACCOUNT_DRAWER==="1";
+     const drawerLogin=process.env.ACCOUNT_DRAWER==="handoff";
      let identityPage="";
      const delayed=process.env.LATE_ROLE==="1";
      const passiveLogin=process.env.PASSIVE_LOGIN==="1";
@@ -102,6 +104,19 @@ async function verify() {
       if(mode==="semantic"){
         banner='<nav role="banner"><b>主账号</b><span>账号 ID：123456</span></nav>';
         if(url.pathname==="/cam/role/detail")body='<dl><dt>角色名称</dt><dd>role-one</dd><dt>Role ARN</dt><dd>qcs::cam::uin/123456:<br>roleName/role-one</dd><dt>Role ID</dt><dd>42</dd></dl>共 0 项';
+      }
+      if(mode.startsWith("drawer-")){
+        // 腾讯云窄屏导航同时渲染两种入口。只有头像可见，点击才挂载抽屉，关闭后销毁。
+        const owner=mode==="drawer-wrong"?"111222":"123456";
+        const member=mode==="drawer-member"||mode==="drawer-drift";
+        const values=member?["子用户 ID: "+(mode==="drawer-drift"&&url.pathname==="/cam/policy"?"999888":"778899"),"主账号 ID: "+owner]:["账号 ID: "+owner];
+        const row=values.map(x=>'<span class="account-text">'+x+'</span>').join("");
+        const panel='<div class="sdk-menus-overlay sdk-menus-drawer-open"><div class="sdk-menus-drawer sdk-nav-v2-nav-user-info__drawer-box" style="position:fixed;top:50px;right:0;width:70%;height:100%;background:white"><div class="sdk-nav-v2-account-panel__info"><div class="sdk-nav-v2-account-panel__info-left">主账号 ID: 887766</div><span class="sdk-nav-v2-account-panel__info-tag">'+(member?"子用户":"主账号")+'</span><div class="sdk-nav-v2-account-panel__info-account">'+row+'</div></div><button onclick="'+send("forbidden")+'">退出</button></div></div>';
+        const avatar='<div class="sdk-nav-v2-nav-user-info-account-avatar" style="width:32px;height:32px" onclick="toggleAccount()"><span>示</span></div>';
+        banner='<div class="qc-header-nav" style="height:50px"><div class="sdk-nav-v2-nav-user-info"><div class="sdk-menus-dropdown" hidden>隐藏入口</div>'+avatar+(mode==="drawer-duplicate"?avatar:"")+'</div></div>';
+        portal='<script>window.toggles=0;function toggleAccount(){window.toggles++;const open=document.querySelector(".sdk-menus-overlay");if(open)open.remove();else document.body.insertAdjacentHTML("beforeend",'+JSON.stringify(panel)+')}</script>';
+        if(mode==="drawer-cover")portal+='<div style="position:fixed;inset:0;z-index:999"></div>';
+        if(mode==="drawer-mfa")portal+='<input type=password>';
       }
       if(mode==="denied")body='<div role="alert">当前用户没有权限访问该页面</div>';
       if(mode==="loading")body='<main aria-busy="true">正在加载</main>';
@@ -157,7 +172,7 @@ async function verify() {
       }
       return new Response('<!doctype html><body><header>'+banner+'</header>'+portal+(mode==="mfa"?'<input type=password>':body)+'</body>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
      });
-     const win=new BrowserWindow({width:840,height:580,webPreferences:{webviewTag:true,backgroundThrottling:!process.env.SKIP_HANDOFF}});
+     const win=new BrowserWindow({width:drawerOnly||drawerLogin?654:840,height:580,webPreferences:{webviewTag:true,backgroundThrottling:!process.env.SKIP_HANDOFF}});
      const mgr=new BrowserGuestManager();
      const ready=new Promise(resolve=>win.webContents.once("did-attach-webview",(_event,w)=>resolve(w)));
      await win.loadURL("data:text/html,"+encodeURIComponent('<webview style="width:100vw;height:100vh" src="'+start+'"></webview>'));
@@ -183,6 +198,7 @@ async function verify() {
       let began=false;
       const x=await executeAuthority(t,fixture,guest,mgr,async obs=>{
        assert.equal(began,false);assert.match(obs.operatorProof,/^[a-f0-9]{64}$/);
+       if(phase==="drawer-replaced")await guest.executeJavaScript("const avatar=document.querySelector('.sdk-nav-v2-nav-user-info-account-avatar');avatar.replaceWith(avatar.cloneNode(true))");
        if(phase==="changed-while-begin")await guest.executeJavaScript("document.querySelector('header').innerHTML='<div data-account-id=123456 data-user-id=999999>子用户</div>'");
        if(step==="create"&&compact()){
          const entry=await guest.executeJavaScript("document.querySelector('textarea').value");
@@ -194,9 +210,34 @@ async function verify() {
       if(x.result!==expected)console.log("fixture state",new URL(guest.getURL()).pathname,await guest.executeJavaScript("document.visibilityState"),mgr.isActiveLocalGuest(guest.id,win.id,ticket.session));
       assert.equal(x.result,expected);
       if(phase==="changed-while-begin")assert.equal(x.readbackIssue,"operator_changed");
+      if(phase==="drawer-replaced")assert.equal(x.readbackIssue,"account_unverified");
       if(expected==="observed"&&compact())assert.equal(x.observation.bindings.length,4+Number(attached));
       if(expected!=="observed"&&compact())assert.equal(began,false);
       if(expected==="observed"){assert.match(x.observation.operatorProof,/^[a-f0-9]{64}$/);assert.equal(!!x.observation.policy,created);assert.equal(x.observation.relations.length,Number(attached));assert.equal(began,step!=="inspect")}
+     }
+     if(drawerOnly){
+       guest.setBackgroundThrottling(false);
+       assert((await guest.executeJavaScript("innerWidth"))<=768);
+       await run("inspect","observed","drawer-root");
+       assert.equal(await guest.executeJavaScript("window.toggles"),2);
+       await run("inspect","observed","drawer-member");
+       await run("inspect","account_changed","drawer-wrong");
+       await run("inspect","operator_changed","drawer-drift");
+       for(const phase of ["drawer-cover","drawer-duplicate","drawer-mfa"]){
+         await run("inspect",phase==="drawer-mfa"?"login_required":"account_unverified",phase);
+         assert.equal(await guest.executeJavaScript("window.toggles"),0);
+       }
+       mode="drawer-root";await guest.loadURL(start);
+       await guest.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+       const passive={...ticket,initial:true,roleId:"42",directory:{roleState:"verified",permissionState:"verified",bindings:[],policyState:"absent"}};
+       assert.equal((await executeAuthority(passive,noFocus,guest,mgr,()=>assert.fail("unexpected"),()=>true)).result,"window_inactive");
+       assert.equal(await guest.executeJavaScript("window.toggles"),0);
+       assert.deepEqual(writes,[]);
+       await run("create","submission_unknown","drawer-replaced");
+       assert.deepEqual(writes,[]);
+       for(const op of ["create","attach","detach","delete"])await run(op,"observed","drawer-root");
+       assert.deepEqual(writes,["create","attach","detach","delete"]);
+       console.log("654px: automatic account and actor, no extra effect");app.exit(0);return;
      }
      if(!process.env.HANDOFF_ONLY){
      // Ignore the real mouse in this isolated WebView while counting page and main-process inputs separately.
@@ -274,6 +315,7 @@ async function verify() {
      }
      if(process.env.SKIP_HANDOFF){app.exit(0);return}
      const previousWrites=writes.slice();
+     if(drawerLogin)mode="drawer-root";
      if(delayed)mode="late";
      // 本人验证使用受控空白页面模拟，登录完成前不允许发出任何写操作。
      const marks=new Map(),key=randomBytes(32).toString("hex"),token=randomBytes(24).toString("hex");
@@ -501,6 +543,11 @@ async function verify() {
        assert.equal(roleLoads,1+policyRechecks,"no reload while waiting for role evidence");
        console.log("late role proof: blur paused, no stale input, one readback after role became visible");
      }
+     if(drawerLogin){
+       assert.equal(await landing.executeJavaScript("window.toggles"),2);
+       assert.equal(landing.getURL(),start+"/policy");
+       assert.equal(outcomes.filter(x=>x==="login_required").length,1);
+     }
      assert.equal(opens.length,1);
      assert.deepEqual(writes,previousWrites);
      if(!closePanel)console.log("signed login handoff: single original tab, observed role and policies, no extra grant");
@@ -525,6 +572,7 @@ async function verify() {
         LATE_ROLE: process.env.REXYN_DELAYED_ROLE,
         SKIP_HANDOFF: process.env.REXYN_SKIP_HANDOFF,
         HANDOFF_ONLY: process.env.REXYN_HANDOFF_ONLY,
+        ACCOUNT_DRAWER: process.env.REXYN_ACCOUNT_DRAWER,
       },
       stdio: "inherit",
       timeout: process.env.REXYN_REPEAT_AUTHORITY==="1"?340000:175000,

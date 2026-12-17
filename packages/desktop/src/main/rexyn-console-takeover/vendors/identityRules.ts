@@ -7,6 +7,13 @@ export interface IdentityRules {
   menu: string;
   busy?: string;
   portal?: string;
+  drawer?: {
+    width: number;
+    toggle: string;
+    panel: string;
+    badge: string;
+    field: string;
+  };
   identifier: string;
   tenantLabels: string;
   actorLabels: string;
