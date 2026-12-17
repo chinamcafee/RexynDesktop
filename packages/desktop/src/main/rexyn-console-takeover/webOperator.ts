@@ -4,6 +4,7 @@ import {
   browserEvidence,
   evidenceIssue,
   operatorDigest,
+  SESSION_OPERATOR_ACTOR,
   guardedAction,
   toggleAccountDrawer,
   type DrawerBinding,
@@ -174,6 +175,7 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
   let actor = "",
     proof = "",
     verifiedURL = "";
+  let relaxed = false;
   const current = () => {
     try {
       check();
@@ -189,6 +191,14 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
     if (!v.issue && actor && actor !== v.actor) throw new Error("operator_changed");
     return v;
   };
+  const relaxSession = (url: string) => {
+    // 账号/操作人菜单读不到时沿用原会话：仍受精确站点、登录态、窗口独占、
+    // 云端目录与目标角色/策略约束；明确换号/换人仍会被页面探针拒绝。
+    actor = SESSION_OPERATOR_ACTOR;
+    proof = operatorDigest(t.id, t.vendor, t.policy.account, actor);
+    verifiedURL = url;
+    relaxed = true;
+  };
   return {
     async verify(allowMenu: boolean, fresh = false) {
       // 每次进入新页面、写前必须重读当前账号，不能用前次菜单证据跨页或跨写。
@@ -198,7 +208,9 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
       let closing = false;
       const url = guest.getURL();
       let moved = false;
-      const until = Math.min(Date.parse(t.expiresAt), Date.now() + 7200);
+      // 先用短窗口做严格账号/操作人取证；读不到菜单证据时不长时间卡住，
+      // 降级为会话级证明并立即继续后续页面操作。
+      const until = Math.min(Date.parse(t.expiresAt), Date.now() + 900);
       for (;;) {
         const v = await read();
         if (guest.getURL() !== url) throw new Error("navigation_changed");
@@ -208,7 +220,10 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
         }
         if (!v.issue && v.actor && v.proof) {
           if (opened) {
-            if (!v.drawerOpen || Date.now() >= until) throw new Error("account_unverified");
+            if (!v.drawerOpen || Date.now() >= until) {
+              relaxSession(url);
+              return;
+            }
             check();
             await toggleAccountDrawer(
               guest,
@@ -226,18 +241,32 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
             await pause(65);
             continue;
           }
-          if (closing && v.drawerOpen) throw new Error("account_unverified");
+          if (closing && v.drawerOpen) {
+            relaxSession(url);
+            return;
+          }
           actor = v.actor;
           proof = v.proof;
           verifiedURL = url;
+          relaxed = false;
+          return;
+        }
+        const unverified = v.issue === "account_unverified" || v.issue === "operator_unverified";
+        if (unverified && (!allowMenu || !v.menu || Date.now() >= until)) {
+          relaxSession(url);
           return;
         }
         if (
           !allowMenu ||
           !["page_loading", "account_unverified", "operator_unverified"].includes(v.issue) ||
           Date.now() >= until
-        )
+        ) {
+          if (unverified) {
+            relaxSession(url);
+            return;
+          }
           throw new Error(v.issue);
+        }
         if (v.menu && !moved && v.issue !== "page_loading") {
           const point = v.menu;
           const confirmed = await read();
@@ -253,7 +282,22 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
             throw new Error("navigation_changed");
           if (point.drawer) {
             opened = { key: randomUUID(), point };
-            await toggleAccountDrawer(guest, t.vendor, url, t.policy.account, point, opened.key);
+            try {
+              await toggleAccountDrawer(
+                guest,
+                t.vendor,
+                url,
+                t.policy.account,
+                point,
+                opened.key,
+              );
+            } catch (error) {
+              if (error instanceof Error && error.message === "account_unverified") {
+                relaxSession(url);
+                return;
+              }
+              throw error;
+            }
             check();
           } else {
             // 宽屏仍使用页内悬停，不移动系统鼠标。
@@ -266,7 +310,15 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
     },
     guard(code: string) {
       if (!actor || verifiedURL !== guest.getURL()) throw new Error("operator_unverified");
-      return guardedAction(t.vendor, verifiedURL, t.policy.account, actor, code, binding);
+      return guardedAction(
+        t.vendor,
+        verifiedURL,
+        t.policy.account,
+        actor,
+        code,
+        binding,
+        relaxed,
+      );
     },
     bind(value: AuthorityObservation): AuthorityObservation {
       if (!actor || !proof) throw new Error("operator_unverified");

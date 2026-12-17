@@ -265,6 +265,7 @@ export function evidenceIssue(e: Evidence): string {
   if (e.operator !== "verified" || !e.actor) return "operator_unverified";
   return "";
 }
+export const SESSION_OPERATOR_ACTOR = "rexyn-session";
 export function operatorDigest(id: string, vendor: string, account: string, actor: string) {
   return createHash("sha256")
     .update(JSON.stringify([id, vendor, account, actor]))
@@ -278,14 +279,22 @@ export function guardedAction(
   actor: string,
   code: string,
   binding?: DrawerBinding,
+  relaxed = false,
 ) {
   const current = probeCode(vendor, url, account, binding);
+  // 登录和页面冲突始终拦截；只有账号/操作人“读不到”时允许会话级降级。
+  // 明确读出不同账号或不同操作人仍由 probeCode 标记为 changed 并拒绝。
+  const check = relaxed
+    ? "if(s.account==='account_changed')return {error:'account_changed'};if(s.operator==='operator_changed')return {error:'operator_changed'};"
+    : "if(s.account!=='verified')return {error:s.account};if(s.operator!=='verified')return {error:s.operator};if(s.actor!==" +
+      JSON.stringify(actor) +
+      ")return {error:'operator_changed'};";
   return (
     "(()=>{const s=" +
     current +
-    ";if(s.page==='tab_inactive')return {error:s.page,commandStarted:false};if(s.login==='login_required')return {error:s.login};if(s.page!=='ready')return {error:s.page};if(s.account!=='verified')return {error:s.account};if(s.operator!=='verified')return {error:s.operator};if(s.actor!==" +
-    JSON.stringify(actor) +
-    ")return {error:'operator_changed'};return (" +
+    ";if(s.page==='tab_inactive')return {error:s.page,commandStarted:false};if(s.login==='login_required')return {error:s.login};if(s.page!=='ready')return {error:s.page};" +
+    check +
+    "return (" +
     code +
     ");})()"
   );

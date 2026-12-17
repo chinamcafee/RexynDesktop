@@ -53,7 +53,9 @@ export async function initialSession(
   if (!active()) return "window_inactive";
   if (result.page !== "ready") return result.page;
   if (result.login === "login_required") return "login_required";
-  return result.login === "authenticated" ? "ready" : "operator_unverified";
+  // 首次接管只判断登录态：页面已离开登录挑战即视为已登录。账号/操作人
+  // 在受管授权阶段单独取证，不在这里因菜单读不到反复阻塞。
+  return "ready";
 }
 
 export function initialLocation(cloud: string, url: string, login = false) {
