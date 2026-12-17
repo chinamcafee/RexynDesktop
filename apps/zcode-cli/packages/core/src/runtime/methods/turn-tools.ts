@@ -1,3 +1,7 @@
+import {
+  LOGIN_VERIFY_CALL_PREFIX,
+  DELIVERY_STATUS_TOOL,
+} from "../helpers/provider-entry-origins.js";
 import { z } from "zod";
 import { commitAssistantToTurnRequest } from "./turn-output-token-continuation.js";
 import {
@@ -341,7 +345,7 @@ export async function executeToolCallsForModelStep(
     if (confirmed && options.loginWait) {
       state.loginWait = { ...options.loginWait, stage: "verify" };
     } else if (!results.some((r) => r.toolName === ASK_USER_QUESTION_TOOL_NAME)) {
-      const status = results.findLast((r) => r.toolName === deliveryStatus);
+      const status = results.findLast((r) => r.toolName === DELIVERY_STATUS_TOOL);
       if (status?.success)
         state.loginWait = readLoginWait(
           status,
@@ -358,7 +362,6 @@ export async function executeToolCallsForModelStep(
   return "continue";
 }
 
-const deliveryStatus = "mcp__rexyn-bridge__rexyn_delivery_status";
 const question = "请在原会话右侧的内置浏览器完成登录或本人验证。是否已完成？请勿发送密码或验证码。";
 const done = "已完成登录";
 const loginAnswer = z.object({ answers: z.object({ [question]: z.literal(done) }) });
@@ -469,8 +472,8 @@ export async function runLoginWaitStep(
           },
         }
       : {
-          id: createToolCallId(),
-          name: deliveryStatus,
+          id: LOGIN_VERIFY_CALL_PREFIX + createToolCallId(),
+          name: DELIVERY_STATUS_TOOL,
           input: { ...wait.scope, wait_seconds: 18 },
         };
   const result = { finishReason: "tool-calls", text: "", toolCalls: [call], usage: {} };

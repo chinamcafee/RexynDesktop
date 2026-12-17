@@ -138,6 +138,22 @@ export function sessionLocation(vendor: string, href: string) {
     return "other";
   }
 }
+// 登录中途可能恰好领取票据。匹配、前台执行和返回观察须把同一中转页交还本人。
+// 票据仍绑定登录入口；厂商登记只增加同源的等待页面，不增加可执行站点。
+export function ticketLocation(start: string, href: string, login?: string, vendor?: string) {
+  const location = consoleLocation(start, href, login);
+  if (
+    location === "other" &&
+    vendor &&
+    login &&
+    identityRules(vendor)?.login.includes(login) &&
+    sessionLocation(vendor, href) === "login" &&
+    new URL(login).origin === new URL(href).origin
+  )
+    return "login";
+  return location;
+}
+
 function probeCode(vendor: string, href: string, account: string) {
   const rule = identityRules(vendor);
   if (!rule || sessionLocation(vendor, href) !== "same") throw new Error("navigation_changed");

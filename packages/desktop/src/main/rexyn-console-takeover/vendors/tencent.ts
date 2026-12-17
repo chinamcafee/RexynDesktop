@@ -4,7 +4,13 @@ export const tencentIdentity: IdentityRules = {
   vendor: "tencent",
   busy: ".app-cam-loading,.tea-loading",
   origins: ["https://console.cloud.tencent.com"],
-  login: ["https://cloud.tencent.com/login"],
+  // 微信登录会停留在转发、回调或二次验证页。只按精确路径交还本人，不能当作 CAM 操作页。
+  login: [
+    "https://cloud.tencent.com/login",
+    "https://cloud.tencent.com/login/forward",
+    "https://cloud.tencent.com/login/callback",
+    "https://cloud.tencent.com/login/verify",
+  ],
   areas: ".qc-header-nav,.topnav-user,.tc-user-info,.app-cam-account,.sdk-nav-v2-nav-user-info",
   menu: ".qc-header-nav .sdk-nav-v2-nav-user-info .sdk-nav-v2-nav-user-info-account-avatar,.topnav-user,.tc-user-info",
   portal:

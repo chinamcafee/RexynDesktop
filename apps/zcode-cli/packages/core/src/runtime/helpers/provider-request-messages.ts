@@ -6,6 +6,7 @@ import {
   isUserInputMessage,
   isUserTurnInput,
   projectIncomingMessageEntries,
+  projectLoginSteps,
 } from "./provider-entry-origins.js";
 import {
   projectMidConversationSystemEntries,
@@ -82,7 +83,7 @@ export function buildProviderRequestMessages(input: {
       : input.entries;
   const reorderResult = reorderAttachmentLikeEntries(
     projectIncomingMessageEntries(
-      presentEntries.filter(
+      projectLoginSteps(presentEntries, origins).filter(
         (entry) =>
           !(
             entry.kind === "attachment" &&

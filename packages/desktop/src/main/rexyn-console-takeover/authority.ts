@@ -1,6 +1,7 @@
 import type { BrowserWindow, WebContents } from "electron";
 import type { BrowserGuestManager } from "../browserView/browserGuestManager.js";
-import { consoleLocation, parseReviewTicket } from "../consoleWorkflows.js";
+import { ticketLocation } from "./browserIdentity.js";
+import { parseReviewTicket } from "../consoleWorkflows.js";
 import { createBrowserStepDriver, createInPageComputerDriver } from "../consolePorts.js";
 import {
   foregroundOperator,
@@ -238,7 +239,7 @@ export async function executeAuthority(
       throw new Error("navigation_changed");
     // 会话或标签切走不能误报为控制台未打开。
     if (!held?.current()) throw new Error("tab_inactive");
-    const location = consoleLocation(t.start, guest.getURL(), t.login);
+    const location = ticketLocation(t.start, guest.getURL(), t.login, t.vendor);
     if (location === "login") throw new Error("login_required");
     if (
       location !== "same" ||

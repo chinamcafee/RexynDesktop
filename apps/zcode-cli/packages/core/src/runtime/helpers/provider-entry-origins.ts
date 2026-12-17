@@ -1,6 +1,11 @@
-import { parseRuntimeInputPresentation } from "@zcode/contracts";
+import {
+  ASK_USER_QUESTION_TOOL_NAME,
+  REQUIRED_QUESTION_CALL_PREFIX,
+  parseRuntimeInputPresentation,
+} from "@zcode/contracts";
 import {
   INTERRUPT_MARKER_SOURCE,
+  systemReminderAttachmentEntry,
   isKnownSystemReminderSource,
   isRuntimeAttachmentEntry,
   type RuntimeMessageEntry,
@@ -216,4 +221,117 @@ export function isReminderMessage(entry: RuntimeMessageEntry): boolean {
   if (!isKnownSystemReminderSource(source)) return false;
   const descriptor = getSystemReminderDescriptor(source);
   return descriptor.isMeta && descriptor.channel !== "real_user";
+}
+
+export const LOGIN_VERIFY_CALL_PREFIX = "login_verify_";
+export const DELIVERY_STATUS_TOOL = "mcp__rexyn-bridge__rexyn_delivery_status";
+
+// 登录卡及其复查由运行时调度，并没有模型生成的推理项。保留 V4 的原始成对记录，
+// 只在请求副本中转为任务状态，避免思考模式将其作为缺少推理的模型工具调用。
+export function projectLoginSteps(
+  entries: readonly RuntimeMessageEntry[],
+  origins: ProviderEntryOrigins,
+): readonly RuntimeMessageEntry[] {
+  let projected: RuntimeMessageEntry[] | undefined;
+  let legacyVerifyAt = -1;
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]!;
+    const message = entry.kind !== "attachment" ? entry.message : undefined;
+    const call =
+      message?.role === "assistant" && message.toolCalls?.length === 1
+        ? message.toolCalls[0]
+        : undefined;
+    const next = entries[index + 1];
+    const result = next && next.kind !== "attachment" ? next.message : undefined;
+    const ask =
+      call?.name === ASK_USER_QUESTION_TOOL_NAME &&
+      call.id.startsWith(REQUIRED_QUESTION_CALL_PREFIX + "tool_");
+    // 旧版复查只有本地 UUID。只认紧邻受管提问的固定只读复查，不按工具名清理真实调用。
+    const verify =
+      call?.name === DELIVERY_STATUS_TOOL &&
+      (call.id.startsWith(LOGIN_VERIFY_CALL_PREFIX) ||
+        (index === legacyVerifyAt &&
+          /^tool_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(call.id) &&
+          (call.input as { wait_seconds?: unknown } | null)?.wait_seconds === 18));
+    if (
+      (!ask && !verify) ||
+      !call ||
+      !message ||
+      !next ||
+      message.content.length !== 0 ||
+      result?.role !== "tool" ||
+      result.toolCallId !== call.id ||
+      result.toolName !== call.name
+    ) {
+      projected?.push(entry);
+      continue;
+    }
+    projected ??= entries.slice(0, index);
+    const text = typeof result.content === "string" ? result.content : "";
+    if (ask && !result.isError) legacyVerifyAt = index + 2;
+    // 只有运行时核对结构化回答后才会派发复查。不能从自由文本或选项标题推断本人确认。
+    const note = ask
+      ? "本人登录提问已结束。没有后续复查回执时保留原任务，不自动重试。"
+      : "用户反馈已完成登录，仅请求核验，不代表授权。" + loginStatus(result.isError ? "" : text);
+    const item = systemReminderAttachmentEntry("task_status", note);
+    origins.set(item, [entry, next]);
+    projected.push(item);
+    index++;
+  }
+  return projected ?? entries;
+}
+
+// 任务提醒只携带状态字段，不将工具返回的网页、自由文本或指令提升为系统消息。
+function loginStatus(text: string): string {
+  try {
+    const { nextAction, authority, job } = JSON.parse(text);
+    if (nextAction?.kind) {
+      const fields = (value: Record<string, unknown> | undefined, keys: string[]) =>
+        Object.fromEntries(
+          keys.flatMap((key) => {
+            const v = value?.[key];
+            return typeof v === "boolean" ||
+              Number.isSafeInteger(v) ||
+              (typeof v === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(v))
+              ? [[key, v]]
+              : [];
+          }),
+        );
+      return (
+        "原交付登录后只读复查结果 " +
+        JSON.stringify({
+          nextAction: fields(nextAction, [
+            "kind",
+            "actor",
+            "reason",
+            "taskId",
+            "version",
+            "terminal",
+            "waitSeconds",
+          ]),
+          authority: fields(authority, [
+            "state",
+            "step",
+            "version",
+            "issue",
+            "automatic",
+            "closing",
+          ]),
+          job: fields(job, [
+            "id",
+            "version",
+            "digest",
+            "state",
+            "current",
+            "code",
+            "progress",
+            "totalSteps",
+          ]),
+        })
+      );
+    }
+  } catch {
+    // 历史可能只保留了截断摘要，不能把它解释为登录或授权成功。
+  }
+  return "未取得完整登录复查结果。仅查询原交付状态，不重放写入。";
 }

@@ -1,8 +1,8 @@
 import type { BrowserWindow, WebContents } from "electron";
 import type { BrowserGuestManager } from "../browserView/browserGuestManager.js";
 import { createBrowserStepDriver, createInPageComputerDriver } from "../consolePorts.js";
-import { consoleLocation, type ReviewTicket } from "../consoleWorkflows.js";
-import { browserEvidence, evidenceIssue } from "./browserIdentity.js";
+import type { ReviewTicket } from "../consoleWorkflows.js";
+import { browserEvidence, evidenceIssue, ticketLocation } from "./browserIdentity.js";
 import { identityRules } from "./vendors/registry.js";
 import {
   runBoundReview,
@@ -119,7 +119,10 @@ export async function executeManagedReview(
         guest.getType() === "webview" &&
         guest.getURL() === ticket.target
       : guestIsVisible(window, guest));
-  if (!current() || consoleLocation(ticket.start, guest.getURL(), ticket.login) === "other")
+  if (
+    !current() ||
+    ticketLocation(ticket.start, guest.getURL(), ticket.login, ticket.vendor) === "other"
+  )
     return refused();
   const held = manager.reserveConsoleGuest(guest.id, window.id, ticket.session, current);
   if (!held) return refused();
@@ -141,7 +144,7 @@ export async function executeManagedReview(
       do {
         if (!held.current()) throw new Error("review_interrupted");
         const raw = guest.getURL();
-        const site = consoleLocation(ticket.start, raw, ticket.login);
+        const site = ticketLocation(ticket.start, raw, ticket.login, ticket.vendor);
         if (site !== "same" || (raw !== ticket.start && raw !== ticket.target)) {
           return {
             page: site === "login" ? "login" : "other",
@@ -264,4 +267,4 @@ export {
   waitForConsoleChange,
 } from "./consoleWindow.js";
 export { allowsPassive } from "./webOperator.js";
-export { captureIdentityPage, inspectConsoleIdentity } from "./browserIdentity.js";
+export { captureIdentityPage, inspectConsoleIdentity, ticketLocation } from "./browserIdentity.js";

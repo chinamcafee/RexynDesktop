@@ -1044,6 +1044,15 @@ describe("managed user decision wait", () => {
         if (!shouldAsk) expect(questions).toEqual([]);
         if (choice === "已完成登录") {
           expect(messagesText(requests[1])).toContain("已完成登录");
+          expect(messagesText(requests[1])).toContain("wait_console");
+          // 本地提问和复查不能捏造成模型调用。通过原始调用的 id 同时检查结果没有孤留。
+          const messages = requests[1]!.messages;
+          expect(messages.flatMap((m) => m.toolCalls?.map((c) => c.id) ?? [])).toEqual([
+            "status-call",
+          ]);
+          expect(messages.filter((m) => m.role === "tool").map((m) => m.toolCallId)).toEqual([
+            "status-call",
+          ]);
           expect(requests).toHaveLength(2);
         }
         if (choice === "稍后处理" || choice === "skip") expect(requests).toHaveLength(1);

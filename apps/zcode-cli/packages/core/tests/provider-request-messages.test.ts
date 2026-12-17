@@ -1708,3 +1708,82 @@ describe("compaction file restore projection", () => {
     ]);
   });
 });
+
+describe("managed login history", () => {
+  const status = "mcp__rexyn-bridge__rexyn_delivery_status";
+  const question = "required_question_tool_0aaa0000-1111-4222-8333-444444444444";
+  const legacy = "tool_a0000000-1111-4222-8333-444444444444";
+  function pair(id: string, name: string, result: string) {
+    return [
+      entry({
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id, name, input: { wait_seconds: 18 } }],
+      }),
+      entry(toolResult(result, id, name)),
+    ];
+  }
+  it.each([false, true])(
+    "replays old runtime pairs only as status, MCS %s",
+    (useMidConversationSystem) => {
+      const original = pair("call_real", status, "login_required");
+      const entries = [
+        entry(user("deploy")),
+        ...original,
+        ...pair(question, "AskUserQuestion", "已完成登录"),
+        ...pair(
+          legacy,
+          status,
+          JSON.stringify({
+            nextAction: { kind: "review_authority", reason: "navigation_changed" },
+            authority: { version: 4 },
+            job: { version: 12 },
+            extra: "hidden",
+          }),
+        ),
+        entry(user("continue")),
+        ...pair("call_real2", "AskUserQuestion", "keep"),
+      ];
+      const before = structuredClone(entries);
+      const result = buildProviderRequestMessages({ entries, useMidConversationSystem });
+      expect(result.messages.flatMap((m) => m.toolCalls?.map((t) => t.id) ?? [])).toEqual([
+        "call_real",
+        "call_real2",
+      ]);
+      expect(result.messages.filter((m) => m.role === "tool").map((m) => m.toolCallId)).toEqual([
+        "call_real",
+        "call_real2",
+      ]);
+      expect(result.messages[result.diagnostics.latestRealUserMessageIndex!]?.content).toBe(
+        "continue",
+      );
+      const text = result.messages.map(providerText).join("");
+      expect(text).toContain("navigation_changed");
+      expect(text).toContain("已完成登录");
+      expect(text).not.toContain("hidden");
+      expect(entries).toEqual(before);
+    },
+  );
+  it("does not infer verification from free text or stale question labels", () => {
+    const entries = [
+      entry(user("deploy")),
+      ...pair(question, "AskUserQuestion", "没有选择已完成登录，稍后再试"),
+    ];
+    const result = buildProviderRequestMessages({ entries });
+    expect(result.messages.flatMap((m) => m.toolCalls ?? [])).toHaveLength(0);
+    expect(result.messages.map(providerText).join("")).not.toContain("已完成登录");
+    expect(result.diagnostics.latestRealUserMessageIndex).toBe(0);
+  });
+  it("keeps unrelated model calls and reasoning intact", () => {
+    const real = pair(legacy, status, "ok");
+    const original = entry({
+      role: "assistant",
+      content: [{ type: "reasoning", text: "fixture" }],
+      toolCalls: [{ id: "call_model", name: "AskUserQuestion", input: {} }],
+    });
+    const entries = [...real, original, entry(toolResult("keep", "call_model", "AskUserQuestion"))];
+    const result = buildProviderRequestMessages({ entries });
+    expect(result.messages[0]?.toolCalls?.[0]?.id).toBe(legacy);
+    expect(result.messages[2]?.content).toEqual([{ type: "reasoning", text: "fixture" }]);
+  });
+});

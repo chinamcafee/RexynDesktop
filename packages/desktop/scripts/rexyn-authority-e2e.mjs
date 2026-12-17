@@ -41,7 +41,7 @@ async function verify() {
    import {verifyConsoleIdentities} from "./packages/desktop/scripts/rexyn-browser-identity-checks.mjs";
    import {inspectConsoleIdentity,captureIdentityPage,executeManagedReview} from "./packages/desktop/src/main/rexyn-console-takeover/review.ts";
    import {mainProcessOnly} from "./packages/desktop/src/main/consoleWorkflows.ts";
-   import {executeAuthority,parseAuthorityTicket,authorityPageReady} from "./packages/desktop/src/main/rexyn-console-takeover/review.ts";
+   import {executeAuthority,parseAuthorityTicket,authorityPageReady,authorityPageStatus,ticketLocation} from "./packages/desktop/src/main/rexyn-console-takeover/review.ts";
    app.setPath("userData",__dirname+"/profile");
    app.commandLine.appendSwitch("disable-background-networking");
    if(!process.env.HANDOFF_ONLY)app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
@@ -73,7 +73,7 @@ async function verify() {
      await session.defaultSession.protocol.handle("https",req=>{
       const url=new URL(req.url);
       if(identityPage)return new Response(identityPage,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
-      if(url.origin+url.pathname===ticket.login)return new Response("<body><input type=password></body>",{headers:{"Content-Type":"text/html"}});
+      if(url.origin===new URL(ticket.login).origin)return new Response("<body><input type=password></body>",{headers:{"Content-Type":"text/html"}});
       if(url.origin!==root)return new Response("",{status:403});
       let body="fixture",portal="";
       if(url.pathname.startsWith("/fixture/")){
@@ -288,6 +288,32 @@ async function verify() {
        const focused=win.isFocused.bind(win);
        win.isFocused=()=>!loseFocus&&focused();
      }
+     // 登录经过多个文档。挂载到原标签后逐页验证，登录中转和陌生网页均不允许注入探针。
+     const switchWindow=process.env.SWITCH_WINDOW==="1";
+     const closePanel=process.env.CLOSE_PANEL==="1";
+     const returnURL=process.env.REDIRECT_LOGIN==="1"&&!passiveLogin&&!directoryOnReturn?start:root+"/?from=fixture";
+     const redirects=["/forward","/verify","/callback"].map(path=>ticket.login+path+"?s_url=fixture");
+     for(const url of redirects){
+       assert.equal(ticketLocation(ticket.start,url,ticket.login,ticket.vendor),"login");
+       assert.equal(ticketLocation(ticket.start,url,undefined,ticket.vendor),"other");
+       assert.equal(ticketLocation(ticket.start,url,ticket.login,"aliyun"),"other");
+     }
+     for(const url of ["https://cloud.tencent.com:8443/login/verify","http://cloud.tencent.com/login/verify",ticket.login+"/verify/other",ticket.login+"/forwarded","https://cloud.tencent.com.invalid/login/verify"]){
+       assert.equal(ticketLocation(ticket.start,url,ticket.login,ticket.vendor),"other");
+     }
+     if(!closePanel&&!switchWindow){
+       const evaluate=landing.executeJavaScriptInIsolatedWorld;
+       let reads=0;
+       landing.executeJavaScriptInIsolatedWorld=async()=>{reads++;throw Error("unexpected probe")};
+       try{
+         for(const url of [...redirects,ticket.login+"/verify/other",ticket.login+"/forwarded","https://cloud.tencent.com.invalid/login/verify"]){
+           await landing.loadURL(url);
+           assert.equal(await authorityPageStatus(ticket,landing,false),redirects.includes(url)?"login":"changed",new URL(url).pathname);
+         }
+         assert.equal(reads,0);
+       }finally{landing.executeJavaScriptInIsolatedWorld=evaluate}
+       await landing.loadURL(ticket.login);
+     }
      const control=new BrowserGuestManager();
      let roleLoads=0, pauseOnce=delayed, roleReady=false;
      landing.on("did-start-navigation",(_event,url)=>{
@@ -300,8 +326,6 @@ async function verify() {
        }
      });
      const opens=[],outcomes=[],waits=[],finished=Promise.withResolvers();
-     const switchWindow=process.env.SWITCH_WINDOW==="1";
-     const closePanel=process.env.CLOSE_PANEL==="1";
      const expectedWaits=Array.from({length:directoryOnReturn?2:1},()=>["window_inactive","login_required"]).flat();
      const verified=()=>passiveLogin||directoryOnReturn&&(!delayed||roleReady);
      const notify=win.webContents.send.bind(win.webContents);
@@ -363,18 +387,18 @@ async function verify() {
               assert.deepEqual(writes,previousWrites);
               if(body.waitFor==="window_inactive")setTimeout(()=>{win.show();win.focus();landing.focus()},230);
               else if(waits.length<expectedWaits.length)setTimeout(()=>win.hide(),230);
-              else setTimeout(()=>landing.loadURL(root+"/?from=fixture"),240);
+              else setTimeout(()=>landing.loadURL(returnURL),240);
             }
             return;
           }
           if(outcomes.length===1){
-            assert.equal(landing.getURL(),root+"/?from=fixture");
+            assert.equal(landing.getURL(),returnURL);
             assert.equal(outcomes[0],"login_required");
           }else{
             const prior=outcomes.at(-1);
             assert(["window_inactive","role_unverified"].includes(prior));
             const url=landing.getURL();
-            assert([root+"/?from=fixture",start+"/policy",start+"/role/detail?roleId=42"].includes(url));
+            assert([returnURL,start+"/policy",start+"/role/detail?roleId=42"].includes(url));
             if(prior==="role_unverified"){
               assert(roleReady,"requeued without new evidence");
               assert.equal(url,start+"/role/detail?roleId=42");
@@ -397,7 +421,16 @@ async function verify() {
           if(switchWindow){setTimeout(()=>win.hide(),240);return}
           setTimeout(async()=>{
             loseFocus=passiveLogin;
-            await landing.loadURL(root+"/?from=fixture");
+            if(process.env.REDIRECT_LOGIN==="1"){
+              for(const url of redirects.slice(0,2)){
+                await landing.loadURL(url);
+                // 每个中转页跨过一次桌面轮询，不能提前交还或销毁等待。
+                await new Promise(r=>setTimeout(r,3400));
+                assert.deepEqual(outcomes,["login_required"]);
+                assert.deepEqual(writes,previousWrites);
+              }
+            }
+            await landing.loadURL(returnURL);
             const visible=await authorityPageReady(ticket,landing);
             console.log("handoff flags",visible,win.isFocused(),control.isActiveLocalGuest(landing.id,win.id,ticket.session));
           },300);return;
@@ -422,14 +455,14 @@ async function verify() {
         assert.equal(body.result,"observed");assert.equal(body.observation.roleId,"42");
         if(passiveLogin){
           assert(!win.isFocused());
-          assert.equal(landing.getURL(),root+"/?from=fixture");assert.equal(roleLoads,0);
+          assert.equal(landing.getURL(),returnURL);assert.equal(roleLoads,0);
           assert.deepEqual(await landing.executeJavaScript("window.inputs"),[]);
           assert.equal(body.observation.passive,true);
           assert.equal(body.observation.sdkBindings,true);
           assert.match(body.observation.operatorProof,/^[0-9a-f]{64}$/);
           console.log("signed passive login readback without navigation, events or writes");
         }else if(directoryOnReturn){
-          assert.equal(landing.getURL(),delayed?start+"/role/detail?roleId=42":root+"/?from=fixture");
+          assert.equal(landing.getURL(),delayed?start+"/role/detail?roleId=42":returnURL);
           assert.equal(roleLoads,delayed?1:0);
           assert.equal(body.observation.passive,true);
           assert.equal(body.observation.sdkBindings,true);
@@ -483,6 +516,7 @@ async function verify() {
         TMPDIR: dir,
         LANG: "en_US.UTF-8",
         SWITCH_WINDOW: process.env.REXYN_SWITCH_WINDOW,
+        REDIRECT_LOGIN: process.env.REXYN_REDIRECT_LOGIN,
         PASSIVE_LOGIN: process.env.REXYN_BACKGROUND,
         DIRECTORY_ON_RETURN: process.env.REXYN_HANDOFF_DIRECTORY,
         CLOSE_PANEL: process.env.REXYN_CLOSE_PANEL,

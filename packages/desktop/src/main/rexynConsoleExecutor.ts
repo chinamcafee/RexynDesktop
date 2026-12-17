@@ -5,6 +5,7 @@ import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSu
 import type { BrowserGuestManager } from "./browserView/browserGuestManager.js";
 import {
   captureIdentityPage,
+  ticketLocation,
   existingReview,
   initialLocation,
   initialSession,
@@ -17,7 +18,7 @@ import {
   executeManagedReview,
   guestIsVisible,
 } from "./rexyn-console-takeover/review.js";
-import { consoleLocation, parseReviewTicket, type ReviewTicket } from "./consoleWorkflows.js";
+import { parseReviewTicket, type ReviewTicket } from "./consoleWorkflows.js";
 import type { ReviewReport } from "./consoleWiring.js";
 
 const POLL_INTERVAL_MS = 3000;
@@ -284,13 +285,13 @@ async function waitForGuest(
           !guest.isLoadingMainFrame() &&
           ex.manager.isActiveLocalGuest(guest.id, win.id, session) &&
           (!tabId || ex.manager.getTabOwnerByWebContentsId(guest.id)?.tabId === tabId) &&
-          (consoleLocation(url, guest.getURL(), login) !== "other" ||
+          (ticketLocation(url, guest.getURL(), login, ticket?.vendor) !== "other" ||
             (!!initialCloud && initialLocation(initialCloud, guest.getURL(), true))) &&
           (tabId ||
             !session ||
             guest.getURL() === url ||
             guest.getURL() === target ||
-            consoleLocation(url, guest.getURL(), login) === "login"),
+            ticketLocation(url, guest.getURL(), login, ticket?.vendor) === "login"),
       );
     if (found.length > 1) return;
     if (found.length === 1) return found[0];
