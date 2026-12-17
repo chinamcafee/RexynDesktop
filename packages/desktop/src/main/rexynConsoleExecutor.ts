@@ -101,15 +101,21 @@ export function stopRexynConsoleExecutor(): void {
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function bridge(
+interface BridgeCall {
+  ok: boolean;
+  status: number;
+  data?: unknown;
+}
+
+async function bridgeCall(
   path: string,
   body?: unknown,
   supervisor?: Executor["supervisor"],
-): Promise<unknown> {
+): Promise<BridgeCall> {
   const method = body === undefined ? "GET" : "POST";
   const wire = body === undefined ? undefined : JSON.stringify(body);
   const token = resolveBridgeToken();
-  if (!token) return;
+  if (!token) return { ok: false, status: 0 };
   const headers: Record<string, string> = {
     Accept: "application/json",
     Authorization: "Bearer " + token,
@@ -117,25 +123,43 @@ async function bridge(
   if (wire) headers["Content-Type"] = "application/json";
   if (supervisor) {
     const signature = supervisor.sign(method, path, wire);
-    if (!signature || process.env["REXYN_BRIDGE_URL"]?.trim()) return;
+    if (!signature || process.env["REXYN_BRIDGE_URL"]?.trim()) return { ok: false, status: 0 };
     headers["X-Rexyn-Access"] = signature;
   }
-  const response = await net.fetch(resolveBridgeOrigin() + path, {
-    method,
-    headers,
-    body: wire,
-    redirect: "error",
-    signal: AbortSignal.timeout(
-      path.startsWith("/api/v2/access/workspace/console/") ? 20000 : 6000,
-    ),
-  });
+  let response: Response;
+  try {
+    response = await net.fetch(resolveBridgeOrigin() + path, {
+      method,
+      headers,
+      body: wire,
+      redirect: "error",
+      signal: AbortSignal.timeout(
+        path.startsWith("/api/v2/access/workspace/console/") ? 20000 : 6000,
+      ),
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
   if (!response.ok || response.status === 204) {
     await response.body?.cancel();
-    return;
+    return { ok: response.ok, status: response.status };
   }
   const raw = await response.text();
-  if (!raw || Buffer.byteLength(raw) > MAX_MESSAGE_BYTES) return;
-  return JSON.parse(raw);
+  if (!raw || Buffer.byteLength(raw) > MAX_MESSAGE_BYTES) return { ok: true, status: response.status };
+  try {
+    return { ok: true, status: response.status, data: JSON.parse(raw) };
+  } catch {
+    return { ok: false, status: response.status };
+  }
+}
+
+async function bridge(
+  path: string,
+  body?: unknown,
+  supervisor?: Executor["supervisor"],
+): Promise<unknown> {
+  const r = await bridgeCall(path, body, supervisor);
+  return r.ok ? r.data : undefined;
 }
 
 async function pollLoop(ex: Executor): Promise<void> {
@@ -560,11 +584,26 @@ async function checkReturns(ex: Executor, pid: number) {
     }
     // 切回只交还只读核验机会。真正的前台写入需重新领取并独立核对。
     await delay(140);
-    if (!valid() || guest?.isLoadingMainFrame() || (!win.isFocused() && !allowsPassive(t)))
+    if (!valid() || guest?.isLoadingMainFrame()) continue;
+    if (!win.isFocused() && !allowsPassive(t)) {
+      // 页面证据正常但原窗口失焦时必须报告 focus_console，不能静默等到
+      // 控制面按超时判成 page_timeout 后误停整个授权流程。
+      await showWaiting(ex, entry, "window_inactive");
       continue;
+    }
+    const ack = await bridgeCall(
+      authorityPath + "returned",
+      returnRef(entry),
+      ex.supervisor,
+    );
+    if (!ack.ok) {
+      // 网络/超时可重试；409 表示服务端状态或版本已变化，不再重发。
+      if (ack.status === 409) returns.delete(id);
+      continue;
+    }
+    if (returns.get(id) !== entry) continue;
     if (entry.evidence) tab.observed?.add([t.step, entry.evidence].join("/"));
     returns.delete(id);
-    await bridge(authorityPath + "returned", returnRef(entry), ex.supervisor);
   }
 }
 
