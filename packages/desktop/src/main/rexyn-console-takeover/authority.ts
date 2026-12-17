@@ -109,7 +109,12 @@ export async function authorityPageStatus(
   const state = await operatorState(t, guest, valid);
   if (guest.isDestroyed() || guest.getURL() !== url || !valid()) return "changed";
   if (state.issue === "login_required") return "login";
-  if (state.issue === "navigation_changed" || (!driver.site(url) && !driver.landing(url)))
+  // 同一控制台源内的任意页面都只作为“可以重新回到目标 CAM 页”的中转态，
+  // 不能因为用户登录后落在总览之外（如 /cam/user）就永久停在 changed。
+  if (
+    state.issue === "navigation_changed" ||
+    ticketLocation(t.start, url, t.login, t.vendor) !== "same"
+  )
     return "changed";
   if (state.issue === "account_changed") return "mismatch";
   if (
@@ -119,7 +124,8 @@ export async function authorityPageStatus(
   // 本人登录后只交还一次读取机会。账号菜单若需展开，必须等前台重新取得独占控制。
   if (!requireProof) return "ready";
   if (state.issue) return state.issue;
-  if (!driver.site(url)) return "changed";
+  // 不在角色/策略详情页时，交给下一次 Recheck 重新导航，不在错误页套用角色证明。
+  if (!driver.site(url)) return "ready";
   const problem = await roleEvidence(t, guest, driver, url);
   return problem || "ready";
 }
@@ -143,9 +149,14 @@ export async function observeAuthorityReturn(
   guest.on("did-start-navigation", invalidate);
   const current = () => !changed && lease.current();
   try {
+    const driver = drivers.find((d) => d.id === t.driver && d.accepts(t));
+    const pageURL = guest.getURL();
     const status = await authorityPageStatus(t, guest, evidence === "role_unverified", current);
     if (!current()) return "busy";
     if (status !== "ready") return status;
+    // 同源但非 CAM 执行页只触发一次重新导航；账号菜单证据应在导航后的
+    // 目标页重新读取，不能拿登录前中转页/总览页缺少头像当作人工阻塞。
+    if (!driver?.site(pageURL)) return "ready";
     if (evidence || !win.isFocused()) {
       const state = await operatorState(t, guest, current);
       if (!current()) return "busy";
@@ -232,13 +243,16 @@ export async function executeAuthority(
   if (!held) return { result: "control_held" };
   win.on("blur", cancel);
   win.on("hide", cancel);
-  function check() {
+  function checkLive() {
     if (lost || win.isDestroyed() || !win.isVisible() || win.isMinimized() || !win.isFocused())
       throw new Error("window_inactive");
     if (!live() || guest.isDestroyed() || Date.now() >= Date.parse(t.expiresAt))
       throw new Error("navigation_changed");
     // 会话或标签切走不能误报为控制台未打开。
     if (!held?.current()) throw new Error("tab_inactive");
+  }
+  function check() {
+    checkLive();
     const location = ticketLocation(t.start, guest.getURL(), t.login, t.vendor);
     if (location === "login") throw new Error("login_required");
     if (
@@ -267,7 +281,12 @@ export async function executeAuthority(
   const port: AuthorityPort = {
     check,
     async navigate(url) {
-      check();
+      // 登录/人工查看后可能停在同源任意页面；只有目标 URL 必须是指定站点。
+      // 先校验窗口、独占与同源，再导航回目标，不放宽后续动作的 check()。
+      checkLive();
+      const current = ticketLocation(t.start, guest.getURL(), t.login, t.vendor);
+      if (current === "login") throw new Error("login_required");
+      if (current !== "same") throw new Error("navigation_changed");
       if (!driver.site(url)) throw new Error("navigation_changed");
       // 未授权的初次盘点在原文档内等待，不因证据迟到而反复重载。
       // 创建、关联、回收前及提交后仍强制独立回读。

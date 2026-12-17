@@ -456,6 +456,7 @@ async function showWaiting(ex: Executor, entry: ConsoleReturn, waitFor: string) 
       "operator_unverified",
       "account_unverified",
       "page_loading",
+      "navigation_changed",
     ].includes(waitFor)
   ) {
     returns.delete(id);
@@ -683,9 +684,13 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
       if (
         win &&
         (deferred || (guest && !guest.isDestroyed())) &&
-        (["login_required", "window_inactive", "tab_inactive", "page_loading"].includes(
-          result.result,
-        ) ||
+        ([
+          "login_required",
+          "window_inactive",
+          "tab_inactive",
+          "page_loading",
+          "navigation_changed",
+        ].includes(result.result) ||
           (evidence && !tab.observed?.has([t.step, evidence].join("/")))) &&
         reply?.state === "attention" &&
         reply.issue === result.result &&
