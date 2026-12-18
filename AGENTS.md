@@ -144,6 +144,7 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
   它只枚举源，不会把 app 写进「录屏与系统录音」列表，用户点了不会有任何反应。
   助手由主进程 spawn，责任链归属 RexynDesktop，登记的就是主 app。
 - **安装包版本**遵循[桌面打包规格](docs/electron/desktop-bundle.md)。每次打包用 `<主版本>-SNAPSHOT-YYYYMMDDHHmm`，日期与 24 小时制时分取北京时间。核对文件名、包内版本和「关于」，同批制品同号。主版本来自根 `package.json`，禁止把打包时间写入远端制品版本。
+- **kkRepo 镜像必须随正式包分发**：打包前设置 `REXYN_KKREPO_IMAGE` 为已核验的 `kkRepo/dist/kkrepo-image-amd64.tar`（默认 `../RexynDevtronEcosystemProjects/kkRepo/dist/kkrepo-image-amd64.tar`，217,551,872 B，sha256 `e0104610a51173e48f49889e2b715f587b24bf2c4e970b994a53ccd986a8ac66`）。`electron-builder.config.js` 只有在检测到该环境变量时才会把 tar 复制到 `Contents/Resources/kkrepo-image-amd64.tar`；Bridge `registryinit.FindImage` 默认先读 `rexyn-bridge` 同目录（即 `Contents/Resources/kkrepo-image-amd64.tar`），再兜底 `$REXYN_HOME/assets/kkrepo-image-amd64.tar`。漏传会让 `rexyn_delivery_preflight` 显示 `image.available=false`、`rexyn_delivery_start` 报 `409 image_required`。每次正式打包/覆盖安装后必须核对包内文件与 sha256。
 - **本地打包必须用固定签名证书**：先跑 `scripts/rexyn-cua/setup-signing-cert.sh`
   （生成 `Rexyn Local Development` 自签名证书）。ad-hoc 签名的指定需求是 cdhash，
   每打包一次就变，已授予的辅助功能 / 屏幕录制会立刻失效，且列表里残留「已开」的假记录。
