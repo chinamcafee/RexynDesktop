@@ -99,7 +99,7 @@ export const camDOM = String.raw`(arg=>{
    return {id:m[1],name:text(a)};
  }
  const pageCount=(scope)=>{const counts=[...scope.matchAll(/共\s*(\d+)\s*(?:项|条|个)/g)];return counts.length===1?Number(counts[0][1]):undefined};
- const paginated=()=>query('[aria-label="下一页"]:not([disabled]):not([aria-disabled=true]),.tea-pagination__next:not(.is-disabled):not([disabled]),.app-cam-pagination__next:not(.is-disabled):not([disabled]),.app-cam-pagination__nextbtn:not(.is-disabled):not([disabled]):not([aria-disabled=true])').length>0;
+ const paginated=()=>query('[aria-label="下一页"]:not([disabled]):not([aria-disabled=true]):not([class*="disabled"]),.tea-pagination__next:not(.is-disabled):not([disabled]):not([class*="disabled"]),.app-cam-pagination__next:not(.is-disabled):not([disabled]):not([class*="disabled"]),.app-cam-pagination__nextbtn:not(.is-disabled):not([disabled]):not([aria-disabled=true]):not([class*="disabled"])').length>0;
  const fullList=(count,scope=txt)=>{
    if(paginated())return false;
    const total=pageCount(scope);
@@ -191,16 +191,24 @@ export const camDOM = String.raw`(arg=>{
  if(op==="relations"){
    if(!txt.includes(name)||!txt.includes("策略用法"))return {};
    // 详情页可能同时显示策略摘要、版本历史和用法。只接受唯一用法区的记录。
-   const headings=query('h1,h2,h3,h4,h5,h6,[role=heading]').filter(e=>text(e)==="作为权限策略使用");
-   if(headings.length>1)return stop("inventory_incomplete");
-   const marker=headings[0], label="作为权限策略使用";
+   const label="作为权限策略使用";
+   const heading=query('h1,h2,h3,h4,h5,h6,[role=heading]').filter(e=>text(e)===label);
+   if(heading.length>1)return stop("inventory_incomplete");
+   // 该分区标题可能是折叠面板的普通 div/span，不一定带语义标题标签；
+   // 只在唯一最内层、且不含表格行的可见节点上认定，避免把正文说明当标题。
+   const plain=heading.length?[]:query('div,span,p').filter(e=>text(e)===label&&!e.closest('table,[role=grid],form,[role=dialog]')&&!e.querySelector('tr,[role=row],[role=cell]'));
+   const marker=heading[0]||only(plain.filter(e=>!plain.some(o=>o!==e&&e.contains(o))));
    if(!marker&&txt.includes(label))return {};
    const scope=marker?txt.slice(txt.indexOf(label)+label.length):txt;
    const rows=tableRows(document).filter(r=>(!marker||marker.compareDocumentPosition(r)&Node.DOCUMENT_POSITION_FOLLOWING)&&!r.closest('[hidden]')&&!/^(?:暂无数据|暂无关联|无搜索结果|未关联任何|没有相关)$/.test(text(r)));
    const empty=scope.includes("此策略尚未用作任何用户或用户组或角色的权限策略");
    if(empty){
       if(rows.length||paginated()||/共\s*[1-9]|已关联\s*[1-9]|关联的用户组|已作为权限边界/.test(scope))return stop("inventory_incomplete");
-   }else if(!fullList(rows.length,scope))return {};
+   }else{
+      // 没有可用的下一页按钮就认为当前清单完整：不因页脚缺少“共 N 条”计数
+      // 文案或残留分页组件而永远等待。表格尚未渲染时继续等。
+      if(paginated()||rows.length===0)return {};
+   }
    for(const row of rows){
       const a=only(query('a[href*="/cam/role/detail"]',row));
       if(!a||text(a)!==role||new URL(a.href).origin!==location.origin||new URL(a.href).searchParams.get("roleId")!==roleId)return stop("inventory_incomplete");
