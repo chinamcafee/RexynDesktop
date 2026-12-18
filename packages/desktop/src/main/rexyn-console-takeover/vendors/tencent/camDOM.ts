@@ -203,7 +203,7 @@ export const camDOM = String.raw`(arg=>{
    const rows=tableRows(document).filter(r=>(!marker||marker.compareDocumentPosition(r)&Node.DOCUMENT_POSITION_FOLLOWING)&&!r.closest('[hidden]')&&!/^(?:暂无数据|暂无关联|无搜索结果|未关联任何|没有相关)$/.test(text(r)));
    const empty=scope.includes("此策略尚未用作任何用户或用户组或角色的权限策略");
    if(empty){
-      if(rows.length||paginated()||/共\s*[1-9]|已关联\s*[1-9]|关联的用户组|已作为权限边界/.test(scope))return stop("inventory_incomplete");
+      if(rows.length||paginated()||/共\s*[1-9]|已关联\s*[1-9]/.test(scope))return stop("inventory_incomplete");
    }else{
       // 没有可用的下一页按钮就认为当前清单完整：不因页脚缺少“共 N 条”计数
       // 文案或残留分页组件而永远等待。表格尚未渲染时继续等。
@@ -247,17 +247,30 @@ export const camDOM = String.raw`(arg=>{
    if(op==="detachDraft"&&!rolePage())return stop("role_mismatch");
    const row=tagged(document,name);
    if(!row||dlg||!policyLinks(row).some(a=>item(a)?.id===policyId))return {};
-   return click(op==="deleteDraft"?button("删除",row):button("解除",row)||button("解除关联",row));
+   const words=op==="deleteDraft"?["删除"]:["解除","解除关联","取消关联","移除"];
+   for(const w of words){
+      const target=exact(row,"button,[role=button],a",w);
+      if(target)return click(target);
+   }
+   return {};
  }
  if(op==="confirmCheck"||op==="confirm"){
-   if(!dlg||!txt.includes(name)||!text(dlg).includes(name))return {};
+   if(!dlg||!txt.includes(name))return {};
+   const inside=text(dlg);
    if(expected==="attach"){
+     if(!inside.includes(name))return {};
      const checks=Array.from(dlg.querySelectorAll("tbody input[type=checkbox]:checked"));
      if(!rolePage()||checks.length!==1||!checks[0].closest("tr")?.innerText.includes(name))return stop("role_mismatch");
    }else if(expected==="detach"){
-     if(!rolePage()||!/解除|解绑|移除/.test(text(dlg)))return stop("role_mismatch");
-   }else if(expected!=="delete"||!text(dlg).includes("删除"))return stop("navigation_changed");
-   const confirm=button("确定",dlg)||button("确认",dlg)||button("确认删除",dlg)||button("确认解除",dlg)||button("确认解绑",dlg);
+     if(!rolePage()||!/解除|解绑|移除|取消关联/.test(inside))return stop("role_mismatch");
+   }else if(expected==="delete"){
+     if(!inside.includes("删除"))return stop("navigation_changed");
+   }else return stop("navigation_changed");
+   let confirm=null;
+   for(const w of ["确定","确认","确认删除","确认解除","确认解除关联","确认取消关联","确认解绑","确认移除","确认操作","确定解除"]){
+      confirm=button(w,dlg);
+      if(confirm)break;
+   }
    if(!confirm)return {};
    return op==="confirmCheck"?ok(true):click(confirm);
  }
