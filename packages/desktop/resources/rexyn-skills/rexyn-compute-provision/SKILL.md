@@ -9,6 +9,17 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 **自动化目标：用户只回答绝对必要的问题并完成授权，其余不介入。** 已选择模板时保持同一会话。除费用/范围审批、本人登录/MFA/验证码、明确不可逆选择缺失和真实身份冲突外，不要求用户确认查看、手工操作控制台或代填；技术性错误、页面证据不足、权限缺口、存储与仓库初始化阻塞一律先由桌面自动处理，或由会话用 Browser Use + Computer Use + 随包云 CLI/SDK + Bridge 自愈。
 
+## 最高原则：自主迭代推进，不被流程节点卡停
+
+流程校验、`nextAction` 投影（`wait_console` / `review_authority` / `check_page` / `verify_*` 等）和单次拒绝只是安全边界提示，不是结束任务或转人工的默认理由。**除绝对阻塞外不得停止推进**：绝对阻塞仅指网络完全不可用、用户明确不授权/拒绝费用或范围、本人登录/MFA/验证码、真实账号或操作人身份冲突、云端明确拒绝且需要扩权、不可逆销毁决定。其它一切“非必要用户介入”的问题都要由你与 RexynDesktop 自主迭代解决。
+
+遇到流程停住、状态不符合预期、回执不完整、页面证据缺失或校验拒绝时，按以下循环继续（每轮保留原交付/授权 id、version、digest，不另开分支、不重放写入）：
+1. 先读取最新 `rexyn_delivery_status`（带原 `id`、`version`，有 `authority` 时带 `authority_version`）和原任务版本变化，确认是自动推进中、瞬时证据缺口还是需要你介入；
+2. 用只读事实定位根因：随包云 CLI/SDK 只读查询真实资源/策略/角色/绑定、受管控制台原标签只读检查（Browser Use，失败时 Computer Use）、必要的只读任务回执/时间线；禁止把猜测当事实；
+3. 对可安全自愈的缺口立即行动：等待桌面自动重排只读 `inspect`、`rexyn_cloud_grant` 获取受管 workflow/providerPlan 后用 Browser Use/Computer Use/云 CLI/SDK 补齐、`rexyn_cloud_grants_sync` 回写、`rexyn_delivery_resume` 续跑、重新预检或恢复读取；可重复但有界，不能因一次失败就停下；
+4. `submission_unknown` 绝不重放写入：等待并触发桌面自动只读对账；桌面会自动区分“写入其实成功（收编策略进入下一步）”与“确认不存在（在已签范围重试创建）”，你同时只读核对云端实际状态并继续推进；`inventory_incomplete` 等页面证据问题由桌面自动重试，不要转人工查看；
+5. 只有确认落入上述绝对阻塞项时才询问用户；提问前先说明已经尝试的自愈步骤与真实证据。**禁止只回复“等待操作员/流程卡住/需要用户查看”或因为状态=attention/review 就结束当前任务。**
+
 ## 会话连续性
 
 若从 Vibe 项目创建会话进入，**留在同一个 Vibe 对话**里继续。不要要求用户切到 RexynOps 标签页。项目 id 与 provider 沿用会话中已确定的值；RexynOps 只是可选监控视图。
@@ -20,14 +31,14 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 同一任务处理网络、采购、主机信任、存储权限与私有桶、仓库配置和受管访问。调用 `rexyn_delivery_status`，传原交付的 id、version。出现 `authority` 时传 `authority_version`：桌面在原会话自动核验账号/角色/策略、自动重排页面证据、自动补齐已签署范围内的临时权限并续办，期间不要转人工查看或手工接管占用同一控制台。交付版本与权限版本可能分别变化。
 
 **必须区分的两类权限缺口**：
-- **恢复型（network / keypair / purchase）**：`authority` 由桌面用受管网页自动创建、附加、回读、清理临时策略并重试原动作；只按原 id/version/authority_version 等待。`editor_unverified`、`page_timeout`、`account_unverified`、`operator_unverified`、`role_unverified`、`navigation_changed` 等由桌面自动重试与降级取证，不是人工待办。只有本人登录/MFA/验证码、真正身份冲突、云端明确拒绝或扩权才询问。
+- **恢复型（network / keypair / purchase）**：`authority` 由桌面用受管网页自动创建、附加、回读、清理临时策略并重试原动作；按原 id/version/authority_version 查询并等待桌面推进。`editor_unverified`、`page_timeout`、`account_unverified`、`operator_unverified`、`role_unverified`、`navigation_changed`、`inventory_incomplete` 等由桌面自动重试与降级取证；`submission_unknown` 由桌面自动做有界只读对账（不重放写入），策略已创建则收编并继续，确认不存在则按已签范围重试创建。这些都不是人工待办，不要停止任务；只有本人登录/MFA/验证码、真正身份冲突、云端明确拒绝或扩权才询问。
 - **非恢复型（如 `storage_grant_authorization`、`storage_bucket_authorization`、`storage_runtime_authorization`，或 `nextAction.kind=grant_permission`）**：不要停在 review/diagnose 等用户；立刻用 `delivery_id`、`identity_id`、`vendor_id` 调用 `rexyn_cloud_grant`，取得 `workflow`、`providerPlan`（含存储桶/前缀/角色/精确策略文档）并在原会话打开受管控制台。按下一节用 Browser Use + Computer Use/随包云 CLI/SDK 完成缺口、`rexyn_cloud_grants_sync` 回写，再 `rexyn_delivery_resume` 续跑。
 
 - `wait_console` 由桌面自动定位原角色和实际策略标签。账号和操作人证据待加载时只用原任务及版本等待。禁止用提问框让用户手填或核对编号、打开其他页面或代替桌面判断。已签范围内核实缺权后自动补齐，完成回读、换票、续办。身份页的全部缺口与本次任务分开。
 - `focus_console` 仅在桌面自动恢复窗口并切回受管标签仍失败后按原因提示一次切回，按原编号等待，不发起切回确认问答。`open_console` 表示原页确实不可用，在原任务重新核对。`wait_page` 等待原页加载，`check_page` 仅在自动重排超限后核对页面超时。后台仅允许原受管标签被动读取，切回前台后重新核验再输入。
 - `verify_account`、`verify_operator`、`verify_role`、`check_permission` 分别核对所属账号、网页登录人、目标角色与读取权限。指定身份先用 SDK 查角色和直接关联。受管网页按页面元素核验账号和操作人。不得用角色详情代替登录人，禁止提取 Cookie、令牌或验证码。证据冲突时停止，不重复要求登录或扩大授权。
 - `verify_identity` 由当前会话的“确认登录”提问框持续等待本人操作，不要结束任务或另发重复问题。本人选择已完成只触发原任务状态复查，登录以桌面核验为准。暂缓或取消时停止跟进，不代签、不延长授权。只有 `approve_authority` 才提示本人在原部署核对权限清单。费用另审。
-- `review_authority` 或 `diagnose_permission` 显示本次具体原因。先按上面的恢复/非恢复分流：有 `authority` 且 automatic=true 继续等桌面；无非恢复 workflow 的 error 才核对身份/范围。不要重开总览、反复检查身份或申请更大范围。已开始退役立即跟踪原退役任务。
+- `review_authority` 或 `diagnose_permission` 显示本次具体原因。先按上面的恢复/非恢复分流：有 `authority` 且 automatic=true 继续等待桌面自动推进；即便投影为 review/attention 或状态数轮不变，也按“最高原则”先做只读事实核对并尝试受支持的自愈入口（自动对账、重新核对、关闭旧授权后按原任务恢复等），不得只发等待语或转交用户。只有确认为绝对阻塞或需要扩权/真实冲突时才停下询问。不要重开总览、反复检查身份或申请更大范围。已开始退役立即跟踪原退役任务。
 - 没有受管权限任务时，独立的增量授权通过 `rexyn_cloud_grant` 提交原身份范围建议。手工隧道与旧服务标签不能作为交付成功证据。
 
 ## 非恢复型缺口的会话自动处置（Browser Use + Computer Use + CLI/SDK + Bridge）
@@ -65,7 +76,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 - 仅在独立接管时调用 `rexyn_cloud_attach_console` 打开内置浏览器原窗口。同一任务只打开一次。页面就绪仍须核验主体。若需本人验证，由本人在可信页面完成，仅用该工具返回的 `ct-` 编号调用 `rexyn_cloud_task_advance` 重新核对。禁止读取、提交或转发验证码、Cookie、二维码和登录凭据。
 - `rexyn_console_takeover` 获取厂商描述符和流程。只按核准范围创建或复用角色、绑定最小策略、创建引导身份并限定换票。保留已有的身份保护。核实信任主体和被允许的角色。临时票据不进入对话、文件、命令参数或应用。禁止给引导身份加业务权限或签发主账号密钥。只用受管身份登记入口 `rexyn_cloud_identity_register`，检查回执和实际换票。不能安全交接机密时交给本人在受管界面完成。
 - 独立流程的 `rexyn_cloud_grant` 必须核对原身份及所需动作。计费、资源写入和对象访问分别核实。模板中存在的额外权限均须单独批准。只同步实际已绑定的完整策略清单，不补空白、不伪造 `actions`。通过 `rexyn_cloud_grants_sync` 回写并复算缺口，再以云上实际操作的回读为准。禁止因通用拒绝或签名失败直接增权。
-- Browser Use 先核实站点、身份、目标、当前框架和控件。一次合并同屏读取，单次定位最多 10 秒。Browser Use 定位失败、遮挡、超时、页面变化或控件不可交互时，在已批准站点/页面内按规则切 Computer Use（优先页面级/受管图形通道）重试同一动作，不要直接转给用户。提交前确认未发出输入；每次提交后独立只读回查。`submission_unknown` 只读核对、不得重放；不可用通道不绕过受管边界。
+- Browser Use 先核实站点、身份、目标、当前框架和控件。一次合并同屏读取，单次定位最多 10 秒。Browser Use 定位失败、遮挡、超时、页面变化或控件不可交互时，在已批准站点/页面内按规则切 Computer Use（优先页面级/受管图形通道）重试同一动作，不要直接转给用户。提交前确认未发出输入；每次提交后独立只读回查。`submission_unknown` 不得重放写入，但必须继续做有界只读对账并核对云端实际结果，不得停在等待界面；不可用通道不绕过受管边界。
 
 ## 逐步采购（没有受管交付任务时）
 
@@ -191,7 +202,7 @@ bash scripts/headlamp-install.sh \
 
 ### 以受管任务的下一动作为准
 
-- 预检、交付、退役和权限面板返回 `nextAction`。`actor=desktop` 表示桌面正在执行/自动重试，使用原任务 `id` 和 `version` 查询，默认等待 18 秒，不转人工。`grant_permission`/非恢复型 `*_authorization` 立即走 `rexyn_cloud_grant(delivery_id)` 自动补齐再 resume。`actor=operator` 仅在本人登录/验证、费用/权限审批、真实身份冲突或退役签核时使用，无须在聊天中重复确认，不能用截图或应答代签。
+- 预检、交付、退役和权限面板返回 `nextAction`。`actor=desktop` 表示桌面正在执行/自动重试，使用原任务 `id` 和 `version` 查询，默认等待 18 秒，不转人工；等待期间仍需追踪版本/回执变化，不能把一次等待当成任务结束。`grant_permission`/非恢复型 `*_authorization` 立即走 `rexyn_cloud_grant(delivery_id)` 自动补齐再 resume。`actor=operator` 仅用于绝对阻塞（本人登录/验证、费用/权限审批、真实身份冲突、退役签核、云端明确拒绝且需扩权）；看到该投影时先按最高原则确认是否真的属于这些情形，可自动对账/自愈的不得转人工。无须在聊天中重复确认，不能用截图或应答代签。
 - `follow_retirement` 立即转到 `rexyn_retirement_status`，使用退役的 `taskId` 和 `version`。申请回收专用资源后禁止续跑采购。`reconcile_order` 仅用 `rexyn_order_reconcile` 核对原单一次；无新增证据就保留原任务，禁止反复提交续跑。`verify_release` 由用户核准回查，不重复释放。
-- `review_egress` 和 `verify_egress` 只在原桌面核对精确 SSH 来源。禁止代填出口、放宽网段和改其它规则。`review_authority` 先按恢复型/非恢复型分流：自动 authority 继续等桌面；非恢复型用 `rexyn_cloud_grant(delivery_id)` + Browser Use/Computer Use/CLI/SDK 自动补齐再 resume；只有真实冲突/拒绝/扩权才交本人，不自行生成同名策略。
+- `review_egress` 和 `verify_egress` 只在原桌面核对精确 SSH 来源。禁止代填出口、放宽网段和改其它规则。`review_authority` 先按恢复型/非恢复型分流：自动 authority 等待并配合桌面自动对账/重试推进；非恢复型用 `rexyn_cloud_grant(delivery_id)` + Browser Use/Computer Use/CLI/SDK 自动补齐再 resume；只有真实冲突/拒绝/扩权才交本人，不自行生成同名策略。
 - `terminal=true` 读取回执和保留项。局部回收、申请已提交、权限到期都不能视为全部核销。部署登记和会话保留方式由本人另行选择，保留调试资料。

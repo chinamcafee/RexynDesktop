@@ -227,9 +227,32 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
     await p.dispatch(x);
     await read("confirm", t.step, false);
   }
-  await delay(1300);
   // Every effect is read independently from the original role and policy lists.
-  return observe();
+  // Right after a confirmed click the console often navigates or reloads its
+  // list; a single immediate read can transiently miss the row and would turn
+  // an already-applied write into submission_unknown. Poll read-only a few
+  // times first. This never replays the write.
+  const transient = new Set([
+    "inventory_incomplete",
+    "navigation_changed",
+    "page_loading",
+    "account_unverified",
+    "operator_unverified",
+    "role_unverified",
+    "editor_unverified",
+  ]);
+  let lastError: unknown;
+  for (const nextDelay of [1200, 1400, 2200, 3200, 4500]) {
+    await delay(nextDelay);
+    try {
+      return await observe();
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : "";
+      if (!transient.has(message)) throw error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("inventory_incomplete");
 }
 function accepts(t: AuthorityTicket) {
   return (
