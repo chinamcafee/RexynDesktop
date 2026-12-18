@@ -12,6 +12,7 @@ import {
   allowsPassive,
 } from "./webOperator.js";
 import { drivers } from "./vendors/registry.js";
+import { consoleWindowFocused, isManagedConsoleWindow } from "../consoleSurface.js";
 
 import type {
   AuthorityObservation,
@@ -160,7 +161,7 @@ export async function observeAuthorityReturn(
     // 同源但非 CAM 执行页只触发一次重新导航；账号菜单证据应在导航后的
     // 目标页重新读取，不能拿登录前中转页/总览页缺少头像当作人工阻塞。
     if (!driver?.site(pageURL)) return "ready";
-    if (evidence || !win.isFocused()) {
+    if (evidence || !consoleWindowFocused(win)) {
       const state = await operatorState(t, guest, current);
       if (!current()) return "busy";
       if (state.issue) {
@@ -169,10 +170,10 @@ export async function observeAuthorityReturn(
         if (!unverified) return state.issue;
         // 菜单证据读不到是可自动降级的缺口：前台执行器会走会话级证明，
         // 失焦时由自动前台化处理，不把用户挡在人工核对上。
-        if (!win.isFocused() && !allowsPassive(t)) return "window_inactive";
+        if (!consoleWindowFocused(win) && !allowsPassive(t)) return "window_inactive";
       }
     }
-    return win.isFocused() || allowsPassive(t) ? "ready" : "window_inactive";
+    return consoleWindowFocused(win) || allowsPassive(t) ? "ready" : "window_inactive";
   } finally {
     if (!guest.isDestroyed()) guest.off("did-start-navigation", invalidate);
     lease.release();
@@ -190,7 +191,7 @@ export async function executeAuthority(
   const driver = drivers.find((d) => d.id === t.driver && d.accepts(t));
   if (!driver || !validDirectory(t)) return { result: "navigation_changed" };
   if (win.isDestroyed() || guest.isDestroyed() || !live()) return { result: "navigation_changed" };
-  if (!win.isFocused() || allowsPassive(t)) {
+  if (!consoleWindowFocused(win) || allowsPassive(t)) {
     const active = () =>
       live() &&
       !win.isDestroyed() &&
@@ -220,7 +221,7 @@ export async function executeAuthority(
         observed.result !== "window_inactive" ||
         !passive.current() ||
         changed ||
-        !win.isFocused()
+        !consoleWindowFocused(win)
       )
         return observed;
     } finally {
@@ -228,7 +229,7 @@ export async function executeAuthority(
       passive.release();
     }
   }
-  if (win.isDestroyed() || !win.isFocused()) return { result: "window_inactive" };
+  if (win.isDestroyed() || !consoleWindowFocused(win)) return { result: "window_inactive" };
   let lost = false,
     sent = false;
   const cancel = () => {
@@ -238,7 +239,7 @@ export async function executeAuthority(
     !lost &&
     live() &&
     !win.isDestroyed() &&
-    win.isFocused() &&
+    consoleWindowFocused(win) &&
     win.isVisible() &&
     !win.isMinimized() &&
     !guest.isDestroyed() &&
@@ -247,10 +248,19 @@ export async function executeAuthority(
     Date.now() < Date.parse(t.expiresAt);
   const held = manager.reserveConsoleGuest(guest.id, win.id, t.session, valid);
   if (!held) return { result: "control_held" };
-  win.on("blur", cancel);
+  const managed = isManagedConsoleWindow(win.webContents.id);
+  // 受管控制台窗口由应用独占，用户切到其它应用造成的 blur 不应中断执行；
+  // 它仍以可见/未最小化 + 独占租约作为前台证据。
+  if (!managed) win.on("blur", cancel);
   win.on("hide", cancel);
   function checkLive() {
-    if (lost || win.isDestroyed() || !win.isVisible() || win.isMinimized() || !win.isFocused())
+    if (
+      lost ||
+      win.isDestroyed() ||
+      !win.isVisible() ||
+      win.isMinimized() ||
+      !consoleWindowFocused(win)
+    )
       throw new Error("window_inactive");
     if (!live() || guest.isDestroyed() || Date.now() >= Date.parse(t.expiresAt))
       throw new Error("navigation_changed");
@@ -449,7 +459,7 @@ export async function executeAuthority(
     return sent ? { result: "submission_unknown", readbackIssue: issue } : { result: issue };
   } finally {
     held.release();
-    win.off("blur", cancel);
+    if (!managed) win.off("blur", cancel);
     win.off("hide", cancel);
   }
 }

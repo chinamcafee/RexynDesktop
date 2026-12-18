@@ -4,6 +4,15 @@ import { randomUUID } from "node:crypto";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
 import {
+  activeManagedConsole,
+  closeAllManagedConsoles,
+  closeManagedConsole,
+  ensureManagedConsole,
+  isManagedConsoleWindow,
+  type ManagedConsole,
+} from "./rexynManagedConsole.js";
+import { consoleWindowFocused } from "./consoleSurface.js";
+import {
   bringConsoleWindowFront,
   foregroundConsoleWindow,
   FOREGROUND_COOLDOWN_MS,
@@ -93,13 +102,19 @@ export function captureConsoleCheck(win: BrowserWindow, manager: BrowserGuestMan
 export function startRexynConsoleExecutor(executor: Executor): void {
   if (started) return;
   started = true;
-  void pollLoop(executor);
+  // 应用自有的通用受管控制台窗口也由本执行器驱动；它不依赖任何 React 会话视图。
+  const wrapped: Executor = {
+    ...executor,
+    main: (id) => isManagedConsoleWindow(id) || executor.main(id),
+  };
+  void pollLoop(wrapped);
 }
 
 // 退出确认被取消时继续使用同一执行器。仅由主进程在正式退出时调用。
 export function stopRexynConsoleExecutor(): void {
   stopping = true;
   pending.clear();
+  closeAllManagedConsoles();
   localSessions.clear();
   boundTabs.clear();
   returns.clear();
@@ -185,7 +200,12 @@ async function pollLoop(ex: Executor): Promise<void> {
         const task = parseAuthorityTicket(
           await bridge(
             authorityPath + "claim",
-            { sessions: [...new Set(localSessions.values())] },
+            {
+              sessions: [...new Set(localSessions.values())],
+              // 本机桌面可在原会话不可见时为已签署收尾/委托恢复打开通用
+              // 受管控制台窗口（共享内置浏览器登录态）。
+              detached: true,
+            },
             ex.supervisor,
           ),
         );
@@ -549,7 +569,7 @@ async function checkReturns(ex: Executor, pid: number) {
         localSessions.get(win.webContents.id) !== t.session
       )
         return "window_inactive";
-      if (!guest) return win.isFocused() ? "" : "window_inactive";
+      if (!guest) return consoleWindowFocused(win) ? "" : "window_inactive";
       if (
         guest.isDestroyed() ||
         guest.hostWebContents !== win.webContents ||
@@ -621,7 +641,7 @@ async function checkReturns(ex: Executor, pid: number) {
     // 切回只交还只读核验机会。真正的前台写入需重新领取并独立核对。
     await delay(140);
     if (!valid() || guest?.isLoadingMainFrame()) continue;
-    if (!win.isFocused() && !allowsPassive(t)) {
+    if (!consoleWindowFocused(win) && !allowsPassive(t)) {
       // 页面证据正常但原窗口失焦时必须报告 focus_console，不能静默等到
       // 控制面按超时判成 page_timeout 后误停整个授权流程。
       await showWaiting(ex, entry, "window_inactive");
@@ -655,7 +675,48 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
   };
   try {
     returns.delete(t.id);
+    const sessionOwners = () =>
+      BrowserWindow.getAllWindows().filter(
+        (w) =>
+          !w.isDestroyed() &&
+          ex.main(w.webContents.id) &&
+          localSessions.get(w.webContents.id) === t.session,
+      );
+    const mainOwners = sessionOwners().filter((w) => !isManagedConsoleWindow(w.webContents.id));
+    let managed: ManagedConsole | undefined;
+    if (mainOwners.length === 0) {
+      // 原 AI 会话窗口没有打开/不可见：启用通用受管控制台通道。它使用
+      // 内置浏览器分区的既有登录态，不需要用户切回原会话或重新登录。
+      managed = activeManagedConsole();
+      if (!managed || managed.window.isDestroyed() || managed.guest.isDestroyed()) {
+        try {
+          managed = await ensureManagedConsole(ex.manager, t.session, t.start, (windowId) =>
+            localSessions.delete(windowId),
+          );
+          localSessions.set(managed.window.webContents.id, t.session);
+        } catch {
+          managed = undefined;
+        }
+      } else {
+        localSessions.set(managed.window.webContents.id, t.session);
+      }
+    } else if (
+      BrowserWindow.getAllWindows().some(
+        (w) => !w.isDestroyed() && isManagedConsoleWindow(w.webContents.id),
+      )
+    ) {
+      // 原会话窗口重新出现时回到原会话标签，关闭临时受管控制台。
+      closeManagedConsole();
+      for (const [key, value] of boundTabs) {
+        if (value.owner && !ex.main(value.owner)) boundTabs.delete(key);
+      }
+    }
     const tab = authorityTab(ex, t, pid);
+    if (managed) {
+      tab.tabId = managed.tabId;
+      tab.owner = managed.window.webContents.id;
+      tab.guest = managed.guest.id;
+    }
     if (tab.proofFor !== t.id) {
       tab.proofFor = t.id;
       tab.observed = new Set();
@@ -687,7 +748,8 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         !!guestId &&
         ex.manager.getTabOwnerByWebContentsId(guestId)?.tabId === tab.tabId &&
         ex.manager.isActiveLocalGuest(guestId, origin.id, t.session);
-      const needWindow = !origin.isFocused() || origin.isMinimized() || !origin.isVisible();
+      const needWindow =
+        !consoleWindowFocused(origin) || origin.isMinimized() || !origin.isVisible();
       if (needWindow || (guestId && !tabBound)) {
         const focused = await bringConsoleWindowFront(origin, t.session);
         if (focused && guestId && !tabBound)
@@ -697,7 +759,9 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
     const selected = isSelected();
     // 自动前台化仍未取得窗口/标签时只观察已绑定的可见页，不发送开页或导航通知。
     const deferred =
-      !!origin && !selected && (!origin.isFocused() || origin.isMinimized() || !origin.isVisible());
+      !!origin &&
+      !selected &&
+      (!consoleWindowFocused(origin) || origin.isMinimized() || !origin.isVisible());
     const win =
       selected && bound === origin
         ? bound
@@ -726,7 +790,7 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         live() &&
         !win.isDestroyed() &&
         !guest.isDestroyed() &&
-        !win.isFocused() &&
+        !consoleWindowFocused(win) &&
         !allowsPassive(t) &&
         Date.now() < until
       )
@@ -766,6 +830,9 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         { ...ref, ...result },
         ex.supervisor,
       )) as { state?: string; version?: number; issue?: string } | undefined;
+      if (reply?.state === "closed" || reply?.state === "cancelled") {
+        closeManagedConsole();
+      }
       // 单一任务、步骤及证据缺口至多自动交还一次。不同账号、未知写入与人工接管不触发重试。
       const evidence = ["account_unverified", "operator_unverified", "role_unverified"].includes(
         result.result,

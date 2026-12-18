@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { consoleWindowFocused } from "../consoleSurface.js";
 import { webContents, type WebContents, type BrowserWindow } from "electron";
 import type { BrowserGuestManager } from "../browserView/browserGuestManager.js";
 import { consoleLocation } from "../consoleWorkflows.js";
@@ -346,7 +347,7 @@ export async function inspectConsoleIdentity(
       login,
       account: owner,
       operator,
-      focus: win.isFocused() ? "foreground" : "background",
+      focus: consoleWindowFocused(win) ? "foreground" : "background",
     };
   } finally {
     held.release();

@@ -9,18 +9,25 @@ export const camDOM = String.raw`(arg=>{
  const text=e=>(e?.innerText||"").trim();
  const only=a=>a.length===1?a[0]:null;
  const exact=(root,selector,word)=>only(query(selector,root).filter(e=>text(e)===word));
+ const accountOverlay=hit=>!!hit&&!!hit.closest("[class*='sdk-nav-v2-user-panel'],[class*='sdk-nav-v2-user-info'],[class*='sdk-menus-dropdown__overlay'],[class*='sdk-nav-v2-account-panel'],[class*='sdk-nav-v2-nav-user-info-account-popup']");
  const goal=e=>{
    if(!visible(e)||e.disabled||e.closest('[aria-disabled=true]'))return false;
    e.scrollIntoView({block:"nearest"});
    const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-   return r.width>=1&&r.height>=1&&e.contains(document.elementFromPoint(x,y));
+   if(!(r.width>=1&&r.height>=1))return false;
+   const hit=document.elementFromPoint(x,y);
+   // 账号信息悬浮卡是站点自身的非模态浮层，可能盖住右上角搜索/操作列；
+   // 它不属于遮挡操作的对话框，受管页面仍可按已定位的可见按钮执行点击。
+   return e.contains(hit)||accountOverlay(hit);
  };
  function click(e){
     if(!goal(e)||Date.now()>=until||location.href!==href)return stop("navigation_changed");
     e.click();return ok(true);
  }
  function fill(e,value){
-   if(!goal(e)||e.tagName!=="INPUT"||!["text","search"].includes(e.type))return false;
+   // 文本录入只依赖可见、可编辑的输入框本身；账号悬浮菜单等站点自有
+   // 浮层可能盖住输入框中心（不能据此做点击命中），不应阻止受管程序化赋值。
+   if(!visible(e)||e.disabled||e.closest('[aria-disabled=true]')||e.tagName!=="INPUT"||!["text","search"].includes(e.type))return false;
    e.focus();
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(e,value);
    e.dispatchEvent(new Event("input",{bubbles:true}));
@@ -139,8 +146,8 @@ export const camDOM = String.raw`(arg=>{
  }
  if(op==="search"){
    const input=only(query('input[placeholder*="搜索策略名"],input[type=search][aria-label*="策略名"]',expected==="dialog"?dlg||document.createElement("div"):document));
-   if(!input)return {};
-   return fill(input,name)?ok(true):stop("navigation_changed");
+   if(!input||!visible(input))return {};
+   return fill(input,name)?ok(true):{waiting:"page_loading"};
  }
  if(op==="policy"){
    const input=only(query('input[placeholder*="搜索策略名"],input[type=search][aria-label*="策略名"]'));
@@ -173,7 +180,11 @@ export const camDOM = String.raw`(arg=>{
    return match&&raw&&txt.includes(name)?ok({version:match[1],raw}):{};
  }
  if(op==="usage"){
-   let el=exact(document,"[role=tab],a,button,li","策略用法")||exact(document,"span","策略用法");
+   // 页签常同时存在 li 与内部 a 两层同文案节点；优先唯一可点击的
+   // a/button/[role=tab]，避免 exact() 因外层容器重复匹配而误判缺失。
+   const tabs=query('[role=tab],a,button,li').filter(e=>visible(e)&&text(e)==="策略用法");
+   const actionable=tabs.filter(e=>e.tagName==="A"||e.tagName==="BUTTON"||e.getAttribute("role")==="tab");
+   const el=only(actionable)||(tabs.length===1?tabs[0]:null);
    if(!el)return graphic("策略用法");
    return arg.probeOnly?{}:click(el);
  }
@@ -238,7 +249,7 @@ export const camDOM = String.raw`(arg=>{
    }else if(expected==="detach"){
      if(!rolePage()||!/解除|解绑|移除/.test(text(dlg)))return stop("role_mismatch");
    }else if(expected!=="delete"||!text(dlg).includes("删除"))return stop("navigation_changed");
-   const confirm=button("确定",dlg)||button("确认",dlg);
+   const confirm=button("确定",dlg)||button("确认",dlg)||button("确认删除",dlg)||button("确认解除",dlg)||button("确认解绑",dlg);
    if(!confirm)return {};
    return op==="confirmCheck"?ok(true):click(confirm);
  }

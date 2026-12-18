@@ -658,6 +658,8 @@ export class BrowserGuestManager {
       remoteSessionId?: string;
       sessionId?: string;
       residencyGeneration?: number;
+      /** 由主进程自建的通用受管控制台窗口临时挂载：复用内置浏览器分区登录态，不写入用户标签恢复仓库。 */
+      transient?: boolean;
     },
   ): BrowserGuestAttachResult {
     let tab = this.tabs.get(tabId);
@@ -737,7 +739,7 @@ export class BrowserGuestManager {
         openedAt: this.now(),
       };
       this.tabs.set(tabId, tab);
-      this.registerTabResidency(tab, options?.active === true);
+      if (!options?.transient) this.registerTabResidency(tab, options?.active === true);
     }
     if (tab.lifecycle === "closed") {
       this.log?.(`[browser-use] attachGuest rejected tabId=${tabId} reason=closed`);
@@ -892,7 +894,11 @@ export class BrowserGuestManager {
       // 保证刚挂载的自由尺寸 UI 不会漏掉 main → renderer 的一次性同步。
       this.onViewportChanged?.({ ...tab.viewportOverride }, tab.owner, tab.tabId);
     }
-    if (options?.active !== false && this.visibilityByScope.get(scopeKey(tab.owner)) === true) {
+    if (
+      !options?.transient &&
+      options?.active !== false &&
+      this.visibilityByScope.get(scopeKey(tab.owner)) === true
+    ) {
       // visibilityByScope 表示整个 browser scope 可见，不表示本次 attach 的 tab
       // 被选中。把 inactive guest 也回放为 visible=true 会让 renderer 在用户切换后
       // 又激活旧 tab；关闭后迟到的同类事件还会复活 tab shell。只有非 inactive attach 才能
@@ -913,10 +919,10 @@ export class BrowserGuestManager {
       void recoveryFlight.then(clearRecoveryFlight, clearRecoveryFlight);
     }
     this.resolveWaiters(tabId, guest);
-    if (residency?.residency !== "restoring") {
+    if (!options?.transient && residency?.residency !== "restoring") {
       this.residencyCoordinator.markAttached(tabId, options?.active === true);
     }
-    void this.persistShell(tab);
+    if (!options?.transient) void this.persistShell(tab);
     return { ok: true, guestGeneration: tab.guestGeneration };
   }
 

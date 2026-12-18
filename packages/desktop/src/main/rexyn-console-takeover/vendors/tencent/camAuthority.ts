@@ -69,7 +69,7 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
   async function read<T>(op: string, expected = "", wait = true): Promise<T> {
     // 结构仍未渲染时将原页交回只读观察。禁止慢页面反复导航。
     const initial = t.step === "inspect" && !t.closing && t.initial !== false;
-    const end = Date.now() + (wait ? (op === "loaded" ? 8500 : 4700) : 0);
+    const end = Date.now() + (wait ? (op === "loaded" ? 8500 : op === "search" || op === "policy" ? 12000 : 4700) : 0);
     let failure = "inventory_incomplete";
     do {
       const arg = {
@@ -161,11 +161,18 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
     await go(policies);
     await lookup();
     type Found = { id: string; name: string; path: string };
-    const value = await read<Found | null>("policy");
-    // A transient empty search while the loader is hidden is not absence.
-    await delay(350);
-    if (canonical(value) !== canonical(await read<Found | null>("policy")))
-      throw new Error("inventory_incomplete");
+    let value = await read<Found | null>("policy");
+    // 搜索回车后列表常先短暂清空再显示结果：必须连续两次读数一致才算
+    // 稳定结果。只有持续不稳定到有界窗口结束才交回外层重试，不能把正常
+    // 的“先空后有”中间态误报成库存冲突导致回收永远重试。
+    const settleUntil = Date.now() + 5000;
+    for (;;) {
+      await delay(350);
+      const next = await read<Found | null>("policy");
+      if (canonical(value) === canonical(next)) break;
+      value = next;
+      if (Date.now() >= settleUntil) throw new Error("inventory_incomplete");
+    }
     if (!value) return obs;
     policyId = value.id;
     await go(origin + value.path);

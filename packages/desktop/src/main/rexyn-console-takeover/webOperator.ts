@@ -77,7 +77,18 @@ export async function operatorState(
   let issue = evidenceIssue(read);
   const proof =
     !issue && read.actor ? operatorDigest(t.id, t.vendor, t.policy.account, read.actor) : "";
-  if (!issue && t.operatorProof && proof !== t.operatorProof) issue = "operator_changed";
+  const sessionProof = operatorDigest(t.id, t.vendor, t.policy.account, SESSION_OPERATOR_ACTOR);
+  // 会话级证明与严格账号/操作人证明之间允许相互升级（与 Bridge Receive 规则一致）：
+  // 早期页面菜单读不到时用会话证明签发，后续受管控制台能读到真实操作人时应
+  // 继续推进而不是误判 operator_changed；两个不同的严格操作人仍必须拦截。
+  if (
+    !issue &&
+    t.operatorProof &&
+    proof !== t.operatorProof &&
+    t.operatorProof !== sessionProof &&
+    proof !== sessionProof
+  )
+    issue = "operator_changed";
   return { issue, proof, actor: read.actor, menu: read.menu, drawerOpen: read.drawerOpen };
 }
 
