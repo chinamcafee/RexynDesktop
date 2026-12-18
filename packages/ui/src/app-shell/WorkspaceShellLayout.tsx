@@ -595,6 +595,24 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     workspaceIdentity,
     workspaceRemoteSessionId,
   );
+  // 本机启动恢复前核对持久化的会话仍属于当前工作区：项目/草稿工作区的源会话
+  // 若被错误地记在当前工作区键下，直接 selectSession 会以错误工作区恢复并报
+  // session-lineage-invalid；改为清掉该键回到草稿，由项目卡按真实工作区打开。
+  const verifyRestorePaneSession = useCallback(
+    async (sessionId: string): Promise<boolean> => {
+      try {
+        const meta = await services.zcodeTaskService.getTaskMeta({
+          workspacePath: workspaceAbsPath,
+          workspaceIdentity,
+          taskId: sessionId,
+        });
+        return meta !== null && meta !== undefined;
+      } catch {
+        return true;
+      }
+    },
+    [services, workspaceAbsPath, workspaceIdentity],
+  );
   // 页签决定启动位置，pane 复用既有选择持久化；services ready 前不查询远端。
   usePaneSessionPersistence({
     workspaceKey,
@@ -604,6 +622,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     restoreOnStartup: Boolean(isDesktop && restorePaneSession),
     selectSession: (sessionId) => handleSelectTask(workspaceAbsPath, sessionId, workspaceIdentity),
     lookupSession: isDesktop ? lookupPaneSession : undefined,
+    verifyRestoreSession:
+      isDesktop && !workspaceRemoteSessionId ? verifyRestorePaneSession : undefined,
     onSessionMissing: () => handleStartDraftInWorkspace(workspaceAbsPath, workspaceIdentity),
   });
   const workspaceShellRef = useRef<HTMLDivElement | null>(null);

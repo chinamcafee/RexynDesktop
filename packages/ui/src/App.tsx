@@ -1237,9 +1237,15 @@ export function App({
     },
     [handleDeployRexynKkRepo, handleStartRexynVibe],
   );
+  // 右侧面板归当前任务（sidePaneOwnerId）所有。任务元信息或会话恢复暂时不可用时
+  // 仍用任务归属作为控制台会话标识：受管控制台浏览器只需要面板所有权与标签归属，
+  // 不应因聊天恢复失败而无法打开（否则已签收尾/清理会一直 panel_unavailable）。
   const localConsoleSession =
-    isDesktop && supportsEmbeddedBrowser && !workspaceRemoteSessionId && !workspaceReadOnly &&
-    activeSessionId && activeSessionId===sidePaneOwnerId ? activeSessionId : undefined;
+    isDesktop && supportsEmbeddedBrowser && !workspaceRemoteSessionId && !workspaceReadOnly
+      ? activeSessionId && activeSessionId === sidePaneOwnerId
+        ? activeSessionId
+        : sidePaneOwnerId ?? undefined
+      : undefined;
   const handleOpenRexynConsole = useCallback(
     (url: string) => {
       // 右侧「浏览器」面板在 RexynOps 视图同样可用；只有其它视图（工作台/保险箱等）

@@ -73,6 +73,9 @@ export interface UsePaneSessionPersistenceParams {
   selectSession: (sessionId: string) => void;
   /** 仅已挂回的远端提供权威查询；未就绪时不传，禁止本地 fallback。 */
   lookupSession?: (sessionId: string) => Promise<boolean>;
+  /** 启动恢复前核对本机任务是否仍属于当前工作区；跨工作区（如草稿/项目源会话）
+   *  或已删除的任务不能在当前工作区强制恢复，避免 lineage 不一致错误页。 */
+  verifyRestoreSession?: (sessionId: string) => Promise<boolean>;
   onSessionMissing?: () => void;
 }
 
@@ -104,6 +107,7 @@ export function usePaneSessionPersistence({
   restoreOnStartup = false,
   selectSession,
   lookupSession,
+  verifyRestoreSession,
   onSessionMissing,
 }: UsePaneSessionPersistenceParams): void {
   const restoredKeysRef = useRef<Set<string>>(new Set());
@@ -177,10 +181,35 @@ export function usePaneSessionPersistence({
       return;
     }
     const stored = readPersistedPaneSession(workspaceKey);
-    if (stored) {
-      pendingRestoreRef.current = { workspaceKey, sessionId: stored };
+    if (!stored) return;
+    const pending = { workspaceKey, sessionId: stored };
+    pendingRestoreRef.current = pending;
+    if (!verifyRestoreSession) {
       selectSessionRef.current(stored);
+      return;
     }
+    let cancelled = false;
+    void verifyRestoreSession(stored)
+      .then((exists) => {
+        if (cancelled || pendingRestoreRef.current !== pending) return;
+        if (exists) {
+          selectSessionRef.current(stored);
+          return;
+        }
+        // 任务不属于当前工作区（如草稿/项目源会话）或已被删除：不强制恢复，
+        // 清掉当前工作区的持久选择并回到草稿，避免会话谱系不一致错误页。
+        pendingRestoreRef.current = null;
+        persistPaneSession(workspaceKey, null);
+        onSessionMissingRef.current?.();
+      })
+      .catch(() => {
+        // 查询失败不阻断恢复，交给原会话恢复流程报告真实错误。
+        if (!cancelled && pendingRestoreRef.current === pending)
+          selectSessionRef.current(stored);
+      });
+    return () => {
+      cancelled = true;
+    };
     // activeSessionId/draftFocusVersion 故意不进依赖：恢复只看 workspace 首次挂载瞬间，
     // 之后的显式新建与选择变化走下面的持久化 effect。
     // eslint-disable-next-line react-hooks/exhaustive-deps
