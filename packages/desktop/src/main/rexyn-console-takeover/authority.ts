@@ -12,7 +12,7 @@ import {
   allowsPassive,
 } from "./webOperator.js";
 import { drivers } from "./vendors/registry.js";
-import { consoleWindowFocused, isManagedConsoleWindow } from "../consoleSurface.js";
+import { consoleWindowFocused } from "../consoleSurface.js";
 
 import type {
   AuthorityObservation,
@@ -248,10 +248,9 @@ export async function executeAuthority(
     Date.now() < Date.parse(t.expiresAt);
   const held = manager.reserveConsoleGuest(guest.id, win.id, t.session, valid);
   if (!held) return { result: "control_held" };
-  const managed = isManagedConsoleWindow(win.webContents.id);
-  // 受管控制台窗口由应用独占，用户切到其它应用造成的 blur 不应中断执行；
-  // 它仍以可见/未最小化 + 独占租约作为前台证据。
-  if (!managed) win.on("blur", cancel);
+  // 控制台运行在用户主窗口的右侧「浏览器」标签里：失去前台焦点即中止写入，
+  // 之后由桌面自动前台化与重新核对继续，避免在用户已离开的页面上派发输入。
+  win.on("blur", cancel);
   win.on("hide", cancel);
   function checkLive() {
     if (
@@ -459,7 +458,7 @@ export async function executeAuthority(
     return sent ? { result: "submission_unknown", readbackIssue: issue } : { result: issue };
   } finally {
     held.release();
-    if (!managed) win.off("blur", cancel);
+    win.off("blur", cancel);
     win.off("hide", cancel);
   }
 }

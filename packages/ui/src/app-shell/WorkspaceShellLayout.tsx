@@ -78,6 +78,7 @@ import { useDeploymentProjects } from "@/rexyn/useDeploymentProjects.js";
 import { TaskFindDialog } from "@/quickpick/TaskFindDialog.js";
 import { WebRemoteControlMobileShell } from "@/WebRemoteControlMobileShell.js";
 import { resolveTopOverlayLeadingPaddingClass, WorkspaceHeader } from "@/WorkspaceHeader.js";
+import { WorkspaceSidePaneToggleButton } from "@/WorkspaceSidePaneToggleButton.js";
 import { WorkspaceSidebar, type SidebarFileTreeOpenRequest } from "@/WorkspaceSidebar.js";
 import { AnimatedSidePanePanel } from "@/app-shell/AnimatedSidePanePanel.js";
 import {
@@ -882,8 +883,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   } = useAnimatedResizablePanel({
     // 截图 surface 由 browser-use tab 自己的 fixed 承载层提供尺寸，不能再把整个右侧
     // ResizablePanel 撑开；否则自动化页会闪出空白的 tab 栏，且面板过渡期间 guest surface
-    // 仍可能被 Chromium 判定为不可合成。
-    open: workspaceMainView === "chat" && isSidePaneOpen,
+    // 仍可能被 Chromium 判定为不可合成。RexynOps 视图同样复用右侧面板。
+    open: (workspaceMainView === "chat" || workspaceMainView === "rexyn") && isSidePaneOpen,
     expandedSize: SIDE_PANE_DEFAULT_EXPANDED_SIZE,
     rememberExpandedSize: true,
     resizeOnInitialVisibleMount: false,
@@ -2182,9 +2183,10 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       })}
       showWindowControls={!options.mobileOverlay && usesInlineWindowControls}
       // 工作区保活与侧栏动画会保留 DOM；独立 guest 浮层必须同步服从当前页面的展示状态。
+      // RexynOps 视图同样允许右侧面板（内置浏览器复用），复用开关在视图右上角。
       isVisible={
         isWorkspaceVisible &&
-        workspaceMainView === "chat" &&
+        (workspaceMainView === "chat" || workspaceMainView === "rexyn") &&
         isSidePaneOpen &&
         (options.mobileOverlay || isSidePaneVisible)
       }
@@ -2825,6 +2827,27 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                         isFullView && "rounded-none border-0",
                       )}
                     >
+                      {/* RexynOps 视图没有 WorkspaceHeader，在视图右上角提供与新建任务一致的
+                          右侧面板复用开关；面板展开后由其自身头部按钮收起。 */}
+                      {workspaceMainView === "rexyn" && !isSidePaneOpen && !isWebRemoteControlShell ? (
+                        <div
+                          className="pointer-events-none absolute top-2 right-2 z-30 flex items-center"
+                          style={
+                            isWindowsDesktop && windowsWindowControlsRightPaddingPx
+                              ? { right: windowsWindowControlsRightPaddingPx }
+                              : undefined
+                          }
+                        >
+                          <div className="pointer-events-auto flex items-center">
+                            <WorkspaceSidePaneToggleButton
+                              isSidePaneOpen={isSidePaneOpen}
+                              onToggleSidePane={handleToggleSidePane}
+                              shortcutLabel={toggleSidePaneShortcutLabel}
+                              useWindowsCaptionSpacing={isWindowsDesktop}
+                            />
+                          </div>
+                        </div>
+                      ) : null}
                       {shouldRenderWorkspaceHeader && !isFullView ? (
                         <ScopedErrorBoundary
                           scope="workspace-header"

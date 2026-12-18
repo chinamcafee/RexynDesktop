@@ -924,6 +924,9 @@ export function App({
   );
   useTestActions(testActions);
   const [workspaceMainView, setWorkspaceMainView] = useState<WorkspaceMainView>("rexyn");
+  // 控制台开页回调可能在重订阅之间收到事件，用 ref 读取最新主视图决定是否保留 RexynOps 视图。
+  const workspaceMainViewRef = useRef(workspaceMainView);
+  workspaceMainViewRef.current = workspaceMainView;
   const [activeRexynProjectId, setActiveRexynProjectId] = useState<string>("");
   // 选了"新建部署项目"的模板后、项目还没创建前的类型；只用于输入框旁的口径，
   // 不参与执行。项目一旦绑定就清空，避免出现"两个归属"的说法。
@@ -1239,52 +1242,13 @@ export function App({
     activeSessionId && activeSessionId===sidePaneOwnerId ? activeSessionId : undefined;
   const handleOpenRexynConsole = useCallback(
     (url: string) => {
-      // The Browser side pane is owned by the chat/workbench view; switch there
-      // before opening so the embedded browser is actually visible.
-      setWorkspaceMainView("chat");
+      // 右侧「浏览器」面板在 RexynOps 视图同样可用；只有其它视图（工作台/保险箱等）
+      // 才需要回到 Chat 视图，避免面板被当前视图的展示条件隐藏。
+      if (workspaceMainViewRef.current !== "rexyn") setWorkspaceMainView("chat");
       handleOpenBrowserUrl({url,disposition:"foreground-tab",reuseExistingTab:true});
     },
     [handleOpenBrowserUrl],
   );
-  /**
-   * 控制台任务要求开的页面，一律交给右侧「浏览器」面板。
-   *
-   * 主进程只发 URL：它不再自己 new 窗口，也不持有页面句柄。这样登录态留在面板
-   * 里，Browser Use 之后可以直接接管同一个标签页。事件可能早于 React 挂载，
-   * 所以挂载后再 drain 一次待取队列。
-   */
-  useEffect(() => {
-    const api = window.rexyn;
-    if (!api?.onConsoleOpen) return;
-    let live=true;
-    const open = (payload: RexynConsoleOpenRequest) => {
-      if (!live || !payload?.url) return;
-      // 迟到的通知不可在新会话或远程窗口展示，过期的登录请求不自动恢复。
-      if (
-        payload.session_id &&
-        (payload.session_id !== localConsoleSession || !(Date.parse(payload.expires_at ?? "") > Date.now()))
-      ) return;
-      // 已登录的控制台可能已跳转到详情。同一任务仍按主进程给出的精确标签定位。
-      if (payload.tab_id && (!payload.session_id || !/^browser:[0-9a-f-]{36}$/.test(payload.tab_id))) return;
-      setWorkspaceMainView("chat");
-      handleOpenBrowserUrl(
-        {
-          url: payload.url,
-          ...(payload.session_id ? { sessionId: payload.session_id } : {}),
-          disposition: "foreground-tab",
-          reuseExistingTab: true,
-        },
-        payload.tab_id,
-      );
-    };
-    const off = api.onConsoleOpen(open);
-    void api.drainConsoleOpens?.(localConsoleSession).then((pending) => pending.forEach(open)).catch(() => {});
-    return () => {
-      live=false;
-      off();
-      void api.drainConsoleOpens?.("").catch(() => {});
-    };
-  }, [handleOpenBrowserUrl, localConsoleSession]);
   /**
    * 切换部署项目 = 开新会话。
    *
@@ -1416,6 +1380,79 @@ export function App({
     onNavigateToAutomations: handleNavigateToAutomationsMain,
     onNavigateToPluginStore: handleNavigateToPluginStoreMain,
   });
+  /**
+   * 控制台/授权任务要求开的页面，一律交给主窗口右侧「浏览器」面板（复用内置浏览器
+   * 登录态，不另开独立窗口）。票据指定了会话而当前激活任务不是它时，自动切到该
+   * 会话再打开；事件可能早于 React 挂载，挂载后补取待取队列。
+   */
+  const pendingConsoleOpensRef = useRef<RexynConsoleOpenRequest[]>([]);
+  useEffect(() => {
+    const api = window.rexyn;
+    if (!api?.onConsoleOpen) return;
+    let live = true;
+    const deliver = (payload: RexynConsoleOpenRequest) => {
+      if (!live || !payload?.url || typeof payload.url !== "string") return;
+      // 已登录的控制台可能已跳转到详情。同一任务仍按主进程给出的精确标签定位。
+      if (payload.tab_id && !/^browser:[0-9a-f-]{36}$/.test(payload.tab_id)) return;
+      if (payload.session_id && !/^[\w:@.-]{1,180}$/.test(payload.session_id)) return;
+      if (payload.session_id && !(Date.parse(payload.expires_at ?? "") > Date.now())) return;
+      if (payload.session_id && payload.session_id !== localConsoleSession) {
+        // 目标会话不是当前激活任务：右侧面板归当前任务所有，先切到该会话，
+        // 请求排队待 localConsoleSession 变为该会话后再投递。
+        if (!workspaceReadOnly && !workspaceRemoteSessionId) {
+          pendingConsoleOpensRef.current = [
+            ...pendingConsoleOpensRef.current.filter((item) => item.task_id !== payload.task_id),
+            payload,
+          ];
+          handleSelectTask(workspaceAbsPath, payload.session_id, workspaceIdentity);
+        }
+        return;
+      }
+      // 非 Chat/RexynOps 视图（工作台、保险箱、自动化等）不显示右侧面板，回到 Chat；
+      // RexynOps 视图直接复用现有右侧面板，保持用户所在视图不变。
+      if (workspaceMainViewRef.current !== "rexyn") setWorkspaceMainView("chat");
+      handleOpenBrowserUrl(
+        {
+          url: payload.url,
+          ...(payload.session_id ? { sessionId: payload.session_id } : {}),
+          disposition: "foreground-tab",
+          reuseExistingTab: true,
+        },
+        payload.tab_id,
+      );
+    };
+    const now = Date.now();
+    pendingConsoleOpensRef.current = pendingConsoleOpensRef.current.filter(
+      (item) => !item.expires_at || Date.parse(item.expires_at) > now,
+    );
+    const ready = pendingConsoleOpensRef.current.filter(
+      (item) => !item.session_id || item.session_id === localConsoleSession,
+    );
+    if (ready.length) {
+      pendingConsoleOpensRef.current = pendingConsoleOpensRef.current.filter(
+        (item) => !ready.includes(item),
+      );
+      ready.forEach(deliver);
+    }
+    const off = api.onConsoleOpen(deliver);
+    void api
+      .drainConsoleOpens?.(localConsoleSession)
+      .then((pending) => pending.forEach(deliver))
+      .catch(() => {});
+    return () => {
+      live = false;
+      off();
+      void api.drainConsoleOpens?.("").catch(() => {});
+    };
+  }, [
+    handleOpenBrowserUrl,
+    handleSelectTask,
+    localConsoleSession,
+    workspaceAbsPath,
+    workspaceRemoteSessionId,
+    workspaceIdentity,
+    workspaceReadOnly,
+  ]);
   // 完成卡「已保存」芯片的落点（docs/dynamic-workflow/transcript-and-notifications.md「Saving the
   // run, and running it again」）：走「自动化」入口的同一条导航（进历史、切主视图），落在「工作流」
   // 标签，再由深链把中枢定位到那一页。项目档按 workspaceKey 找组，全局档只要名字。

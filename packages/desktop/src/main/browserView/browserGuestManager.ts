@@ -658,8 +658,6 @@ export class BrowserGuestManager {
       remoteSessionId?: string;
       sessionId?: string;
       residencyGeneration?: number;
-      /** 由主进程自建的通用受管控制台窗口临时挂载：复用内置浏览器分区登录态，不写入用户标签恢复仓库。 */
-      transient?: boolean;
     },
   ): BrowserGuestAttachResult {
     let tab = this.tabs.get(tabId);
@@ -739,7 +737,7 @@ export class BrowserGuestManager {
         openedAt: this.now(),
       };
       this.tabs.set(tabId, tab);
-      if (!options?.transient) this.registerTabResidency(tab, options?.active === true);
+      this.registerTabResidency(tab, options?.active === true);
     }
     if (tab.lifecycle === "closed") {
       this.log?.(`[browser-use] attachGuest rejected tabId=${tabId} reason=closed`);
@@ -895,7 +893,6 @@ export class BrowserGuestManager {
       this.onViewportChanged?.({ ...tab.viewportOverride }, tab.owner, tab.tabId);
     }
     if (
-      !options?.transient &&
       options?.active !== false &&
       this.visibilityByScope.get(scopeKey(tab.owner)) === true
     ) {
@@ -919,10 +916,10 @@ export class BrowserGuestManager {
       void recoveryFlight.then(clearRecoveryFlight, clearRecoveryFlight);
     }
     this.resolveWaiters(tabId, guest);
-    if (!options?.transient && residency?.residency !== "restoring") {
+    if (residency?.residency !== "restoring") {
       this.residencyCoordinator.markAttached(tabId, options?.active === true);
     }
-    if (!options?.transient) void this.persistShell(tab);
+    void this.persistShell(tab);
     return { ok: true, guestGeneration: tab.guestGeneration };
   }
 

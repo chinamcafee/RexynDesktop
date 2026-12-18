@@ -94,6 +94,7 @@ App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `c
 - 所有写操作走 `/api/v2`，错误 envelope 为 `{code,message,nextStep}`；不要在前端吞掉 `nextStep`。
 - 计划步骤若带 `input`，专家模式才展开；默认只看阶段/能力/风险/审批。
 - 中继默认关：UI 不主动轮询中继数据；关闭态下不要隐藏入口，要显示"未开启 + 一个开启动作"。
+- **控制台/授权复用右侧内置浏览器面板**：主进程只发 `rexyn:console:open` 通知（含 `session_id`/`tab_id`/`expires_at`），渲染层校验后必要时切到票据会话、在右侧「浏览器」面板打开/激活精确标签并展开面板；RexynOps 视图同样显示右侧面板，并在视图右上角提供与新建任务一致的 `WorkspaceSidePaneToggleButton`（`AnimatedSidePanePanel.isVisible` 放行 `workspaceMainView === "rexyn"`）。禁止另开独立「受管控制台窗口」。
 - 改 UI 后验证：`npx tsc --noEmit -p packages/ui` + `npx oxlint packages/ui/src/rexyn`。
 - **云账号页的动作带属于面板**：三张卡在云页签里渲染为面板容器顶部的分段带（无独立卡片边框、
   与厂商轨同一左边线、当前云芯片用 primary 与轨道选中项同色），不要在页面上再放一排独立卡片。

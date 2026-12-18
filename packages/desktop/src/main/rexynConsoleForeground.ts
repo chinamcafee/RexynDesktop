@@ -1,8 +1,7 @@
 import { app, type BrowserWindow } from "electron";
 
-// 受管控制台的窗口/标签由本应用自己持有。自动化需要前台证据时先自行
-// 恢复并激活原窗口，不把“切回前台”变成用户的手工步骤。冷却避免每轮
-// 轮询都抢焦点。
+// 受管控制台运行在主窗口右侧「浏览器」面板里。自动化需要前台证据时由桌面自行
+// 恢复并激活主窗口，不把“切回前台”变成用户的手工步骤。冷却避免每轮轮询都抢焦点。
 const foregroundAt = new Map<string, number>();
 export const FOREGROUND_COOLDOWN_MS = 5000;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

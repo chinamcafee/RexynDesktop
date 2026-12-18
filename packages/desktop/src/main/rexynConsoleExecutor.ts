@@ -3,14 +3,6 @@ import { BrowserWindow, net, webContents, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
-import {
-  activeManagedConsole,
-  closeAllManagedConsoles,
-  closeManagedConsole,
-  ensureManagedConsole,
-  isManagedConsoleWindow,
-  type ManagedConsole,
-} from "./rexynManagedConsole.js";
 import { consoleWindowFocused } from "./consoleSurface.js";
 import {
   bringConsoleWindowFront,
@@ -75,15 +67,17 @@ export function drainPendingConsoleOpens(id: number, session?: unknown): RexynCo
   const items: RexynConsoleOpenPayload[] = [];
   for (const [key, entry] of pending) {
     if (entry.owner !== id) continue;
+    if (entry.payload.session_id) {
+      // 目标会话尚未成为当前任务时保留待取，等渲染层切到该会话后再投递；
+      // 过期票据直接丢弃，绝不投给其他会话。
+      if (Date.parse(entry.payload.expires_at ?? "") <= Date.now()) {
+        pending.delete(key);
+        continue;
+      }
+      if (entry.payload.session_id !== session) continue;
+    }
     pending.delete(key);
-    const owner = BrowserWindow.getFocusedWindow();
-    if (!owner || owner.webContents.id !== id) continue;
-    if (
-      !entry.payload.session_id ||
-      (entry.payload.session_id === session &&
-        Date.parse(entry.payload.expires_at ?? "") > Date.now())
-    )
-      items.push(entry.payload);
+    items.push(entry.payload);
   }
   return items;
 }
@@ -102,19 +96,13 @@ export function captureConsoleCheck(win: BrowserWindow, manager: BrowserGuestMan
 export function startRexynConsoleExecutor(executor: Executor): void {
   if (started) return;
   started = true;
-  // 应用自有的通用受管控制台窗口也由本执行器驱动；它不依赖任何 React 会话视图。
-  const wrapped: Executor = {
-    ...executor,
-    main: (id) => isManagedConsoleWindow(id) || executor.main(id),
-  };
-  void pollLoop(wrapped);
+  void pollLoop(executor);
 }
 
 // 退出确认被取消时继续使用同一执行器。仅由主进程在正式退出时调用。
 export function stopRexynConsoleExecutor(): void {
   stopping = true;
   pending.clear();
-  closeAllManagedConsoles();
   localSessions.clear();
   boundTabs.clear();
   returns.clear();
@@ -202,8 +190,8 @@ async function pollLoop(ex: Executor): Promise<void> {
             authorityPath + "claim",
             {
               sessions: [...new Set(localSessions.values())],
-              // 本机桌面可在原会话不可见时为已签署收尾/委托恢复打开通用
-              // 受管控制台窗口（共享内置浏览器登录态）。
+              // 本机桌面可在当前任务不是票据会话时自动切到该会话，并在主窗口
+              // 右侧「浏览器」面板打开受控标签（共享内置浏览器登录态）。
               detached: true,
             },
             ex.supervisor,
@@ -243,26 +231,14 @@ function open(
     BrowserWindow.getAllWindows().find(
       (win) => !win.isDestroyed() && win.isVisible() && ex.main(win.webContents.id),
     );
-  if (!target || target.isDestroyed() || !target.isVisible() || !target.isFocused()) return;
-  if (
-    payload.session_id &&
-    (!owner || localSessions.get(target.webContents.id) !== payload.session_id)
-  )
-    return;
+  if (!target || target.isDestroyed() || !target.isVisible()) return;
+  if (payload.session_id && !/^[\w:@.-]{1,180}$/.test(payload.session_id)) return;
+  // 不在发送时要求窗口已有焦点或当前任务就是票据会话：渲染层收到通知后会自行
+  // 切到票据会话并在右侧「浏览器」面板打开标签，自动前台化另行进行。
   pending.set(payload.task_id, { owner: target.webContents.id, payload });
   const send = () => {
-    if (
-      target.isDestroyed() ||
-      !target.isFocused() ||
-      pending.get(payload.task_id)?.payload !== payload
-    )
-      return;
-    if (
-      payload.session_id &&
-      (localSessions.get(target.webContents.id) !== payload.session_id ||
-        Date.parse(payload.expires_at ?? "") <= Date.now())
-    )
-      return;
+    if (target.isDestroyed() || pending.get(payload.task_id)?.payload !== payload) return;
+    if (payload.session_id && Date.parse(payload.expires_at ?? "") <= Date.now()) return;
     target.webContents.send(REXYN_CONSOLE_OPEN_CHANNEL, payload);
   };
   if (target.webContents.isLoadingMainFrame()) target.webContents.once("did-finish-load", send);
@@ -286,10 +262,9 @@ async function openReview(ex: Executor, t: ReviewTicket, live: () => boolean, ta
     if (windows.length === 1) {
       const solo = windows[0];
       if (!solo) return;
-      if (!solo.isFocused()) {
-        await foregroundConsoleWindow(solo, t.session);
-        if (!solo.isFocused()) return solo;
-      }
+      // 先尝试自动前台化；即使焦点暂未取得也照常下发开页通知，让渲染层先打开
+      // 右侧面板与标签，后续由前台检查/自动前台化推进，不把打开面板这一步卡在焦点上。
+      if (!solo.isFocused()) await foregroundConsoleWindow(solo, t.session);
       return open(
         ex,
         {
@@ -317,21 +292,16 @@ async function waitForGuest(
   initialCloud?: string,
 ): Promise<WebContents | undefined> {
   const { session, expiresAt: expires, login, target } = ticket ?? {};
-  const deadline = expires ? Math.min(Date.parse(expires), Date.now() + 15000) : Date.now() + 8000;
-  while (
-    !stopping &&
-    Date.now() < deadline &&
-    !win.isDestroyed() &&
-    (session ? localSessions.get(win.webContents.id) === session : win.isFocused()) &&
-    ex.main(win.webContents.id)
-  ) {
+  // 右侧面板复用需要渲染层先切到票据会话、展开面板并挂载 webview，给足等待窗口；
+  // 期间不因会话登记短暂滞后而提前退出，最终仍以 tab 归属与可见性为准。
+  const deadline = expires ? Math.min(Date.parse(expires), Date.now() + 20000) : Date.now() + 12000;
+  while (!stopping && Date.now() < deadline && !win.isDestroyed() && ex.main(win.webContents.id)) {
     const found = webContents
       .getAllWebContents()
       .filter(
         (guest) =>
           (guestIsVisible(win, guest) ||
             (session &&
-              !win.isFocused() &&
               win.isVisible() &&
               !win.isMinimized() &&
               !guest.isDestroyed() &&
@@ -455,10 +425,11 @@ type ConsoleReturn = {
 };
 const returns = new Map<string, ConsoleReturn>();
 
-// 同一受管任务从本人登录、角色详情到策略详情都使用同一标签。
-// 不按标题、同域名或标签顺序猜测，也不复用另一窗口的页面。
+// 同一受管会话从本人登录、角色详情到策略详情以及后续回收都使用同一标签。
+// 不按标题、同域名或标签顺序猜测，也不复用另一窗口的页面；作业结束不主动关闭
+// 侧栏标签，下一作业在同一会话/厂商/身份下继续复用该标签。
 function authorityTab(ex: Executor, t: AuthorityTicket, pid: number) {
-  const key = JSON.stringify([t.session, t.job, t.vendor, t.identity]);
+  const key = JSON.stringify([t.session, t.vendor, t.identity]);
   const prior = boundTabs.get(key);
   if (
     prior &&
@@ -577,6 +548,8 @@ async function checkReturns(ex: Executor, pid: number) {
       )
         return "panel_unavailable";
       if (!ex.manager.isActiveLocalGuest(guest.id, win.id, t.session)) return "tab_inactive";
+      // 侧栏浏览器属于用户主窗口：写入/收尾要求窗口真实在前台，由下方自动前台化取得。
+      if (!consoleWindowFocused(win) && !allowsPassive(t)) return "window_inactive";
       return "";
     };
     let hidden = visibility();
@@ -682,41 +655,7 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
           ex.main(w.webContents.id) &&
           localSessions.get(w.webContents.id) === t.session,
       );
-    const mainOwners = sessionOwners().filter((w) => !isManagedConsoleWindow(w.webContents.id));
-    let managed: ManagedConsole | undefined;
-    if (mainOwners.length === 0) {
-      // 原 AI 会话窗口没有打开/不可见：启用通用受管控制台通道。它使用
-      // 内置浏览器分区的既有登录态，不需要用户切回原会话或重新登录。
-      managed = activeManagedConsole();
-      if (!managed || managed.window.isDestroyed() || managed.guest.isDestroyed()) {
-        try {
-          managed = await ensureManagedConsole(ex.manager, t.session, t.start, (windowId) =>
-            localSessions.delete(windowId),
-          );
-          localSessions.set(managed.window.webContents.id, t.session);
-        } catch {
-          managed = undefined;
-        }
-      } else {
-        localSessions.set(managed.window.webContents.id, t.session);
-      }
-    } else if (
-      BrowserWindow.getAllWindows().some(
-        (w) => !w.isDestroyed() && isManagedConsoleWindow(w.webContents.id),
-      )
-    ) {
-      // 原会话窗口重新出现时回到原会话标签，关闭临时受管控制台。
-      closeManagedConsole();
-      for (const [key, value] of boundTabs) {
-        if (value.owner && !ex.main(value.owner)) boundTabs.delete(key);
-      }
-    }
     const tab = authorityTab(ex, t, pid);
-    if (managed) {
-      tab.tabId = managed.tabId;
-      tab.owner = managed.window.webContents.id;
-      tab.guest = managed.guest.id;
-    }
     if (tab.proofFor !== t.id) {
       tab.proofFor = t.id;
       tab.observed = new Set();
@@ -735,13 +674,19 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         tab.guest &&
         ex.manager.isActiveLocalGuest(tab.guest, bound.id, t.session)
       );
-    const owners = BrowserWindow.getAllWindows().filter(
-      (w) =>
-        !w.isDestroyed() &&
-        ex.main(w.webContents.id) &&
-        localSessions.get(w.webContents.id) === t.session,
-    );
+    const owners = sessionOwners();
     const origin = owners.length === 1 ? owners[0] : undefined;
+    // 需要打开控制台时优先使用票据会话所在窗口；尚未绑定该会话（例如当前任务
+    // 不是发起授权的会话）时，用唯一可见主窗口下发通知，由渲染层切到票据会话
+    // 并在右侧「浏览器」面板打开受管标签（不另开独立窗口）。
+    const dispatcher =
+      origin ??
+      (owners.length === 0
+        ? BrowserWindow.getAllWindows().find(
+            (w) =>
+              !w.isDestroyed() && w.isVisible() && !w.isMinimized() && ex.main(w.webContents.id),
+          )
+        : undefined);
     if (origin) {
       const guestId = tab.guest;
       const tabBound =
@@ -757,21 +702,25 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
       }
     }
     const selected = isSelected();
-    // 自动前台化仍未取得窗口/标签时只观察已绑定的可见页，不发送开页或导航通知。
-    const deferred =
-      !!origin &&
-      !selected &&
-      (!consoleWindowFocused(origin) || origin.isMinimized() || !origin.isVisible());
     const win =
       selected && bound === origin
         ? bound
-        : deferred
-          ? origin
-          : origin
-            ? await openReview(ex, t, live, tab.tabId)
-            : undefined;
-    if (win && deferred) tab.owner = win.webContents.id;
-    const guest = win && !deferred ? await waitForGuest(ex, win, t.start, t, tab.tabId) : undefined;
+        : dispatcher
+          ? open(
+              ex,
+              {
+                task_id: t.id,
+                tab_id: tab.tabId,
+                session_id: t.session,
+                expires_at: t.expiresAt,
+                vendor_id: t.vendor,
+                url: t.start,
+                title: t.label,
+              },
+              dispatcher,
+            )
+          : undefined;
+    const guest = win ? await waitForGuest(ex, win, t.start, t, tab.tabId) : undefined;
     if (win && guest) {
       if (tab.guest && (tab.guest !== guest.id || tab.owner !== win.webContents.id)) {
         if (live())
@@ -784,7 +733,16 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
       }
       tab.guest = guest.id;
       tab.owner = win.webContents.id;
-      // 等待刚打开的窗口稳定。不调用 focus，不点击其它应用，写入仍需独占证明。
+      // 渲染层切到票据会话后才会把该窗口登记为 localSessions；等登记完成再进入执行。
+      const ownerUntil = Math.min(Date.parse(t.expiresAt), Date.now() + 2000);
+      while (
+        live() &&
+        !win.isDestroyed() &&
+        localSessions.get(win.webContents.id) !== t.session &&
+        Date.now() < ownerUntil
+      )
+        await delay(80);
+      // 等待窗口稳定。自动前台化由外层轮询继续，写入仍需独占证明。
       const until = Math.min(Date.parse(t.expiresAt), Date.now() + 1200);
       while (
         live() &&
@@ -823,16 +781,13 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
               ex.main(win.webContents.id) &&
               localSessions.get(win.webContents.id) === t.session,
           )
-        : { result: deferred ? "window_inactive" : guest ? "tab_inactive" : "panel_unavailable" };
+        : { result: guest ? "tab_inactive" : "panel_unavailable" };
     if (live()) {
       const reply = (await bridge(
         authorityPath + "report",
         { ...ref, ...result },
         ex.supervisor,
       )) as { state?: string; version?: number; issue?: string } | undefined;
-      if (reply?.state === "closed" || reply?.state === "cancelled") {
-        closeManagedConsole();
-      }
       // 单一任务、步骤及证据缺口至多自动交还一次。不同账号、未知写入与人工接管不触发重试。
       const evidence = ["account_unverified", "operator_unverified", "role_unverified"].includes(
         result.result,
@@ -841,7 +796,8 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         : undefined;
       if (
         win &&
-        (deferred || (guest && !guest.isDestroyed())) &&
+        guest &&
+        !guest.isDestroyed() &&
         ([
           "login_required",
           "window_inactive",
