@@ -188,6 +188,7 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
   let binding: DrawerBinding | undefined;
   let actor = "",
     proof = "",
+    strictActor = "",
     verifiedURL = "";
   let relaxed = false;
   const current = () => {
@@ -202,7 +203,16 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
     check();
     const v = await operatorState(t, guest, current, binding);
     check();
-    if (!v.issue && actor && actor !== v.actor) throw new Error("operator_changed");
+    if (!v.issue) {
+      // 会话级回退用伪操作人 `rexyn-session` 表示，并不是真实操作人。页面菜单
+      // 暂时读不到而回退后，再次读到严格操作人属于允许的会话→严格证明升级，
+      // 不能拿伪值比较误报 operator_changed；两个不同的严格操作人（即使中间
+      // 曾回退到会话级证明）仍必须拦截。
+      if (actor && actor !== SESSION_OPERATOR_ACTOR && actor !== v.actor)
+        throw new Error("operator_changed");
+      if (strictActor && v.actor && strictActor !== v.actor)
+        throw new Error("operator_changed");
+    }
     return v;
   };
   const relaxSession = (url: string) => {
@@ -260,6 +270,7 @@ export function foregroundOperator(t: AuthorityTicket, guest: WebContents, check
             return;
           }
           actor = v.actor;
+          strictActor = v.actor;
           proof = v.proof;
           verifiedURL = url;
           relaxed = false;
