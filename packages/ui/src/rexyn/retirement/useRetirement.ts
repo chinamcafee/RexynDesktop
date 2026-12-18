@@ -327,8 +327,14 @@ export function useRetirement(project: DeploymentProject) {
     };
   }, [run]);
   useEffect(() => {
-    if (plan?.state !== "running") return;
-    const timer = window.setTimeout(() => void run({ type: "load", poll: true }), 1200);
+    // 运行中按原节拍查询；因已有临时授权收尾而暂停（authority_*）时也继续
+    // 轻量查询，桌面/云端核销完成后可自动续跑并在这里显示新状态。
+    if (plan?.state !== "running" && !(plan?.state === "blocked" && plan.code?.startsWith("authority_")))
+      return;
+    const timer = window.setTimeout(
+      () => void run({ type: "load", poll: true }),
+      plan.state === "running" ? 1200 : 2500,
+    );
     return () => window.clearTimeout(timer);
   }, [plan, run]);
   const retry = useCallback(() => run({ type: "load", recheck: stale.current }), [run]);

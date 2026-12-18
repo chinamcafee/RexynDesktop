@@ -166,9 +166,9 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
     setVerified(false);
   }, [plan?.id, plan?.digest, plan?.version, project.id]);
   const grantGate = plan?.code === "permission_required" && !!plan.permissionActions?.length;
+  const permissionGate = grantGate || !!plan?.blockers.includes("permission_required");
   const showGrant =
-    grantGate ||
-    plan?.blockers.includes("permission_required") ||
+    permissionGate ||
     plan?.code?.startsWith("authority_");
   const review = plan?.state === "review";
   const resume = plan?.state === "blocked";
@@ -437,6 +437,7 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
                   <AuthorityPanel
                     trigger="retirement"
                     origin={plan}
+                    canPrepare={permissionGate}
                     onGate={setVerified}
                     onOpen={close}
                   />

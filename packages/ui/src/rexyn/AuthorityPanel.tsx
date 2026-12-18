@@ -55,6 +55,7 @@ interface Props {
   trigger: "delivery" | "retirement";
   onGate?: (ready: boolean) => void;
   onOpen?: () => void;
+  canPrepare?: boolean;
 }
 export function useAuthorityText() {
   const { intl } = useZCodeIntl();
@@ -233,7 +234,7 @@ export function AuthorityPanel(props: Props) {
     />
   );
 }
-function Panel({ origin, trigger, onGate, onOpen }: Props) {
+function Panel({ origin, trigger, onGate, onOpen, canPrepare = true }: Props) {
   const t = useAuthorityText();
   const { deploymentId, projectId, environmentId, id: job } = origin;
   const scope = { deploymentId, projectId, environmentId };
@@ -393,6 +394,10 @@ function Panel({ origin, trigger, onGate, onOpen }: Props) {
                       ? t("attention")
                       : t("title");
   const Icon = ready ? ShieldCheck : ShieldAlert;
+  // 退役收尾（authority_attention / authority_cleanup / authority_storage）
+  // 只等已有授权核销回执，没有可新建的临时授权。此时不显示“核对授权范围”，
+  // 避免向无拒绝记录的退役任务误发 prepare 后被 409 拒绝，看起来像流程卡死。
+  if (!grant && !canPrepare) return null;
   return (
     <section
       data-testid="authority-panel"
