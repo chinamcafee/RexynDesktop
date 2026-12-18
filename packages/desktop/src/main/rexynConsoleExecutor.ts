@@ -3,7 +3,12 @@ import { BrowserWindow, net, webContents, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
-import { consoleWindowFocused } from "./consoleSurface.js";
+import {
+  consoleWindowFocused,
+  registerConsoleHostWindow,
+  resetConsoleHostWindows,
+  unregisterConsoleHostWindow,
+} from "./consoleSurface.js";
 import {
   bringConsoleWindowFront,
   foregroundConsoleWindow,
@@ -106,6 +111,7 @@ export function stopRexynConsoleExecutor(): void {
   localSessions.clear();
   boundTabs.clear();
   returns.clear();
+  resetConsoleHostWindows();
 }
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -646,6 +652,7 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
     digest: t.digest,
     step: t.step,
   };
+  let hostWindowId = 0;
   try {
     returns.delete(t.id);
     const sessionOwners = () =>
@@ -733,6 +740,10 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
       }
       tab.guest = guest.id;
       tab.owner = win.webContents.id;
+      // 控制台标签已绑定到该窗口：执行期间允许可见即视为前台（锁屏/切走时
+      // 不再停在 window_inactive）；输入仍走页面探针、租约与独占校验。
+      hostWindowId = win.webContents.id;
+      registerConsoleHostWindow(hostWindowId);
       // 渲染层切到票据会话后才会把该窗口登记为 localSessions；等登记完成再进入执行。
       const ownerUntil = Math.min(Date.parse(t.expiresAt), Date.now() + 2000);
       while (
@@ -827,6 +838,7 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
       }
     }
   } finally {
+    if (hostWindowId) unregisterConsoleHostWindow(hostWindowId);
     pending.delete(t.id);
   }
 }
