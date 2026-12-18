@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { session as electronSession } from "electron";
+import { app, session as electronSession } from "electron";
 import type {
   ChromeBrowserDataImportError,
   ChromeBrowserDataImportResult,
@@ -29,6 +29,10 @@ import {
 import type { LinuxChromePasswordStore } from "./chromeInstallationCandidates.js";
 import type { WindowsChromeAppBoundKeyReader } from "./windowsChromeAppBoundKey.js";
 import { clearEmbeddedBrowserSitePermissions } from "./embeddedBrowserSitePermissions.js";
+import {
+  clearActiveEmbeddedSessionCookies,
+  EMBEDDED_SESSION_COOKIES_FILENAME,
+} from "./embeddedSessionCookies.js";
 
 export const EMBEDDED_BROWSER_PARTITION = "persist:zcode-embedded-browser";
 const CACHE_STORAGE_TYPES: Electron.ClearStorageDataOptions["storages"] = [
@@ -247,6 +251,18 @@ export async function clearEmbeddedBrowserData(options: {
       await targetSession.clearStorageData();
       // 「全部清除」连站点权限同意记录一起清：登录态与权限授权同属用户可预期的清理范围。
       await clearEmbeddedBrowserSitePermissions();
+      // 内置浏览器分区会把会话级 Cookie 快照到私有文件；全部清除必须同步删除，
+      // 否则下次启动会把已清除的云控制台登录态重新注入回来。
+      try {
+        const userData = typeof app?.getPath === "function" ? app.getPath("userData") : "";
+        if (userData) {
+          await clearActiveEmbeddedSessionCookies(
+            join(userData, EMBEDDED_SESSION_COOKIES_FILENAME),
+          );
+        }
+      } catch {
+        // 文件清理失败不阻断其它浏览器数据清理；下次快照会覆盖为空。
+      }
     } else {
       // 普通缓存清理不能删除承载登录态的 LocalStorage/IndexedDB。
       await targetSession.clearStorageData({ storages: CACHE_STORAGE_TYPES });

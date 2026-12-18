@@ -40,6 +40,11 @@ import {
 } from "./localMediaPreviewProtocol.js";
 import { createDesktopBrowserScreenshotSurfaceCoordinator } from "./browserView/browserScreenshotSurfaceCoordinatorWiring.js";
 import { EMBEDDED_BROWSER_PARTITION } from "./browserDataManager.js";
+import {
+  createEmbeddedSessionCookiePersistence,
+  EMBEDDED_SESSION_COOKIES_FILENAME,
+  type EmbeddedSessionCookiePersistence,
+} from "./embeddedSessionCookies.js";
 import { EmbeddedBrowserJavaScriptDialogController } from "./embeddedBrowserJavaScriptDialog.js";
 import {
   browserOperationResetsResizeBaseline,
@@ -1243,6 +1248,7 @@ app
   .whenReady()
   .then(() => powerMonitor.on("resume", () => void webRemoteControlManager.refreshNotifications()));
 app.on("will-quit", () => webRemoteControlManager.disposeNotifications());
+app.on("will-quit", () => embeddedSessionCookiePersistence?.dispose());
 
 let forceUpdateMainWindowCreationBlocked = false;
 
@@ -1458,6 +1464,8 @@ async function prepareAppQuit(reason: string, kind: AppShutdownKind = "normal"):
   );
 
   appQuitPreparationInFlight = Promise.all([
+    // 先落盘内置浏览器会话级 Cookie（云控制台登录态），再停止 host/窗口。
+    embeddedSessionCookiePersistence?.flush(),
     preinstalledToolsToDispose?.dispose(),
     // 退出屏障结束后再启动窗口尺寸写入，可能在 app.exit 前留下 setting.json.lock。
     // 尺寸已在 resize 防抖或最大化状态变化时保存，退出屏障不再创建新的尺寸写入。
@@ -2404,6 +2412,8 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
   }
 });
 
+let embeddedSessionCookiePersistence: EmbeddedSessionCookiePersistence | undefined;
+
 app.whenReady().then(async () => {
   markMainLaunchAppReady();
   // 会话调试日志：常驻但不常写。开关在设置页，关闭时轮询直接返回，
@@ -2596,6 +2606,18 @@ app.whenReady().then(async () => {
     });
   } catch (error) {
     logger.warn("[embedded-browser-permission] policy bootstrap failed:", error);
+  }
+
+  // 内置浏览器的会话级 Cookie（无过期时间，如腾讯云控制台登录态）不会由
+  // Chromium 落盘；在创建任何 webview 前恢复上次快照，并在运行期/退出前刷新。
+  try {
+    embeddedSessionCookiePersistence = await createEmbeddedSessionCookiePersistence({
+      cookies: session.fromPartition(EMBEDDED_BROWSER_PARTITION).cookies,
+      filePath: join(app.getPath("userData"), EMBEDDED_SESSION_COOKIES_FILENAME),
+      logger,
+    });
+  } catch (error) {
+    logger.warn("[embedded-session-cookies] 初始化失败:", error);
   }
 
   await hydratePendingPostUpdateReleaseNotes(mainSettingService);
