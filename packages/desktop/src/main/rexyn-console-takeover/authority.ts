@@ -88,6 +88,16 @@ export function parseAuthorityTicket(input: unknown): AuthorityTicket | undefine
   if (!parsed) return;
   return { ...t, ...parsed, expiresAt };
 }
+// 受管委托/收尾授权已有用户签署的时间盒授权：主窗口只要可见且未最小化，
+// 即使 macOS 未把系统焦点给它（用户在其他应用、锁屏边缘），也按可执行前台
+// 处理。页面证据、独占租约、操作人证明与写入回滚仍全部保留；交互式未委托
+// 授权继续要求真实前台焦点。
+export function authorityWindowReady(t: AuthorityTicket, win: BrowserWindow): boolean {
+  if (win.isDestroyed()) return false;
+  if (consoleWindowFocused(win)) return true;
+  return !!(t.delegated || t.closing) && win.isVisible() && !win.isMinimized();
+}
+
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // 只在受信任的原标签验证页面。登录站点不读取任何字段，只返回需要本人验证。
@@ -161,7 +171,7 @@ export async function observeAuthorityReturn(
     // 同源但非 CAM 执行页只触发一次重新导航；账号菜单证据应在导航后的
     // 目标页重新读取，不能拿登录前中转页/总览页缺少头像当作人工阻塞。
     if (!driver?.site(pageURL)) return "ready";
-    if (evidence || !consoleWindowFocused(win)) {
+    if (evidence || !authorityWindowReady(t, win)) {
       const state = await operatorState(t, guest, current);
       if (!current()) return "busy";
       if (state.issue) {
@@ -170,10 +180,10 @@ export async function observeAuthorityReturn(
         if (!unverified) return state.issue;
         // 菜单证据读不到是可自动降级的缺口：前台执行器会走会话级证明，
         // 失焦时由自动前台化处理，不把用户挡在人工核对上。
-        if (!consoleWindowFocused(win) && !allowsPassive(t)) return "window_inactive";
+        if (!authorityWindowReady(t, win) && !allowsPassive(t)) return "window_inactive";
       }
     }
-    return consoleWindowFocused(win) || allowsPassive(t) ? "ready" : "window_inactive";
+    return authorityWindowReady(t, win) || allowsPassive(t) ? "ready" : "window_inactive";
   } finally {
     if (!guest.isDestroyed()) guest.off("did-start-navigation", invalidate);
     lease.release();
@@ -191,7 +201,7 @@ export async function executeAuthority(
   const driver = drivers.find((d) => d.id === t.driver && d.accepts(t));
   if (!driver || !validDirectory(t)) return { result: "navigation_changed" };
   if (win.isDestroyed() || guest.isDestroyed() || !live()) return { result: "navigation_changed" };
-  if (!consoleWindowFocused(win) || allowsPassive(t)) {
+  if (!authorityWindowReady(t, win) || allowsPassive(t)) {
     const active = () =>
       live() &&
       !win.isDestroyed() &&
@@ -221,7 +231,7 @@ export async function executeAuthority(
         observed.result !== "window_inactive" ||
         !passive.current() ||
         changed ||
-        !consoleWindowFocused(win)
+        !authorityWindowReady(t, win)
       )
         return observed;
     } finally {
@@ -229,7 +239,7 @@ export async function executeAuthority(
       passive.release();
     }
   }
-  if (win.isDestroyed() || !consoleWindowFocused(win)) return { result: "window_inactive" };
+  if (win.isDestroyed() || !authorityWindowReady(t, win)) return { result: "window_inactive" };
   let lost = false,
     sent = false;
   const cancel = () => {
@@ -239,7 +249,7 @@ export async function executeAuthority(
     !lost &&
     live() &&
     !win.isDestroyed() &&
-    consoleWindowFocused(win) &&
+    authorityWindowReady(t, win) &&
     win.isVisible() &&
     !win.isMinimized() &&
     !guest.isDestroyed() &&
@@ -250,7 +260,8 @@ export async function executeAuthority(
   if (!held) return { result: "control_held" };
   // 控制台运行在用户主窗口的右侧「浏览器」标签里：失去前台焦点即中止写入，
   // 之后由桌面自动前台化与重新核对继续，避免在用户已离开的页面上派发输入。
-  win.on("blur", cancel);
+  const strictFocus = !(t.delegated || t.closing);
+  if (strictFocus) win.on("blur", cancel);
   win.on("hide", cancel);
   function checkLive() {
     if (
@@ -258,7 +269,7 @@ export async function executeAuthority(
       win.isDestroyed() ||
       !win.isVisible() ||
       win.isMinimized() ||
-      !consoleWindowFocused(win)
+      !authorityWindowReady(t, win)
     )
       throw new Error("window_inactive");
     if (!live() || guest.isDestroyed() || Date.now() >= Date.parse(t.expiresAt))
@@ -458,7 +469,7 @@ export async function executeAuthority(
     return sent ? { result: "submission_unknown", readbackIssue: issue } : { result: issue };
   } finally {
     held.release();
-    win.off("blur", cancel);
+    if (strictFocus) win.off("blur", cancel);
     win.off("hide", cancel);
   }
 }

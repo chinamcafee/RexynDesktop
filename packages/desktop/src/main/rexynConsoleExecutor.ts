@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { resolveBridgeToken } from "./desktopRexynAuth.js";
 import { resolveBridgeOrigin, type RexynBridgeSupervisor } from "./rexynBridgeSupervisor.js";
 import {
-  consoleWindowFocused,
   registerConsoleHostWindow,
   resetConsoleHostWindows,
   unregisterConsoleHostWindow,
@@ -30,6 +29,7 @@ import {
   executeManagedReview,
   guestIsVisible,
 } from "./rexyn-console-takeover/review.js";
+import { authorityWindowReady } from "./rexyn-console-takeover/authority.js";
 import { parseReviewTicket, type ReviewTicket } from "./consoleWorkflows.js";
 import type { ReviewReport } from "./consoleWiring.js";
 
@@ -546,7 +546,7 @@ async function checkReturns(ex: Executor, pid: number) {
         localSessions.get(win.webContents.id) !== t.session
       )
         return "window_inactive";
-      if (!guest) return consoleWindowFocused(win) ? "" : "window_inactive";
+      if (!guest) return authorityWindowReady(t, win) ? "" : "window_inactive";
       if (
         guest.isDestroyed() ||
         guest.hostWebContents !== win.webContents ||
@@ -555,7 +555,7 @@ async function checkReturns(ex: Executor, pid: number) {
         return "panel_unavailable";
       if (!ex.manager.isActiveLocalGuest(guest.id, win.id, t.session)) return "tab_inactive";
       // 侧栏浏览器属于用户主窗口：写入/收尾要求窗口真实在前台，由下方自动前台化取得。
-      if (!consoleWindowFocused(win) && !allowsPassive(t)) return "window_inactive";
+      if (!authorityWindowReady(t, win) && !allowsPassive(t)) return "window_inactive";
       return "";
     };
     let hidden = visibility();
@@ -620,7 +620,7 @@ async function checkReturns(ex: Executor, pid: number) {
     // 切回只交还只读核验机会。真正的前台写入需重新领取并独立核对。
     await delay(140);
     if (!valid() || guest?.isLoadingMainFrame()) continue;
-    if (!consoleWindowFocused(win) && !allowsPassive(t)) {
+    if (!authorityWindowReady(t, win) && !allowsPassive(t)) {
       // 页面证据正常但原窗口失焦时必须报告 focus_console，不能静默等到
       // 控制面按超时判成 page_timeout 后误停整个授权流程。
       await showWaiting(ex, entry, "window_inactive");
@@ -701,7 +701,7 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         ex.manager.getTabOwnerByWebContentsId(guestId)?.tabId === tab.tabId &&
         ex.manager.isActiveLocalGuest(guestId, origin.id, t.session);
       const needWindow =
-        !consoleWindowFocused(origin) || origin.isMinimized() || !origin.isVisible();
+        !authorityWindowReady(t, origin) || origin.isMinimized() || !origin.isVisible();
       if (needWindow || (guestId && !tabBound)) {
         const focused = await bringConsoleWindowFront(origin, t.session);
         if (focused && guestId && !tabBound)
@@ -759,7 +759,7 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         live() &&
         !win.isDestroyed() &&
         !guest.isDestroyed() &&
-        !consoleWindowFocused(win) &&
+        !authorityWindowReady(t, win) &&
         !allowsPassive(t) &&
         Date.now() < until
       )

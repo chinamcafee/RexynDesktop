@@ -27,6 +27,7 @@ export interface AuthorityTicket extends ReviewTicket {
   driver: string;
   roleId?: string;
   closing?: boolean;
+  delegated?: boolean;
   directory?: RoleDirectory | null;
   operatorProof?: string;
   initial?: boolean;
