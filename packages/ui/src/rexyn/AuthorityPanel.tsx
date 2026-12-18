@@ -68,6 +68,7 @@ export function useAuthorityText() {
 
 const issues: Record<string, string> = {
   login_required: "verification",
+  verification_required: "challenge",
   account_changed: "accountChanged",
   operator_unverified: "operator",
   operator_changed: "operatorChanged",

@@ -76,13 +76,14 @@ async function bounded<T>(op: Promise<T>, ms: number): Promise<T> {
 function reviewProblem(issue: string): ReviewOutcome {
   switch (issue) {
     case "login_required":
+    case "verification_required":
     case "operator_changed":
     case "account_changed":
     case "permission_denied":
     case "operator_unverified":
     case "account_unverified":
     case "tab_inactive":
-      return issue;
+      return issue === "verification_required" ? "login_required" : issue;
     case "page_loading":
       return "page_timeout";
     default:

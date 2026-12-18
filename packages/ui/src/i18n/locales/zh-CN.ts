@@ -4330,6 +4330,7 @@ const zhCN: Record<string, string> = {
   "rexyn.authority.issue.outdated": "旧授权未绑定网页登录人，请先结束旧授权并核对回收结果",
   "rexyn.delivery.grantUnknown": "写入结果待核对，请勿重复提交",
   "rexyn.authority.issue.verification": "原控制台需要本人验证",
+  "rexyn.authority.issue.challenge": "控制台要求安全验证，会话正在右侧标签自动处理",
   "rexyn.inbox.role": "核对部署角色",
   "rexyn.inbox.approveGrant": "审核临时权限",
   "rexyn.inbox.resumeGrant": "继续原任务",

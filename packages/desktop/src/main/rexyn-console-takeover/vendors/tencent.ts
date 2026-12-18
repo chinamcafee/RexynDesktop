@@ -32,5 +32,6 @@ export const tencentIdentity: IdentityRules = {
   tenantAttrs: ["data-account-id", "data-owner-uin", "data-uin"],
   actorAttrs: ["data-user-id", "data-user-uin", "data-principal-id", "data-current-uin"],
   challenge: "请扫码登录|登录验证|请输入验证码|完成安全验证|二次身份验证|微信扫码验证",
+  verify: "登录验证|请输入验证码|完成安全验证|二次身份验证|微信扫码验证|滑动验证|拖动滑块",
   denied: "无权限|权限不足|没有权限|未被授权|访问被拒|UnauthorizedOperation",
 };

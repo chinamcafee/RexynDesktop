@@ -22,6 +22,8 @@ type Evidence = IdentityState & {
   actor?: string;
   menu?: { x: number; y: number; drawer?: boolean };
   drawerOpen?: boolean;
+  /** 页面上的图形/滑块/短信安全验证（非登录页）。 */
+  challenge?: boolean;
 };
 export type DrawerBinding = { key: string; actor: string };
 export const emptyState = (page: IdentityState["page"]): IdentityState => ({
@@ -44,10 +46,14 @@ const observe = String.raw`(({rule,href,account,until,binding})=>{
  const text=e=>String(e.innerText||"").trim().slice(0,4096).replace(/[\u200b\u200e\u200f\uFEFF]/g,"");
  const test=(s,value)=>new RegExp(s,"i").test(value);
  const notices=find('form,[role=dialog],[role=alert],[data-login],[role=status],main h1,main h2,body>h1,body>h2').filter(e=>!e.closest("code,pre,table,[role=grid]"));
- if(find('input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha"],[data-mfa-challenge]').length||
-    notices.some(e=>test(rule.challenge+"|sign in to continue|verification code|multi.factor authentication",text(e)))){
-   return {...state,login:"login_required"};
- }
+ // 登录页/密码表单仍是 login_required；控制台内弹出的图形码、滑块或短信二次
+ // 验证单独标记为 challenge，交给会话代理（Browser Use/Computer Use）处理，
+ // 不能混成“请用户重新登录”。
+ const challenge=find('input[autocomplete=one-time-code],iframe[src*="captcha"],[data-mfa-challenge]').length>0||
+    notices.some(e=>test((rule.verify||rule.challenge||"")+"|verification code|multi.factor authentication",text(e)));
+ const loginMarkers=find('input[type=password]').length>0||notices.some(e=>test("sign in to continue",text(e)));
+ if(loginMarkers)return {...state,login:"login_required"};
+ if(challenge)return {...state,challenge:true};
  if(find('[aria-busy=true],progress:not([value]),[data-loading=true]'+(rule.busy?","+rule.busy:"")).length)state.page="page_loading";
  if(notices.some(e=>test(rule.denied+"|access denied|permission denied|not authorized",text(e))))state.page="permission_denied";
 
@@ -259,6 +265,7 @@ export async function browserEvidence(
 
 export function evidenceIssue(e: Evidence): string {
   if (e.login === "login_required") return e.login;
+  if (e.challenge) return "verification_required";
   if (e.account === "account_changed") return e.account;
   if (e.operator === "operator_changed") return e.operator;
   if (e.page !== "ready") return e.page;
@@ -293,7 +300,7 @@ export function guardedAction(
   return (
     "(()=>{const s=" +
     current +
-    ";if(s.page==='tab_inactive')return {error:s.page,commandStarted:false};if(s.login==='login_required')return {error:s.login};if(s.page!=='ready')return {error:s.page};" +
+    ";if(s.page==='tab_inactive')return {error:s.page,commandStarted:false};if(s.login==='login_required')return {error:s.login};if(s.challenge)return {error:'verification_required'};if(s.page!=='ready')return {error:s.page};" +
     check +
     "return (" +
     code +

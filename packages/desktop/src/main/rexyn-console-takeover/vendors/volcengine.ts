@@ -13,5 +13,6 @@ export const volcengineIdentity: IdentityRules = {
   tenantAttrs: ["data-account-id", "data-owner-id"],
   actorAttrs: ["data-user-id", "data-iam-user-id", "data-principal-id"],
   challenge: "扫码登录|安全验证|多因素认证|登录验证",
+  verify: "安全验证|多因素认证|登录验证",
   denied: "无权限|权限不足|没有权限|访问被拒|未授权|AccessDenied.Action",
 };

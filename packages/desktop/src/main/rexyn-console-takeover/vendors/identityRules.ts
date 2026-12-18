@@ -22,5 +22,7 @@ export interface IdentityRules {
   tenantAttrs: string[];
   actorAttrs: string[];
   challenge: string;
+  /** 控制台内的安全验证（图形码/滑块/短信二次验证）文案；与登录提示分开识别。 */
+  verify?: string;
   denied: string;
 }

@@ -40,6 +40,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 - `focus_console` 仅在桌面自动恢复窗口并切回受管标签仍失败后按原因提示一次切回，按原编号等待，不发起切回确认问答。`open_console` 表示原页确实不可用，在原任务重新核对。`wait_page` 等待原页加载，`check_page` 仅在自动重排超限后核对页面超时。后台仅允许原受管标签被动读取，切回前台后重新核验再输入。
 - `verify_account`、`verify_operator`、`verify_role`、`check_permission` 分别核对所属账号、网页登录人、目标角色与读取权限。指定身份先用 SDK 查角色和直接关联。受管网页按页面元素核验账号和操作人。不得用角色详情代替登录人，禁止提取 Cookie、令牌或验证码。证据冲突时停止，不重复要求登录或扩大授权。
 - `verify_identity` 由当前会话的“确认登录”提问框持续等待本人操作，不要结束任务或另发重复问题。本人选择已完成只触发原任务状态复查，登录以桌面核验为准。暂缓或取消时停止跟进，不代签、不延长授权。只有 `approve_authority` 才提示本人在原部署核对权限清单。费用另审。
+- `verify_challenge`：受管控制台出现图形验证码、滑块或短信二次验证（不是登录页）。由你用 Browser Use（拿不到控件时切 Computer Use）在原会话右侧同一标签完成——图形码/滑块先截图/取图识别再回填，最多尝试 2 次，仍不行再请用户填写；短信验证由你点「发送验证码」，再用 AskUserQuestion 只向用户索取收到的 6 位数字验证码并回填提交，验证码不在对话、总结或文件里回显。页面通过后桌面自动观察到并复验继续原任务；不要转交用户手工点控制台，也不要重开标签或要求重新登录。
 - `review_authority` 或 `diagnose_permission` 显示本次具体原因。先按上面的恢复/非恢复分流：有 `authority` 且 automatic=true 继续等待桌面自动推进；即便投影为 review/attention 或状态数轮不变，也按“最高原则”先做只读事实核对并尝试受支持的自愈入口（自动对账、重新核对、关闭旧授权后按原任务恢复等），不得只发等待语或转交用户。只有确认为绝对阻塞或需要扩权/真实冲突时才停下询问。不要重开总览、反复检查身份或申请更大范围。已开始退役立即跟踪原退役任务。
 - 没有受管权限任务时，独立的增量授权通过 `rexyn_cloud_grant` 提交原身份范围建议。手工隧道与旧服务标签不能作为交付成功证据。
 
@@ -60,7 +61,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 - 只使用当前安装包的受管能力（Bridge 工具、随包签名云 CLI/SDK、受管控制台与本地运维脚本）。`rexyn_cloud_tools` 自检不代表在线身份有效。工具声明、API 实际权限、桌面登录和预算分别核对。不要用系统另装的 CLI、云厂商配置文件或另一个身份替代受管执行路径；Bash 只用于本机/SSH 运维、制品预检和只读诊断。
 - 新购从原需求回执生成提案。先审网络范围再审批价格。报价过期、工具不可用、操作未核实或订单待对账时只按原任务的下一步执行。
 - 受管授权以原任务的 `nextAction` 为准。自动核验不计入人工待办，收尾期间不再提示原交付的前向操作。
-- 已委托的受限操作由桌面自动完成，按返回的权限版本等待。禁止并行提权重放、代填验证码、读取 Cookie 或绕过审批写入。非恢复型缺口按上面的会话自动处置，用 Browser Use/Computer Use/云 CLI/SDK 完成后回写并 resume。到期时只在原任务按当前范围重新审核。
+- 已委托的受限操作由桌面自动完成，按返回的权限版本等待。禁止并行提权重放、读取 Cookie、代填本人密码登录/MFA/扫码验证或绕过审批写入；受管控制台的图形码/滑块/短信二次验证按 `verify_challenge` 用 Browser Use/Computer Use 处理，短信码仅向用户索取后回填。非恢复型缺口按上面的会话自动处置，用 Browser Use/Computer Use/云 CLI/SDK 完成后回写并 resume。到期时只在原任务按当前范围重新审核。
 - 查看凭据、订单或授权只走只读路径。仅在独立流程中，确认策略已生效后仅同步实际授权，再用 `rexyn_delivery_status` 获取最新版本和摘要，在原会话 `rexyn_delivery_resume`。控制台打开不代表授权完成，以原主体 SDK 再次核验为准。历史任务完成但 `liveAccess=false` 时，在原安装上启动独立访问阶段，不购买新机。
 
 

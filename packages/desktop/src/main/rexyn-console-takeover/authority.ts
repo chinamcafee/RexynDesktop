@@ -120,6 +120,7 @@ export async function authorityPageStatus(
   const state = await operatorState(t, guest, valid);
   if (guest.isDestroyed() || guest.getURL() !== url || !valid()) return "changed";
   if (state.issue === "login_required") return "login";
+  if (state.issue === "verification_required") return "verification_required";
   // 同一控制台源内的任意页面都只作为“可以重新回到目标 CAM 页”的中转态，
   // 不能因为用户登录后落在总览之外（如 /cam/user）就永久停在 changed。
   if (
@@ -449,6 +450,7 @@ export async function executeAuthority(
     const reason = e instanceof Error ? e.message : "";
     const issue = [
       "login_required",
+      "verification_required",
       "window_inactive",
       "account_changed",
       "account_unverified",

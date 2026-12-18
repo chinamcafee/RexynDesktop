@@ -493,6 +493,7 @@ async function showWaiting(ex: Executor, entry: ConsoleReturn, waitFor: string) 
       "window_inactive",
       "tab_inactive",
       "login_required",
+      "verification_required",
       "role_unverified",
       "operator_unverified",
       "account_unverified",
@@ -598,6 +599,12 @@ async function checkReturns(ex: Executor, pid: number) {
       }
       if (status === "login") {
         await showWaiting(ex, entry, "login_required");
+        continue;
+      }
+      if (status === "verification_required") {
+        // 控制台安全验证（图形码/滑块/短信）：保持等待并交给会话代理在原标签
+        // 用 Browser Use/Computer Use 处理；页面通过后本循环自动交还复验。
+        await showWaiting(ex, entry, "verification_required");
         continue;
       }
       if (
@@ -811,6 +818,7 @@ async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
         !guest.isDestroyed() &&
         ([
           "login_required",
+          "verification_required",
           "window_inactive",
           "tab_inactive",
           "page_loading",

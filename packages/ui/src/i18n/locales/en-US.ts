@@ -4608,6 +4608,7 @@ const enUS: Record<string, string> = {
   "rexyn.authority.issue.outdated": "The previous grant did not bind a signed-in user. End that grant and verify revocation.",
   "rexyn.delivery.grantUnknown": "Write outcome unknown. Do not submit again.",
   "rexyn.authority.issue.verification": "Verification required in the original console",
+  "rexyn.authority.issue.challenge": "The console requires a security check; the agent is handling it in the side browser tab",
   "rexyn.inbox.role": "Verify the deployment role",
   "rexyn.inbox.approveGrant": "Review temporary permissions",
   "rexyn.inbox.resumeGrant": "Resume the original task",
