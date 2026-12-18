@@ -179,7 +179,31 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
     obs.relations = await read<string[]>("relations");
     return obs;
   }
-  const x = await observe(true);
+  const transient = new Set([
+    "inventory_incomplete",
+    "navigation_changed",
+    "page_loading",
+    "account_unverified",
+    "operator_unverified",
+    "role_unverified",
+    "editor_unverified",
+  ]);
+  const tryObserve = async (beforeWrite: boolean, delays: number[]) => {
+    let lastError: unknown;
+    for (let i = 0; i < delays.length; i++) {
+      const wait = delays[i] ?? 0;
+      if (wait) await delay(wait);
+      try {
+        return await observe(beforeWrite);
+      } catch (error) {
+        lastError = error;
+        const message = error instanceof Error ? error.message : "";
+        if (!transient.has(message) || i === delays.length - 1) throw error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("inventory_incomplete");
+  };
+  const x = await tryObserve(true, [0, 700, 1400, 2600]);
   if (t.step === "inspect") return x;
   if (
     t.roleId !== x.roleId ||
@@ -232,27 +256,7 @@ async function run(t: AuthorityTicket, p: AuthorityPort): Promise<AuthorityObser
   // list; a single immediate read can transiently miss the row and would turn
   // an already-applied write into submission_unknown. Poll read-only a few
   // times first. This never replays the write.
-  const transient = new Set([
-    "inventory_incomplete",
-    "navigation_changed",
-    "page_loading",
-    "account_unverified",
-    "operator_unverified",
-    "role_unverified",
-    "editor_unverified",
-  ]);
-  let lastError: unknown;
-  for (const nextDelay of [1200, 1400, 2200, 3200, 4500]) {
-    await delay(nextDelay);
-    try {
-      return await observe();
-    } catch (error) {
-      lastError = error;
-      const message = error instanceof Error ? error.message : "";
-      if (!transient.has(message)) throw error;
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error("inventory_incomplete");
+  return tryObserve(false, [1200, 1400, 2200, 3200, 4500]);
 }
 function accepts(t: AuthorityTicket) {
   return (
