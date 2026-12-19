@@ -1,4 +1,5 @@
 import { GitBranchActionsHost } from "@/GitBranchSwitcher.js";
+import { requeueSessionPrompt, takeSessionPrompt } from "@/rexyn/sessionPromptBus.js";
 import { completeNewModelSelection } from "@zcode/provider";
 import { useSubagents } from "@/hooks/useSubagents.js";
 import { ToolPresentationCapabilitiesProvider } from "@/ToolCallBlocks/presentationCapabilities.js";
@@ -4777,6 +4778,30 @@ export function SessionPane({
   );
   // 上面那个 ref 的唯一赋值点（见 handleSendWorkflowSaveRequest 的说明）。
   sendTextRef.current = handleSendText;
+
+  // 从 Rexyn 退役对话框跳转到原会话时，等该会话快照就绪后自动发送一条
+  // 继续处理提示；它仍走正常会话输入与 LLM 回合，不额外启动任何自动化脚本。
+  useEffect(() => {
+    if (!sessionId || readOnly || selectionSideChat) return;
+    let cancelled = false;
+    const trySend = () => {
+      if (cancelled || snapshotRef.current?.sessionId !== sessionId) return false;
+      const item = takeSessionPrompt(sessionId);
+      if (!item) return true;
+      void sendComposerText(item.text).catch(() => {
+        requeueSessionPrompt(sessionId, item.text, item.attempts + 1);
+      });
+      return true;
+    };
+    if (trySend()) return () => { cancelled = true; };
+    const timer = window.setInterval(() => {
+      if (trySend()) window.clearInterval(timer);
+    }, 600);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [sessionId, readOnly, selectionSideChat, sendComposerText, snapshot?.sessionId]);
 
   const handleComposerEditRewindWorkspace = useCallback(() => {
     composerEditWorkspaceModeRef.current = "rewind";

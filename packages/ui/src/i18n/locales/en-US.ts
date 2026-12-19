@@ -4710,6 +4710,7 @@ const enUS: Record<string, string> = {
   "rexyn.retirement.permissionCheck": "Permissions to verify",
   "rexyn.retirement.consoleRelease": "Release remaining resources in the cloud console",
   "rexyn.retirement.consoleReleaseHint": "The cloud denied the delete action. Your session will remove the remaining resources in the built-in browser with Browser Use / Computer Use in dependency order; the kernel resumes once its own readback confirms absence. Stopping the session stops the browser actions too.",
+  "rexyn.retirement.openSession": "Open session to release",
   "rexyn.retirement.help.identity": "Verify the original cloud identity, session and permissions.",
   "rexyn.retirement.help.shared": "Check dependencies or grants from other projects. Shared resources are protected.",
   "rexyn.retirement.help.order": "Check the original order, approvals and unfinished tasks. Do not reorder.",

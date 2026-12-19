@@ -1,6 +1,7 @@
 import { OrderReconcile } from "./OrderReconcile.js";
 import { DeploymentTiming } from "../DeploymentTiming.js";
-import { AuthorityPanel } from "../AuthorityPanel.js";
+import { AUTHORITY_FOCUS, AuthorityPanel } from "../AuthorityPanel.js";
+import { queueSessionPrompt } from "../sessionPromptBus.js";
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -167,11 +168,15 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
   }, [plan?.id, plan?.digest, plan?.version, project.id]);
   const agentRelease =
     plan?.nextAction?.kind === "console_release" && plan?.nextAction?.class === "agent_task";
+  const consoleResolve =
+    plan?.state === "blocked" &&
+    plan?.code === "permission_required" &&
+    (agentRelease || plan?.nextAction?.kind === "resume_retirement");
   const grantGate =
-    plan?.code === "permission_required" && !!plan.permissionActions?.length && !agentRelease;
+    plan?.code === "permission_required" && !!plan.permissionActions?.length && !consoleResolve;
   const permissionGate = grantGate || !!plan?.blockers.includes("permission_required");
   const showGrant =
-    !agentRelease && (permissionGate || plan?.code?.startsWith("authority_"));
+    !consoleResolve && (permissionGate || plan?.code?.startsWith("authority_"));
   const review = plan?.state === "review";
   const resume = plan?.state === "blocked";
   const running = plan?.state === "running";
@@ -201,6 +206,29 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
     const timer = window.setTimeout(() => setExpired(true), remaining);
     return () => window.clearTimeout(timer);
   }, [plan]);
+  const openReleaseSession = () => {
+    const session = project.source_session_id;
+    if (!plan || !session) return;
+    const targets = (plan.consoleRelease ?? []).join("、");
+    queueSessionPrompt(
+      session,
+      "继续完成退役回收：先调用 rexyn_retirement_status(deployment_id=\"" +
+        plan.deploymentId +
+        "\", project_id=\"" +
+        plan.projectId +
+        "\", environment_id=\"" +
+        plan.environmentId +
+        "\") 读取 nextAction。若为 console_release 代理任务，先 rexyn_agent_task_claim，再用 $control-browser（Browser Use；控件不可达或被遮挡时在同一右侧标签切 Computer Use）在右侧内置浏览器按清单逆序释放剩余精确资源" +
+        (targets ? "（" + targets + "）" : "") +
+        "，删除后 rexyn_agent_task_report 并轮询 rexyn_retirement_status 等内核只读回读验收；若控制台无法直接删除，调 rexyn_cloud_grant(vendor_id, identity_id, retirement_id, project_id, environment_id, deployment_id) 取一次性 console_policy，创建绑定一次并 rexyn_cloud_grants_sync 后轮询退役状态由内核 SDK 释放。禁止拆多次补权、解绑/删除已有策略或跳过内核回读。",
+    );
+    window.dispatchEvent(
+      new CustomEvent(AUTHORITY_FOCUS, {
+        detail: { deploymentId: plan.deploymentId, session },
+      }),
+    );
+    close();
+  };
   const choose = () => {
     setTyped("");
     setChecked(false);
@@ -434,13 +462,18 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
                   </div>
                 ))}
               </div>
-              {agentRelease ? (
+              {consoleResolve ? (
                 <div role="status" className="rounded-xl border border-border bg-surface p-3 text-ui-sm">
                   <p className="font-medium">{t("consoleRelease")}</p>
                   {plan?.consoleSummary ? (
                     <p className="mt-1 text-foreground-subtle">{plan.consoleSummary}</p>
                   ) : null}
                   <p className="mt-1 text-foreground-subtle">{t("consoleReleaseHint")}</p>
+                  {agentRelease && resume && project.source_session_id ? (
+                    <Button className="mt-2" size="sm" onClick={openReleaseSession}>
+                      {t("openSession")}
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
               {showGrant ? (
