@@ -201,7 +201,7 @@ bash scripts/headlamp-install.sh \
 
 ## 原任务临时授权
 
-受管交付或退役明确缺权时，通过原任务的「临时授权」核对角色和剩余范围，使用受管页面回读。到期时间、通配资源和实际动作由桌面单独批准。模型不得自造/放宽策略、代签或重复发起原写入；但可按 `providerPlan` 返回的精确文档在受管控制台创建/附加/回读资源与策略（非恢复型缺口），并同步实际结果后续办。等待本人登录和操作结果，复验通过后原任务续办。任务结束或过期时核对独占策略撤销回执，未核销前保留原身份和登记。
+受管交付缺权时，通过原任务「grant_permission」调用 `rexyn_cloud_grant(delivery_id)` 获取一次性 `console_policy`，由会话用 Browser Use / Computer Use 在内置浏览器创建并绑定一次后同步、续跑。退役的删除动作被云拒绝时，`nextAction` 投影为 `class=agent_task` 的 `console_release`：先 `rexyn_agent_task_claim` 领取任务，用 `$control-browser`（Browser Use，控件不可达或被遮挡时同标签切 Computer Use）在右侧内置浏览器按清单逆序直接删除任务列出的精确资源（安全组→子网→私有网络等，一次覆盖全部剩余 release 目标），再 `rexyn_agent_task_report` 并轮询 `rexyn_retirement_status` 由内核只读回读验收；控制台无法直接删除时再调 `rexyn_cloud_grant(retirement_id, vendor_id, identity_id, project_id, environment_id, deployment_id)` 获取一次性 `console_policy`，创建绑定一次后 `rexyn_cloud_grants_sync`，再轮询退役状态由内核 SDK 释放。禁止拆成多份策略、解绑/删除已有策略、切换身份、修改清单或删除清单外资源；模型不得自造/放宽策略、代签或重放已发出的写入；只有本人登录、MFA、验证码、明确拒绝和真实身份冲突才交回用户。
 
 
 ### 以受管任务的下一动作为准

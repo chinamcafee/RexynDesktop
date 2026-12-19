@@ -4430,6 +4430,8 @@ const zhCN: Record<string, string> = {
   "rexyn.time.hours": "{h} 小时 {m} 分 {s} 秒",
   "rexyn.intake.changed": "原需求已结束或范围已变化，请重新核对。",
   "rexyn.retirement.permissionCheck": "需核对的权限",
+  "rexyn.retirement.consoleRelease": "在云控制台释放剩余资源",
+  "rexyn.retirement.consoleReleaseHint": "删除权限被云拒绝。会话会在右侧内置浏览器用 Browser Use / Computer Use 按清单删除剩余资源，内核回读确认不存在后自动继续；会话停止时操作同步中止。",
   "rexyn.retirement.help.identity": "核对原云身份、登录和所需权限后继续。",
   "rexyn.retirement.help.shared": "请先核对其它项目的依赖或授权，保留共享资源。",
   "rexyn.retirement.help.order": "先核对原订单、审批和未完成的任务，不要重新下单。",

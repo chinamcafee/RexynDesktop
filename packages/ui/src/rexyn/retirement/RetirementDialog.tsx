@@ -165,11 +165,13 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
     setTyped("");
     setVerified(false);
   }, [plan?.id, plan?.digest, plan?.version, project.id]);
-  const grantGate = plan?.code === "permission_required" && !!plan.permissionActions?.length;
+  const agentRelease =
+    plan?.nextAction?.kind === "console_release" && plan?.nextAction?.class === "agent_task";
+  const grantGate =
+    plan?.code === "permission_required" && !!plan.permissionActions?.length && !agentRelease;
   const permissionGate = grantGate || !!plan?.blockers.includes("permission_required");
   const showGrant =
-    permissionGate ||
-    plan?.code?.startsWith("authority_");
+    !agentRelease && (permissionGate || plan?.code?.startsWith("authority_"));
   const review = plan?.state === "review";
   const resume = plan?.state === "blocked";
   const running = plan?.state === "running";
@@ -432,6 +434,15 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
                   </div>
                 ))}
               </div>
+              {agentRelease ? (
+                <div role="status" className="rounded-xl border border-border bg-surface p-3 text-ui-sm">
+                  <p className="font-medium">{t("consoleRelease")}</p>
+                  {plan?.consoleSummary ? (
+                    <p className="mt-1 text-foreground-subtle">{plan.consoleSummary}</p>
+                  ) : null}
+                  <p className="mt-1 text-foreground-subtle">{t("consoleReleaseHint")}</p>
+                </div>
+              ) : null}
               {showGrant ? (
                 <div hidden={challenge}>
                   <AuthorityPanel

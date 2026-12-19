@@ -55,6 +55,19 @@ export type RetirementPlan = Scope & {
   actions: RetirementItem[];
   blockers: string[];
   permissionActions?: string[];
+  nextAction?: {
+    kind?: string;
+    class?: string;
+    actor?: string;
+    reason?: string;
+    taskId?: string;
+    version?: number;
+    agentTaskId?: string;
+    agentTaskVersion?: number;
+  };
+  guidance?: string;
+  consoleSummary?: string;
+  consoleRelease?: string[];
   code: string;
   cloudWrite: boolean;
   canRemove: boolean;
