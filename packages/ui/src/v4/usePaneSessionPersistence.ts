@@ -203,9 +203,12 @@ export function usePaneSessionPersistence({
         onSessionMissingRef.current?.();
       })
       .catch(() => {
-        // 查询失败不阻断恢复，交给原会话恢复流程报告真实错误。
-        if (!cancelled && pendingRestoreRef.current === pending)
-          selectSessionRef.current(stored);
+        // 归属无法确认时不强行恢复：清掉该键回到草稿，避免以错误工作区
+        // 打开会话触发 lineage / runtime owner 冲突。
+        if (cancelled || pendingRestoreRef.current !== pending) return;
+        pendingRestoreRef.current = null;
+        persistPaneSession(workspaceKey, null);
+        onSessionMissingRef.current?.();
       });
     return () => {
       cancelled = true;

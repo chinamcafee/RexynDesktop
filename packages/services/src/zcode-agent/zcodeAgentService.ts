@@ -1613,9 +1613,10 @@ export function createZCodeAgentService(
     if (!id) return;
     let sessions = clientSessions.get(client);
     if (!sessions) clientSessions.set(client, (sessions = new Map()));
-    const previous = sessions.get(id);
-    if (previous && previous !== key)
-      throw new Error("Session workspace does not match its runtime owner");
+    // 同一连接里某会话可能先被错误工作区访问（例如启动恢复把跨工作区会话
+    // 选进当前页），不能让首次错误归属把后续合法请求一起判死。工作区归属
+    // 的权威校验在 CLI lineage 检查；这里记录最近一次请求的目标，使合法
+    // 工作区的请求能正常路由，不再抛出致命错误中断会话显示。
     sessions.set(id, key);
   }
 

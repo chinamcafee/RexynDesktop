@@ -2763,11 +2763,15 @@ app.whenReady().then(async () => {
     })
     .catch((error: unknown) => logger.warn("[prepackaged-skills] install failed", error));
   // Layer 2's browser/computer channel: the Bridge queues console tasks and this
-  // process drives the window. It is a no-op until a task is queued.
+  // process drives the window. It is a no-op until a task is queued and only
+  // runs while an agent session turn is active.
+  const activeConsoleSessionByWindow = new Map<number, string>();
   startRexynConsoleExecutor({
     manager: browserGuestManager,
     supervisor: bridgeSupervisor,
     main: isMainApplicationWindowWebContents,
+    sessionRunning: () => getRunningAgentSessionCount() > 0,
+    sessionActive: (sessionId) => [...activeConsoleSessionByWindow.values()].includes(sessionId),
   });
   // 平台与远控两组 IPC 共用同一确认器，打开可执行类文件时语言跟随当前应用设置。
   const confirmExecutableFileOpen = createExecutableFileOpenConfirmer(
@@ -2863,8 +2867,11 @@ app.whenReady().then(async () => {
     executeDesktopCommand: executeDesktopCommandForApp,
     acknowledgePostUpdateReleaseNotes: (version) =>
       acknowledgePostUpdateReleaseNotes(version, mainSettingService),
-    syncActiveTaskSession: (windowId, sessionId) =>
-      cuaPipFocusRouter.updateActiveSession(windowId, sessionId),
+    syncActiveTaskSession: (windowId, sessionId) => {
+      if (sessionId) activeConsoleSessionByWindow.set(windowId, sessionId);
+      else activeConsoleSessionByWindow.delete(windowId);
+      cuaPipFocusRouter.updateActiveSession(windowId, sessionId);
+    },
     syncTaskRealtimeWorkspaceKeys: (windowId, workspaceKeys) => {
       const hostId = windowTaskRealtimeHostIdMap.get(windowId);
       if (hostId) {

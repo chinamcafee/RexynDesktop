@@ -40,6 +40,10 @@ interface Executor {
   supervisor: Pick<RexynBridgeSupervisor, "status" | "sign">;
   manager: BrowserGuestManager;
   main(id: number): boolean;
+  /** Any agent session currently running (host reports active task count). */
+  sessionRunning?: () => boolean;
+  /** Whether the ticket's session is the currently active running session. */
+  sessionActive?: (sessionId: string) => boolean;
 }
 export interface RexynConsoleOpenPayload {
   tab_id?: string;
@@ -114,6 +118,16 @@ export function stopRexynConsoleExecutor(): void {
   resetConsoleHostWindows();
 }
 
+// A console automation task may only run while a session turn is active.
+// Stopping the session clears the host's running-task count immediately, so
+// in-flight tickets abort and nothing is reclaimed on app restart until the
+// session is explicitly resumed by the user.
+function sessionAllowed(ex: Executor, session: string | undefined): boolean {
+  if (!ex.sessionRunning || !ex.sessionActive) return true;
+  if (!ex.sessionRunning()) return false;
+  return !session || ex.sessionActive(session);
+}
+
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 interface BridgeCall {
@@ -181,13 +195,21 @@ async function pollLoop(ex: Executor): Promise<void> {
   while (!stopping) {
     try {
       const status = ex.supervisor.status();
-      if (status.mode === "managed" && status.running && status.pid) {
+      const sessionLive = ex.sessionRunning ? ex.sessionRunning() : true;
+      if (!sessionLive) {
+        // No agent turn is running: drop any pending return watches and do
+        // not claim any console ticket. This is what makes Stop stop browser
+        // work and keeps a restarted app from resuming previously stopped
+        // sessions.
+        returns.clear();
+      }
+      if (status.mode === "managed" && status.running && status.pid && sessionLive) {
         await checkReturns(ex, status.pid);
         const ticket = parseReviewTicket(
           await bridge("/api/v2/access/workspace/console/claim", {}, ex.supervisor),
         );
         if (stopping) return;
-        if (ticket) {
+        if (ticket && sessionAllowed(ex, ticket.session)) {
           await review(ex, ticket, status.pid);
           continue;
         }
@@ -203,7 +225,7 @@ async function pollLoop(ex: Executor): Promise<void> {
             ex.supervisor,
           ),
         );
-        if (task && !stopping) {
+        if (task && !stopping && sessionAllowed(ex, task.session)) {
           await authority(ex, task, status.pid);
           continue;
         }
@@ -332,7 +354,10 @@ async function waitForGuest(
 
 async function review(ex: Executor, t: ReviewTicket, pid: number): Promise<void> {
   const live = () =>
-    !stopping && ex.supervisor.status().pid === pid && ex.supervisor.status().running;
+    !stopping &&
+    sessionAllowed(ex, t.session) &&
+    ex.supervisor.status().pid === pid &&
+    ex.supervisor.status().running;
   if (!live()) return;
   const path = "/api/v2/access/workspace/console/";
   const ref = {
@@ -532,8 +557,13 @@ async function checkReturns(ex: Executor, pid: number) {
       await showWaiting(ex, entry, "panel_unavailable");
       continue;
     }
+    if (!sessionAllowed(ex, t.session)) {
+      returns.delete(id);
+      continue;
+    }
     const live = () =>
       !stopping &&
+      sessionAllowed(ex, t.session) &&
       ex.supervisor.status().pid === pid &&
       ex.supervisor.status().running &&
       returns.get(id) === entry &&
@@ -651,7 +681,10 @@ async function checkReturns(ex: Executor, pid: number) {
 
 async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
   const live = () =>
-    !stopping && ex.supervisor.status().pid === pid && ex.supervisor.status().running;
+    !stopping &&
+    sessionAllowed(ex, t.session) &&
+    ex.supervisor.status().pid === pid &&
+    ex.supervisor.status().running;
   const ref = {
     deploymentId: t.deploymentId,
     id: t.id,

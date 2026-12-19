@@ -1403,14 +1403,26 @@ export function App({
       if (payload.session_id && !/^[\w:@.-]{1,180}$/.test(payload.session_id)) return;
       if (payload.session_id && !(Date.parse(payload.expires_at ?? "") > Date.now())) return;
       if (payload.session_id && payload.session_id !== localConsoleSession) {
-        // 目标会话不是当前激活任务：右侧面板归当前任务所有，先切到该会话，
-        // 请求排队待 localConsoleSession 变为该会话后再投递。
+        // 目标会话不是当前激活任务：先核对它确实属于当前工作区，避免把其它
+        // 工作区的会话错选到本工作区（重启后会报 lineage/owner 不一致）。
+        // 归属核对通过才排队并切换，右侧面板再投递。
         if (!workspaceReadOnly && !workspaceRemoteSessionId) {
-          pendingConsoleOpensRef.current = [
-            ...pendingConsoleOpensRef.current.filter((item) => item.task_id !== payload.task_id),
-            payload,
-          ];
-          handleSelectTask(workspaceAbsPath, payload.session_id, workspaceIdentity);
+          void services.zcodeTaskService
+            .getTaskMeta({
+              workspacePath: workspaceAbsPath,
+              workspaceIdentity,
+              taskId: payload.session_id,
+            })
+            .then((meta) => {
+              if (!live || !meta) return;
+              if (Date.parse(payload.expires_at ?? "") <= Date.now()) return;
+              pendingConsoleOpensRef.current = [
+                ...pendingConsoleOpensRef.current.filter((item) => item.task_id !== payload.task_id),
+                payload,
+              ];
+              handleSelectTask(workspaceAbsPath, payload.session_id!, workspaceIdentity);
+            })
+            .catch(() => {});
         }
         return;
       }
@@ -1454,6 +1466,7 @@ export function App({
     handleOpenBrowserUrl,
     handleSelectTask,
     localConsoleSession,
+    services.zcodeTaskService,
     workspaceAbsPath,
     workspaceRemoteSessionId,
     workspaceIdentity,
