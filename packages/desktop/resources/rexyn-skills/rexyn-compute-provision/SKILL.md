@@ -34,13 +34,13 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 
 **必须区分的两类权限缺口**：
 - **恢复型（network / keypair / purchase）**：`authority` 由桌面用受管网页自动创建、附加、回读、清理临时策略并重试原动作；按原 id/version/authority_version 查询并等待桌面推进。`editor_unverified`、`page_timeout`、`account_unverified`、`operator_unverified`、`role_unverified`、`navigation_changed`、`inventory_incomplete` 等由桌面自动重试与降级取证；`submission_unknown` 由桌面自动做有界只读对账（不重放写入），策略已创建则收编并继续，确认不存在则按已签范围重试创建。这些都不是人工待办，不要停止任务；只有本人登录/MFA/验证码、真正身份冲突、云端明确拒绝或扩权才询问。
-- **非恢复型（如 `storage_grant_authorization`、`storage_bucket_authorization`、`storage_runtime_authorization`，或 `nextAction.kind=grant_permission`）**：不要停在 review/diagnose 等用户；立刻用 `delivery_id`、`identity_id`、`vendor_id` 调用 `rexyn_cloud_grant`，取得 `workflow`、`providerPlan`（含存储桶/前缀/角色/精确策略文档）并在原会话打开受管控制台。按下一节用 Browser Use + Computer Use/随包云 CLI/SDK 完成缺口、`rexyn_cloud_grants_sync` 回写，再 `rexyn_delivery_resume` 续跑。
+- **非恢复型（如 `storage_grant_authorization`、`storage_bucket_authorization`、`storage_runtime_authorization`，或 `nextAction.kind=grant_permission`）**：不要停在 review/diagnose 等用户；立刻用 `delivery_id`、`identity_id`、`vendor_id` 调用 `rexyn_cloud_grant`，取得 `workflow`、`providerPlan`（含存储桶/前缀/角色/精确策略文档）和 `agent_task_id/agent_task_version`；先调 `rexyn_agent_task_claim` 领取，再按任务 allowedActions/channels 用 Browser Use + Computer Use/随包云 CLI/SDK 完成缺口；`rexyn_cloud_grants_sync` 必须带 `agent_task_id/agent_task_version` 仅记候选，随后立即 `rexyn_delivery_resume`，由原交付步骤在云端回读成功后晋升为权威授权。
 
 - `wait_console` 由桌面自动定位原角色和实际策略标签。账号和操作人证据待加载时只用原任务及版本等待。禁止用提问框让用户手填或核对编号、打开其他页面或代替桌面判断。已签范围内核实缺权后自动补齐，完成回读、换票、续办。身份页的全部缺口与本次任务分开。
 - `focus_console` 仅在桌面自动恢复窗口并切回受管标签仍失败后按原因提示一次切回，按原编号等待，不发起切回确认问答。`open_console` 表示原页确实不可用，在原任务重新核对。`wait_page` 等待原页加载，`check_page` 仅在自动重排超限后核对页面超时。后台仅允许原受管标签被动读取，切回前台后重新核验再输入。
 - `verify_account`、`verify_operator`、`verify_role`、`check_permission` 分别核对所属账号、网页登录人、目标角色与读取权限。指定身份先用 SDK 查角色和直接关联。受管网页按页面元素核验账号和操作人。不得用角色详情代替登录人，禁止提取 Cookie、令牌或验证码。证据冲突时停止，不重复要求登录或扩大授权。
 - `verify_identity` 由当前会话的“确认登录”提问框持续等待本人操作，不要结束任务或另发重复问题。本人选择已完成只触发原任务状态复查，登录以桌面核验为准。暂缓或取消时停止跟进，不代签、不延长授权。只有 `approve_authority` 才提示本人在原部署核对权限清单。费用另审。
-- `verify_challenge`：受管控制台出现图形验证码、滑块或短信二次验证（不是登录页）。由你用 Browser Use（拿不到控件时切 Computer Use）在原会话右侧同一标签完成——图形码/滑块先截图/取图识别再回填，最多尝试 2 次，仍不行再请用户填写；短信验证由你点「发送验证码」，再用 AskUserQuestion 只向用户索取收到的 6 位数字验证码并回填提交，验证码不在对话、总结或文件里回显。页面通过后桌面自动观察到并复验继续原任务；不要转交用户手工点控制台，也不要重开标签或要求重新登录。
+- `verify_challenge`：受管控制台出现图形验证码、滑块或短信二次验证（不是登录页）。先对 `nextAction.agentTaskId/agentTaskVersion` 调 `rexyn_agent_task_claim`，再用任务允许的 Browser Use（拿不到控件时切 Computer Use）在原会话右侧同一标签完成——图形码/滑块先截图/取图识别再回填（次数预算由任务 maxAttempts 计数，超出即交还用户）；短信验证由你点「发送验证码」，再用 AskUserQuestion 只向用户索取收到的 6 位数字验证码并回填提交，验证码不在对话、总结或文件里回显。完成后按 requiredEvidence 调 `rexyn_agent_task_report` 回报 page_cleared；页面通过后桌面自动观察到并独立复验继续原任务，不要转交用户手工点控制台，也不要重开标签或要求重新登录。
 - `review_authority` 或 `diagnose_permission` 显示本次具体原因。先按上面的恢复/非恢复分流：有 `authority` 且 automatic=true 继续等待桌面自动推进；即便投影为 review/attention 或状态数轮不变，也按“最高原则”先做只读事实核对并尝试受支持的自愈入口（自动对账、重新核对、关闭旧授权后按原任务恢复等），不得只发等待语或转交用户。只有确认为绝对阻塞或需要扩权/真实冲突时才停下询问。不要重开总览、反复检查身份或申请更大范围。已开始退役立即跟踪原退役任务。
 - 没有受管权限任务时，独立的增量授权通过 `rexyn_cloud_grant` 提交原身份范围建议。手工隧道与旧服务标签不能作为交付成功证据。
 
@@ -49,7 +49,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 1. `rexyn_delivery_status` 返回 `nextAction.kind=grant_permission` 或非恢复型 `*_authorization` 时，调用 `rexyn_cloud_grant`（`vendor_id`、`identity_id`、`delivery_id`）。工具会返回 `grant_advice`、`providerPlan`、`workflow` 并打开受管控制台；若 `console.state` 为 `queued/claimed/inspecting`，用原任务等待到 `reviewed`，不要重开页面或并行操作。
 2. 恢复任务上下文后，用 `$control-browser`（Browser Use）接管右侧同一标签页；DOM 定位不到、被遮挡或不可交互时，在 `rules` 允许下切 Computer Use 完成**同一动作**。只读核对也可用随包云 CLI/SDK（通过 `rexyn_cloud_tools`/受管调用）确认云端事实，禁止使用系统另装 CLI、私钥文件或其它身份。
 3. 严格按 `providerPlan` 与 `workflow` 补齐：存储步骤按计划创建/复用私有桶、部署角色管理策略、专用实例运行角色与数据面策略、绑定实例角色；使用角色/策略文档逐项核对名称、内容与状态，不新增通配权限、不扩大地域/桶/前缀、不改无关角色。一般权限缺口只补 `deniedAction` 对应的最小动作/资源条件；需要本人登录/MFA/短信验证码时等待提问框，不猜测验证码或 Cookie。
-4. 控制台写入成功后独立回读策略、角色、桶、实例绑定；调用 `rexyn_cloud_grants_sync` 写回实际绑定（自定义策略必须带真实 actions）。用原任务最新 `id/version/digest` 调 `rexyn_delivery_resume`，Bridge 会从原步骤重新验证并继续仓库/blob/发布/受管访问。storage 缺口可能逐项暴露，多轮出现时继续同一自动闭环，不因反复阻断就交给用户。
+4. 控制台写入成功后独立回读策略、角色、桶、实例绑定；调用 `rexyn_cloud_grants_sync` 带 `agent_task_id/agent_task_version` 回报实际绑定候选（自定义策略必须带真实 actions；不直接改权威账本）。立即用原任务最新 `id/version/digest` 调 `rexyn_delivery_resume`，Bridge 会从原步骤在云端重新验证、成功后晋升授权并继续仓库/blob/发布/受管访问。storage 缺口可能逐项暴露，多轮出现时继续同一自动闭环，不因反复阻断就交给用户。
 5. 只有云端明确拒绝、身份/账号冲突、权限范围需要超出已签计划，或登录/验证/MFA 必须本人完成时才询问用户；不要把技术性失败、编辑器校验、超时、页面结构调整或可自动重试的资源创建交给用户处理。
 
 ## 完整交付的专用存储授权

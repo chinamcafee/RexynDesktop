@@ -37,7 +37,18 @@ type Pending = {
   currency?: string;
   hours?: number;
   months?: number;
-  nextAction: { kind: string; actor: string; taskId: string; version: number; reason?: string };
+  nextAction: {
+    kind: string;
+    class?: "wait" | "agent_task" | "human_gate" | "terminal";
+    actor: string;
+    taskId: string;
+    version: number;
+    reason?: string;
+    waitSeconds?: number;
+    terminal?: boolean;
+    agentTaskId?: string;
+    agentTaskVersion?: number;
+  };
 };
 const url = "/api/v2/access/workspace/inbox";
 function keyOf(p: Pending) {
@@ -65,6 +76,9 @@ function actionable(p: Pending) {
   return (
     (p.kind === "cleanup" || p.nextAction.actor !== "none") &&
     p.nextAction.actor !== "desktop" &&
+    p.nextAction.class !== "wait" &&
+    p.nextAction.class !== "agent_task" &&
+    p.nextAction.class !== "terminal" &&
     !["wait_console", "wait_page", "wait_delivery", "wait_retirement"].includes(p.nextAction.kind)
   );
 }
