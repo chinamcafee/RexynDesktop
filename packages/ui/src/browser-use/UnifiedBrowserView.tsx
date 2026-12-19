@@ -89,6 +89,7 @@ export function UnifiedBrowserView({
   browserUseOperationUntil,
   browserResizeBaselineVersion,
   screenshotSurfaceRequest,
+  screenshotSurfaceInPlace = false,
   deferEmptyGuest = false,
   initialHumanViewportPreference,
   onHumanViewportPreferenceChange,
@@ -134,6 +135,8 @@ export function UnifiedBrowserView({
   browserResizeBaselineVersion?: number;
   /** 截图前临时保持后台 guest 的真实布局；不改变任何 active/focus 语义。 */
   screenshotSurfaceRequest?: BrowserViewScreenshotSurfacePreparePayload | null;
+  /** 截图目标就是当前可见的 tab：保留现有布局与不透明度，仅走 ready 握手。 */
+  screenshotSurfaceInPlace?: boolean;
   /** human 空白 tab 延迟创建 guest；agent/browser-use 必须保持创建期 attach。 */
   deferEmptyGuest?: boolean;
   /** 仅 human Browser surface 传入；Agent Browser Use 必须保持 undefined。 */
@@ -236,11 +239,16 @@ export function UnifiedBrowserView({
   // 预览，后续 canvas 只能把低分辨率源放大到目标尺寸。录制 lease 因此派生一份 100% surface，
   // 不修改用户的自由尺寸、缩放选择或持久状态；request 释放后 React 会自然恢复原预览。
   const forceUnscaledSurface = screenshotSurfaceRequest?.surfaceScaleMode === "unscaled";
+  // 可见且选中的 tab 已经在正常合成布局中渲染，截图只需 ready 握手，不能为了
+  // 截图临时切 Fit/改视口（会引发可见内容的黑屏闪烁）；后台或折叠面板才派生
+  // 截图尺寸的 responsive 布局，release 后恢复用户模式与尺寸。
+  const layoutSurfaceRequest =
+    screenshotSurfaceInPlace && !forceUnscaledSurface ? null : screenshotSurfaceRequest;
   // 普通后台 tab 的 fallback viewport 可能大于窗口；仅传 Fit 不会启用布局，
   // webview 随准备层缩小后永远无法 ready。截图期间统一派生请求尺寸的 responsive 布局，
   // release 后恢复用户模式与尺寸，不写偏好，也不重建 guest。
-  const effectiveIsResponsiveMode = isResponsiveMode || Boolean(screenshotSurfaceRequest);
-  const effectiveViewportSize = screenshotSurfaceRequest?.viewport ?? responsiveViewportSize;
+  const effectiveIsResponsiveMode = isResponsiveMode || Boolean(layoutSurfaceRequest);
+  const effectiveViewportSize = layoutSurfaceRequest?.viewport ?? responsiveViewportSize;
   // 普通截图只临时改变布局；fallback metrics 的 guest zoom 由 main 管理。
   // 若把临时 Fit 当作用户模式切换，release 会错误恢复 desktop zoom，破坏后续 CDP 坐标。
   const shouldNormalizeGuestZoom = isResponsiveMode || forceUnscaledSurface;
@@ -248,7 +256,7 @@ export function UnifiedBrowserView({
   // 仍可能被宿主可见范围裁剪。普通截图临时 Fit，释放后恢复用户比例；录制保持 unscaled。
   const effectiveViewportZoom = forceUnscaledSurface
     ? "100"
-    : screenshotSurfaceRequest
+    : layoutSurfaceRequest
       ? "fit"
       : responsiveViewportZoom;
   useEmbeddedBrowserWheelChain({

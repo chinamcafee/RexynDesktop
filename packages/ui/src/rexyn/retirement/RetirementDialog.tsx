@@ -3,7 +3,7 @@ import { DeploymentTiming } from "../DeploymentTiming.js";
 import { AUTHORITY_FOCUS, AuthorityPanel } from "../AuthorityPanel.js";
 import { queueSessionPrompt } from "../sessionPromptBus.js";
 import { logger } from "@/logger.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -160,6 +160,8 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
   const [clearCloudLogin, setClearCloudLogin] = useState(false);
   const [expired, setExpired] = useState(false);
   const [verified, setVerified] = useState(false);
+  const autoReleaseRef = useRef(false);
+  const autoOpenedRef = useRef("");
   useEffect(() => {
     setConfirming(false);
     setChecked(false);
@@ -241,6 +243,22 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
     );
     close();
   };
+  // 用户在退役对话框签署/继续后，一旦内核因删除权限被拒转入 console_release，
+  // 自动把会话切到前台并投递继续提示（同一会话仍走正常 LLM 回合，不额外起脚本）。
+  useEffect(() => {
+    if (!plan || !resume || !project.source_session_id) return;
+    if (plan.state !== "blocked" || plan.code !== "permission_required") return;
+    if (plan.nextAction?.kind !== "console_release" && plan.nextAction?.kind !== "resume_retirement") return;
+    if (!autoReleaseRef.current || autoOpenedRef.current === plan.id) return;
+    autoOpenedRef.current = plan.id;
+    autoReleaseRef.current = false;
+    logger.lifecycle.info("[rexyn-release-session] auto open session after retirement approval", {
+      retirement: plan.id,
+      session: project.source_session_id,
+      taskKind: plan.nextAction?.kind,
+    });
+    openReleaseSession();
+  }, [plan?.id, plan?.version, plan?.state, plan?.code, plan?.nextAction?.kind, plan?.consoleRelease?.length, resume, project.source_session_id]);
   const choose = () => {
     setTyped("");
     setChecked(false);
@@ -257,6 +275,7 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
       return;
     }
     const clearLogin = clearCloudLogin;
+    autoReleaseRef.current = true;
     setConfirming(false);
     setClearCloudLogin(false);
     void run({

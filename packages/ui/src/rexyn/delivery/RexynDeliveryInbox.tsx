@@ -13,7 +13,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog.js";
 import { Button } from "@/components/ui/button.js";
-import { AuthorityPanel } from "../AuthorityPanel.js";
+import { AUTHORITY_FOCUS, AuthorityPanel } from "../AuthorityPanel.js";
+import { queueSessionPrompt } from "../sessionPromptBus.js";
 import { ReviewStatus, consoleIssueLabel } from "./DeliveryEvidence.js";
 import {
   heldReview,
@@ -34,7 +35,29 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void }) {
+function approvalContinuationPrompt(job: Delivery["job"]) {
+  return (
+    "我已在桌面「确认交付范围」点击「授权并继续」（交付 " +
+    job.id +
+    "，版本 " +
+    job.version +
+    "，项目 " +
+    job.intent.projectId +
+    "，环境 " +
+    job.intent.environmentId +
+    "）。请立即调用 rexyn_delivery_status 读取最新状态与 nextAction：若为 grant_permission 代理任务，先 rexyn_agent_task_claim，再调 rexyn_cloud_grant(delivery_id, identity_id, vendor_id) 获取 console_policy（存储阶段同样只需这一份，包含 CAM 校验/角色与策略准备及实例角色挂载），用 $control-browser（Browser Use；控件不可达或被遮挡时在同一右侧内置标签切 Computer Use）在右侧内置浏览器一次性创建并绑定该策略，然后 rexyn_cloud_grants_sync 和 rexyn_delivery_resume。不要再次要求用户确认已批准的同一范围，也不要解绑或删除已有策略；只有本人登录/MFA/验证码才交还用户。"
+  );
+}
+
+function ScopeDialog({
+  item,
+  dismiss,
+  sessionId,
+}: {
+  item: Delivery;
+  dismiss: () => void;
+  sessionId?: string;
+}) {
   const { job, providerPlan } = item;
   const { intent: i, facts } = job;
   const c = i.compute;
@@ -349,7 +372,17 @@ function ScopeDialog({ item, dismiss }: { item: Delivery; dismiss: () => void })
             <Button
               type="button"
               size="sm"
-              onClick={() => void decide(job, "approve", delegation ? delegate : undefined)}
+              onClick={() => {
+                void decide(job, "approve", delegation ? delegate : undefined).then((ok) => {
+                  if (!ok || !sessionId) return;
+                  queueSessionPrompt(sessionId, approvalContinuationPrompt(job));
+                  window.dispatchEvent(
+                    new CustomEvent(AUTHORITY_FOCUS, {
+                      detail: { deploymentId: job.intent.sourceDeploymentId, session: sessionId },
+                    }),
+                  );
+                });
+              }}
               disabled={
                 busy ||
                 locked ||
@@ -538,6 +571,7 @@ export function RexynDeliveryInbox({
       key={selection.job.id + "-" + selection.job.version}
       item={selection}
       dismiss={dismiss}
+      sessionId={sessionId}
     />
   ) : sessionId ? (
     <RequirementsInbox session={sessionId} />

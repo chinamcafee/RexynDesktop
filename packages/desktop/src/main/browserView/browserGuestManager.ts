@@ -3180,19 +3180,28 @@ export class BrowserGuestManager {
 
   private selectTab(tab: ManagedTab, notifyRenderer: boolean): void {
     const key = scopeKey(tab.owner);
+    // agent 每次工具调用前都会 list/activateTab，若同一 tab 已经处于选中且 renderer
+    // 可见状态，重复发送 visibility 事件会驱动侧栏重渲染甚至打断可见的浏览器画面。
+    const alreadySelected =
+      this.activeTabByScope.get(key) === tab.tabId &&
+      tab.active === true &&
+      tab.rendererVisible === true &&
+      this.visibilityByScope.get(key) === true;
     // 同一 browser scope 最多只能有一个 active tab；旧 attach 路径只把新 tab 设为 active，
     // 没有清掉旧 tab.active，导致 tabs.list() 可能同时返回多个 active=true。
     for (const candidate of this.tabs.values()) {
       if (!sameScope(candidate.owner, tab.owner)) continue;
-      candidate.active = candidate.tabId === tab.tabId;
-      this.residencyCoordinator.report(candidate.tabId, {
-        selected: candidate.tabId === tab.tabId,
-      });
+      const nextActive = candidate.tabId === tab.tabId;
+      if (candidate.active === nextActive) continue;
+      candidate.active = nextActive;
+      this.residencyCoordinator.report(candidate.tabId, { selected: nextActive });
     }
     this.activeTabByScope.set(key, tab.tabId);
     if (!notifyRenderer) return;
     this.visibilityByScope.set(key, true);
-    this.onVisibilityChanged?.(true, tab.owner, tab.tabId, tab.origin);
+    if (!alreadySelected) {
+      this.onVisibilityChanged?.(true, tab.owner, tab.tabId, tab.origin);
+    }
     // activateTab / claim 都以 selectTab(tab, true) 收口；attach 路径走 notifyRenderer=false
     // 且已自行调用恢复，不会重复。
     this.maybeRestoreBackgroundViewport(tab);

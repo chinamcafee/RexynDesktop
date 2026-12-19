@@ -362,8 +362,12 @@ export function useDeliveryAction() {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const submit = async (path: string, body: Record<string, unknown>, review: boolean) => {
-    if (pending.current) return;
+  const submit = async (
+    path: string,
+    body: Record<string, unknown>,
+    review: boolean,
+  ): Promise<boolean> => {
+    if (pending.current) return false;
     pending.current = true;
     setBusy(true);
     setError("");
@@ -371,8 +375,10 @@ export function useDeliveryAction() {
       const url = path === "/console" ? "/api/v2/workspace/deliveries/console" : endpoint + path;
       const result = await bridge<{ job?: Delivery["job"] }>(url, "POST", body);
       focusDelivery(review && result.job ? result.job.id : "");
+      return true;
     } catch (cause) {
       setError(errorText(cause));
+      return false;
     } finally {
       pending.current = false;
       setBusy(false);

@@ -2449,7 +2449,7 @@ export function setActiveSidePaneTab(
   current: WorkspaceSidePaneState | null,
   tabId: string,
 ): WorkspaceSidePaneState | null {
-  if (!current || !current.tabs.some((tab) => tab.id === tabId)) {
+  if (!current || current.activeTabId === tabId || !current.tabs.some((tab) => tab.id === tabId)) {
     return current;
   }
 

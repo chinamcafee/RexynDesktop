@@ -4798,6 +4798,16 @@ export function SessionPane({
       if (snapSession !== sessionId || !composerSubmissionReady) return false;
       const item = takeSessionPrompt(sessionId);
       if (!item) return true;
+      // 审批/签署后本会话通常仍在长轮询 nextAction；运行中的回合会在工具返回时
+      // 自行看到新状态，不再追加一条用户消息避免并发轮次互相覆盖。
+      if (isRunning) {
+        logger.lifecycle.info("[rexyn-release-session] session already running; skip queued prompt", {
+          sessionId,
+          attempts: item.attempts,
+          chars: item.text.length,
+        });
+        return true;
+      }
       logger.lifecycle.info("[rexyn-release-session] sending queued prompt", {
         sessionId,
         attempts: item.attempts,
@@ -4838,7 +4848,7 @@ export function SessionPane({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [sessionId, readOnly, selectionSideChat, sendComposerText, snapshot?.sessionId, composerSubmissionReady, modelSelectionRead.state.status]);
+  }, [sessionId, readOnly, selectionSideChat, sendComposerText, snapshot?.sessionId, composerSubmissionReady, modelSelectionRead.state.status, isRunning]);
 
   const handleComposerEditRewindWorkspace = useCallback(() => {
     composerEditWorkspaceModeRef.current = "rewind";
