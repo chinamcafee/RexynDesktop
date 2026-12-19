@@ -4782,26 +4782,63 @@ export function SessionPane({
   // 从 Rexyn 退役对话框跳转到原会话时，等该会话快照就绪后自动发送一条
   // 继续处理提示；它仍走正常会话输入与 LLM 回合，不额外启动任何自动化脚本。
   useEffect(() => {
-    if (!sessionId || readOnly || selectionSideChat) return;
+    if (!sessionId || readOnly || selectionSideChat) {
+      logger.lifecycle.info("[rexyn-release-session] prompt bus skipped", {
+        sessionId,
+        readOnly: Boolean(readOnly),
+        selectionSideChat: Boolean(selectionSideChat),
+      });
+      return;
+    }
     let cancelled = false;
+    let ticks = 0;
     const trySend = () => {
-      if (cancelled || snapshotRef.current?.sessionId !== sessionId) return false;
+      if (cancelled) return false;
+      const snapSession = snapshotRef.current?.sessionId ?? null;
+      if (snapSession !== sessionId || !composerSubmissionReady) return false;
       const item = takeSessionPrompt(sessionId);
       if (!item) return true;
-      void sendComposerText(item.text).catch(() => {
-        requeueSessionPrompt(sessionId, item.text, item.attempts + 1);
+      logger.lifecycle.info("[rexyn-release-session] sending queued prompt", {
+        sessionId,
+        attempts: item.attempts,
+        chars: item.text.length,
+        composerSubmissionReady,
+        modelStatus: modelSelectionRead.state.status,
       });
+      void sendComposerText(item.text)
+        .then((result) => {
+          if (result !== "sent") {
+            logger.lifecycle.warn("[rexyn-release-session] prompt not sent", { sessionId, result });
+            requeueSessionPrompt(sessionId, item.text, item.attempts + 1);
+          }
+        })
+        .catch((error) => {
+          logger.lifecycle.warn("[rexyn-release-session] prompt send failed", {
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          requeueSessionPrompt(sessionId, item.text, item.attempts + 1);
+        });
       return true;
     };
     if (trySend()) return () => { cancelled = true; };
     const timer = window.setInterval(() => {
-      if (trySend()) window.clearInterval(timer);
+      ticks += 1;
+      if (trySend()) {
+        window.clearInterval(timer);
+      } else if (ticks === 5 || ticks === 20) {
+        logger.lifecycle.info("[rexyn-release-session] waiting for session snapshot", {
+          sessionId,
+          snapSession: snapshotRef.current?.sessionId ?? null,
+          ticks,
+        });
+      }
     }, 600);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [sessionId, readOnly, selectionSideChat, sendComposerText, snapshot?.sessionId]);
+  }, [sessionId, readOnly, selectionSideChat, sendComposerText, snapshot?.sessionId, composerSubmissionReady, modelSelectionRead.state.status]);
 
   const handleComposerEditRewindWorkspace = useCallback(() => {
     composerEditWorkspaceModeRef.current = "rewind";

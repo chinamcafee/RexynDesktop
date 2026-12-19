@@ -2,6 +2,7 @@ import { OrderReconcile } from "./OrderReconcile.js";
 import { DeploymentTiming } from "../DeploymentTiming.js";
 import { AUTHORITY_FOCUS, AuthorityPanel } from "../AuthorityPanel.js";
 import { queueSessionPrompt } from "../sessionPromptBus.js";
+import { logger } from "@/logger.js";
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -208,8 +209,19 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
   }, [plan]);
   const openReleaseSession = () => {
     const session = project.source_session_id;
-    if (!plan || !session) return;
+    if (!plan || !session) {
+      logger.lifecycle.warn("[rexyn-release-session] missing session or plan", {
+        session: session ?? null,
+        hasPlan: Boolean(plan),
+      });
+      return;
+    }
     const targets = (plan.consoleRelease ?? []).join("、");
+    logger.lifecycle.info("[rexyn-release-session] open original session", {
+      session,
+      deploymentId: plan.deploymentId,
+      targets,
+    });
     queueSessionPrompt(
       session,
       "继续完成退役回收：先调用 rexyn_retirement_status(deployment_id=\"" +

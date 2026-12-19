@@ -25,6 +25,6 @@ export function takeSessionPrompt(
 }
 
 export function requeueSessionPrompt(sessionId: string, text: string, attempts: number) {
-  if (attempts >= 3) return;
+  if (attempts >= 8) return;
   pending = { sessionId, text, at: Date.now(), attempts };
 }
