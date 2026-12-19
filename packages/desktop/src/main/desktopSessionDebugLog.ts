@@ -639,6 +639,14 @@ function redactSecrets(text: string): string {
     )
     .replace(/\bBearer[ \t]+[^\s"'\x60,;]+/giu, "Bearer [REDACTED]")
     .replace(
+      /((?:验证码|校验码|动态码|短信码|verification[ _-]?code|sms[ _-]?code|one[ _-]?time[ _-]?(?:code|password)|otp|passcode)[^\d\n]{0,16})(\d{4,8})/giu,
+      "$1[REDACTED:OTP]",
+    )
+    .replace(
+      /\b(\d{4,8})([^\d\n]{0,8}(?:是|为|作为|is)?[^\d\n]{0,4}(?:验证码|校验码|动态码|verification[ _-]?code|otp))/giu,
+      "[REDACTED:OTP]$2",
+    )
+    .replace(
       /((?:x-rexyn-(?:access(?:-session)?|local-token)|client-key-data|cookie|(?:access|refresh|session)?[_-]?token|password|secret[_-]?key|secretid|private[_-]?key)["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s&;,}\]]+)/giu,
       "$1[REDACTED]",
     );

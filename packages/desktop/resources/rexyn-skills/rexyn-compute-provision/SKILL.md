@@ -62,6 +62,7 @@ description: "Provision flexible cloud compute for a RexynOps DeploymentProject:
 - 新购从原需求回执生成提案。先审网络范围再审批价格。报价过期、工具不可用、操作未核实或订单待对账时只按原任务的下一步执行。
 - 受管授权以原任务的 `nextAction` 为准。自动核验不计入人工待办，收尾期间不再提示原交付的前向操作。
 - 已委托的受限操作由桌面自动完成，按返回的权限版本等待。禁止并行提权重放、读取 Cookie、代填本人密码登录/MFA/扫码验证或绕过审批写入；受管控制台的图形码/滑块/短信二次验证按 `verify_challenge` 用 Browser Use/Computer Use 处理，短信码仅向用户索取后回填。非恢复型缺口按上面的会话自动处置，用 Browser Use/Computer Use/云 CLI/SDK 完成后回写并 resume。到期时只在原任务按当前范围重新审核。
+- 凭据与纳管写入门禁：rexyn_vault_import / rexyn_vault_record / rexyn_cloud_adopt 在非桌面路径必须先 rexyn_agent_task_request（凭据传 kind=vault_store、origin 相同；纳管传 kind=instance_adopt、vendor_id、identity_id、region）→ rexyn_agent_task_claim → 调原工具时带 agent_task_id/agent_task_version；凭据内容不回显、不写日志或文件。rexyn_capture_screen 的临时截图会自动过期删除，不要复制到对话或长期目录。
 - 查看凭据、订单或授权只走只读路径。仅在独立流程中，确认策略已生效后仅同步实际授权，再用 `rexyn_delivery_status` 获取最新版本和摘要，在原会话 `rexyn_delivery_resume`。控制台打开不代表授权完成，以原主体 SDK 再次核验为准。历史任务完成但 `liveAccess=false` 时，在原安装上启动独立访问阶段，不购买新机。
 
 
