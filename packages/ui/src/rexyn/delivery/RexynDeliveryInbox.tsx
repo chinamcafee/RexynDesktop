@@ -374,7 +374,12 @@ function ScopeDialog({
               size="sm"
               onClick={() => {
                 void decide(job, "approve", delegation ? delegate : undefined).then((ok) => {
-                  if (!ok || !sessionId) return;
+                  if (!ok) return;
+                  // 审批已提交：关闭当前弹窗并清除焦点，避免任务快速回到 blocked
+                  // 时 active 选择器把审批弹窗无限重新弹出；需要重试由操作员再点
+                  // 面板里的「重新审核」。
+                  dismiss();
+                  if (!sessionId) return;
                   queueSessionPrompt(sessionId, approvalContinuationPrompt(job));
                   window.dispatchEvent(
                     new CustomEvent(AUTHORITY_FOCUS, {

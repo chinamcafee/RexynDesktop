@@ -5,10 +5,29 @@
 type PendingPrompt = { sessionId: string; text: string; at: number; attempts: number };
 
 let pending: PendingPrompt | null = null;
+const listeners = new Set<() => void>();
+
+function notify() {
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch {
+      // 单个订阅方异常不影响其它面板消费提示
+    }
+  }
+}
+
+export function subscribeSessionPrompt(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 export function queueSessionPrompt(sessionId: string, text: string) {
   if (!sessionId || !text.trim()) return;
   pending = { sessionId, text, at: Date.now(), attempts: 0 };
+  notify();
 }
 
 export function takeSessionPrompt(
@@ -27,4 +46,5 @@ export function takeSessionPrompt(
 export function requeueSessionPrompt(sessionId: string, text: string, attempts: number) {
   if (attempts >= 8) return;
   pending = { sessionId, text, at: Date.now(), attempts };
+  notify();
 }

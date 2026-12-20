@@ -1,5 +1,9 @@
 import { GitBranchActionsHost } from "@/GitBranchSwitcher.js";
-import { requeueSessionPrompt, takeSessionPrompt } from "@/rexyn/sessionPromptBus.js";
+import {
+  requeueSessionPrompt,
+  subscribeSessionPrompt,
+  takeSessionPrompt,
+} from "@/rexyn/sessionPromptBus.js";
 import { completeNewModelSelection } from "@zcode/provider";
 import { useSubagents } from "@/hooks/useSubagents.js";
 import { ToolPresentationCapabilitiesProvider } from "@/ToolCallBlocks/presentationCapabilities.js";
@@ -4831,11 +4835,29 @@ export function SessionPane({
         });
       return true;
     };
-    if (trySend()) return () => { cancelled = true; };
-    const timer = window.setInterval(() => {
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    // queueSessionPrompt 只更新模块内待发槽位，不会触发 React 重渲染；订阅
+    // 通知后在当前会话快照就绪时立即尝试发送，否则审批后会话会一直“不继续”。
+    const unsubscribe = subscribeSessionPrompt(() => {
+      if (trySend()) stopTimer();
+    });
+    if (trySend()) {
+      return () => {
+        cancelled = true;
+        unsubscribe();
+        stopTimer();
+      };
+    }
+    timer = window.setInterval(() => {
       ticks += 1;
       if (trySend()) {
-        window.clearInterval(timer);
+        stopTimer();
       } else if (ticks === 5 || ticks === 20) {
         logger.lifecycle.info("[rexyn-release-session] waiting for session snapshot", {
           sessionId,
@@ -4846,7 +4868,8 @@ export function SessionPane({
     }, 600);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      unsubscribe();
+      stopTimer();
     };
   }, [sessionId, readOnly, selectionSideChat, sendComposerText, snapshot?.sessionId, composerSubmissionReady, modelSelectionRead.state.status, isRunning]);
 
