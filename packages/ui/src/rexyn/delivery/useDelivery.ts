@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { bridge, errorText } from "../bridge.js";
+import { BridgeRequestError, bridge, errorText } from "../bridge.js";
 
 export const phases = ["install", "initialize", "access"] as const;
 export type Phase = (typeof phases)[number];
@@ -358,6 +358,18 @@ export function useDeliveryApprovals(sessionId?: string) {
     },
   };
 }
+async function latestDeliveryJob(job: Delivery["job"]): Promise<Delivery["job"] | undefined> {
+  const query = new URLSearchParams({
+    projectId: job.intent.projectId,
+    environmentId: job.intent.environmentId,
+    id: job.id,
+  });
+  const data = await bridge<{ deliveries?: Delivery[] }>(
+    "/api/v2/access/workspace/deliveries?" + query,
+  );
+  return (data.deliveries ?? []).find((row) => row.job?.id === job.id)?.job;
+}
+
 export function useDeliveryAction() {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -416,25 +428,59 @@ export function useDeliveryAction() {
       ),
     request: (scope: Scope, mode: Phase) =>
       submit("", { ...scope, mode, application: "kkrepo" }, true),
-    decide: (
+    decide: async (
       job: Delivery["job"],
       action: "approve" | "reject" | "pause",
       delegateRecovery?: boolean,
-    ) =>
-      submit(
-        "/decide",
-        {
-          id: job.id,
-          version: job.version,
-          digest: job.digest,
-          projectId: job.intent.projectId,
-          environmentId: job.intent.environmentId,
-          action,
-          ...(action === "approve" && delegateRecovery !== undefined ? { delegateRecovery } : {}),
-          confirm: true,
-        },
-        false,
-      ),
+    ): Promise<boolean> => {
+      if (pending.current) return false;
+      pending.current = true;
+      setBusy(true);
+      setError("");
+      let current = job;
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            await bridge(endpoint + "/decide", "POST", {
+              id: current.id,
+              version: current.version,
+              digest: current.digest,
+              projectId: current.intent.projectId,
+              environmentId: current.intent.environmentId,
+              action,
+              ...(action === "approve" && delegateRecovery !== undefined
+                ? { delegateRecovery }
+                : {}),
+              confirm: true,
+            });
+            return true;
+          } catch (cause) {
+            if (
+              action !== "approve" ||
+              !(cause instanceof BridgeRequestError) ||
+              cause.code !== "delivery_stale" ||
+              attempt === 2
+            ) {
+              throw cause;
+            }
+            // 版本或摘要已变化（应用升级对齐驱动、审批被重新发起等）：
+            // 自动读取最新交付，用新版本重试「授权并继续」，不把旧版本
+            // 错误留在面板上反复拦截。
+            const latest = await latestDeliveryJob(current);
+            if (!latest || latest.state !== "review") throw cause;
+            if (latest.version === current.version && latest.digest === current.digest) throw cause;
+            current = latest;
+          }
+        }
+        return false;
+      } catch (cause) {
+        setError(errorText(cause));
+        return false;
+      } finally {
+        pending.current = false;
+        setBusy(false);
+      }
+    },
   };
 }
 export function useProjectDelivery(projectId: string, environmentId?: string) {
