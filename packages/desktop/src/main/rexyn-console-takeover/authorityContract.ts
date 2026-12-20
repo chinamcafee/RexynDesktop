@@ -28,6 +28,8 @@ export interface AuthorityTicket extends ReviewTicket {
   roleId?: string;
   closing?: boolean;
   delegated?: boolean;
+  /** 授权来源：retirement 表示操作员在退役对话框中直接确认的专用补权。 */
+  trigger?: string;
   directory?: RoleDirectory | null;
   operatorProof?: string;
   initial?: boolean;

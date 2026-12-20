@@ -128,6 +128,15 @@ function sessionAllowed(ex: Executor, session: string | undefined): boolean {
   return !session || ex.sessionActive(session);
 }
 
+// 退役权限专用票据由操作员在退役对话框直接点选确认（一次性、有界、可审计），
+// 不依赖某个 Agent 回合持续运行：没有会话回合时由受管控制台执行器自动完成
+// 权限核对/策略绑定/清理，避免应用重启后卡在“等待会话”。若此时恰有会话正在
+// 运行，仍复用会话停止同步规则。
+function authorityAllowed(ex: Executor, t: AuthorityTicket): boolean {
+  if (t.trigger === "retirement" && ex.sessionRunning && !ex.sessionRunning()) return true;
+  return sessionAllowed(ex, t.session);
+}
+
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 interface BridgeCall {
@@ -203,15 +212,17 @@ async function pollLoop(ex: Executor): Promise<void> {
         // sessions.
         returns.clear();
       }
-      if (status.mode === "managed" && status.running && status.pid && sessionLive) {
-        await checkReturns(ex, status.pid);
-        const ticket = parseReviewTicket(
-          await bridge("/api/v2/access/workspace/console/claim", {}, ex.supervisor),
-        );
-        if (stopping) return;
-        if (ticket && sessionAllowed(ex, ticket.session)) {
-          await review(ex, ticket, status.pid);
-          continue;
+      if (status.mode === "managed" && status.running && status.pid) {
+        if (sessionLive) {
+          await checkReturns(ex, status.pid);
+          const ticket = parseReviewTicket(
+            await bridge("/api/v2/access/workspace/console/claim", {}, ex.supervisor),
+          );
+          if (stopping) return;
+          if (ticket && sessionAllowed(ex, ticket.session)) {
+            await review(ex, ticket, status.pid);
+            continue;
+          }
         }
         const task = parseAuthorityTicket(
           await bridge(
@@ -225,7 +236,7 @@ async function pollLoop(ex: Executor): Promise<void> {
             ex.supervisor,
           ),
         );
-        if (task && !stopping && sessionAllowed(ex, task.session)) {
+        if (task && !stopping && authorityAllowed(ex, task)) {
           await authority(ex, task, status.pid);
           continue;
         }
@@ -682,7 +693,7 @@ async function checkReturns(ex: Executor, pid: number) {
 async function authority(ex: Executor, t: AuthorityTicket, pid: number) {
   const live = () =>
     !stopping &&
-    sessionAllowed(ex, t.session) &&
+    authorityAllowed(ex, t) &&
     ex.supervisor.status().pid === pid &&
     ex.supervisor.status().running;
   const ref = {

@@ -340,9 +340,16 @@ export function useRetirement(project: DeploymentProject) {
     };
   }, [run]);
   useEffect(() => {
-    // 运行中按原节拍查询；因已有临时授权收尾而暂停（authority_*）时也继续
-    // 轻量查询，桌面/云端核销完成后可自动续跑并在这里显示新状态。
-    if (plan?.state !== "running" && !(plan?.state === "blocked" && plan.code?.startsWith("authority_")))
+    // 运行中按原节拍查询；因已有临时授权收尾而暂停（authority_*）或等待
+    // 权限补齐（review + permission_required）时也轻量查询：权限获批并生效后
+    // 内核会自动重算同一范围并启动回收，这里负责显示自动推进后的新状态。
+    const waitingPermission =
+      plan?.state === "review" && Boolean(plan.blockers?.includes("permission_required"));
+    if (
+      plan?.state !== "running" &&
+      !(plan?.state === "blocked" && plan.code?.startsWith("authority_")) &&
+      !waitingPermission
+    )
       return;
     const timer = window.setTimeout(
       () => void run({ type: "load", poll: true }),

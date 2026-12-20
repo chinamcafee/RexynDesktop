@@ -47,6 +47,7 @@ export function parseAuthorityTicket(input: unknown): AuthorityTicket | undefine
   if (
     !policy ||
     (t.closing !== undefined && typeof t.closing !== "boolean") ||
+    (t.trigger !== undefined && typeof t.trigger !== "string") ||
     (t.closing && ["create", "attach"].includes(step)) ||
     !owned ||
     !validDirectory(t) ||
