@@ -86,6 +86,7 @@ export interface Delivery {
   egressEligible?: boolean;
   managedAuthority?: boolean;
   recoverySession?: string;
+  sourceSessionId?: string;
   authority?: {
     id?: string;
     version?: number;

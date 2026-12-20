@@ -59,6 +59,9 @@ function ScopeDialog({
   sessionId?: string;
 }) {
   const { job, providerPlan } = item;
+  // 审批弹窗可能在未选中会话时打开：用交付来源会话兜底，确保审批后仍能
+  // 切回原会话并投递继续提示。
+  const wakeSession = sessionId || item.sourceSessionId;
   const { intent: i, facts } = job;
   const c = i.compute;
   const t = useDeliveryText();
@@ -379,11 +382,14 @@ function ScopeDialog({
                   // 时 active 选择器把审批弹窗无限重新弹出；需要重试由操作员再点
                   // 面板里的「重新审核」。
                   dismiss();
-                  if (!sessionId) return;
-                  queueSessionPrompt(sessionId, approvalContinuationPrompt(job));
+                  if (!wakeSession) return;
+                  queueSessionPrompt(wakeSession, approvalContinuationPrompt(job));
                   window.dispatchEvent(
                     new CustomEvent(AUTHORITY_FOCUS, {
-                      detail: { deploymentId: job.intent.sourceDeploymentId, session: sessionId },
+                      detail: {
+                        deploymentId: job.intent.sourceDeploymentId,
+                        session: wakeSession,
+                      },
                     }),
                   );
                 });
