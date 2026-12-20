@@ -67,6 +67,8 @@ export const actions: Record<string, string> = {
   verified: "服务验证",
   leases: "访问授权",
   "leases.close": "关闭请求",
+  "tunnels.start": "启动 SSH 隧道",
+  "tunnels.stop": "停止 SSH 隧道",
   "leases.bindings": "绑定客户端",
   "bindings.invoke": "受控查询",
   "bindings.detach": "撤销绑定",

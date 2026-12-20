@@ -52,8 +52,12 @@ export async function cancelRexynShellCommand(commandId: string): Promise<{ canc
  * 与 agent 事件分开存，避免把两种时间轴混在一个文件里。
  */
 export function appendRexynShellDebug(sessionId: string, events: unknown[]): void {
-  const safeSession = String(sessionId ?? "").replace(/[^A-Za-z0-9_.-]/g, "");
-  if (!safeSession || !Array.isArray(events) || events.length === 0) return;
+  const raw = String(sessionId ?? "").trim();
+  // debugLog 只允许按真实会话 id 分目录；没有会话或调用方传入占位值时直接丢弃，
+  // 绝不生成 unscoped 之类的目录。
+  if (!raw || raw === "unscoped") return;
+  const safeSession = raw.replace(/[^A-Za-z0-9_.-]/g, "");
+  if (!safeSession || safeSession === "unscoped" || !Array.isArray(events) || events.length === 0) return;
   const dir = join(homedir(), ".RexynDesktop", "debugLog", safeSession);
   try {
     mkdirSync(dir, { recursive: true });

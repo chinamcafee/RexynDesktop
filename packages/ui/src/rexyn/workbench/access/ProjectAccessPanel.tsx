@@ -3,6 +3,7 @@ import { AccessPreview } from "./AccessPreview.js";
 import { AccessHistory } from "./AccessHistory.js";
 import { AccessControlPanel } from "./AccessControlPanel.js";
 import { AccessBindingsPanel } from "./AccessBindingsPanel.js";
+import { AccessTunnelsPanel } from "./AccessTunnelsPanel.js";
 import { Fact, type Confirm, label, time, moveAccessFocus } from "./accessPresentation.js";
 import { useRef, useState } from "react";
 import { CheckCircle2, History, Link2, Loader2, Network, Plug, RefreshCw, Server, TriangleAlert } from "lucide-react";
@@ -335,6 +336,24 @@ function AccessWorkspace({
           {failed ? <TriangleAlert size={16} /> : <CheckCircle2 size={16} />}
           {alertText}
         </div>
+      ) : null}
+      {view !== "记录" ? (
+        <AccessTunnelsPanel
+          entries={items}
+          leases={data.leases}
+          busy={busy}
+          disabled={Boolean(data.draining || data.suspended)}
+          onStart={(entryId) =>
+            execute(async () => {
+              await change("tunnels/start", { entryId, confirm: true, ttlSeconds: 900 });
+            })
+          }
+          onStop={(leaseId) =>
+            execute(async () => {
+              await change("tunnels/stop", { leaseId, confirm: true });
+            })
+          }
+        />
       ) : null}
       {view === "记录" ? (
         <AccessHistory
