@@ -343,9 +343,9 @@ function AccessWorkspace({
           leases={data.leases}
           busy={busy}
           disabled={Boolean(data.draining || data.suspended)}
-          onStart={(entryId) =>
+          onStart={(entryId, ttlSeconds) =>
             execute(async () => {
-              await change("tunnels/start", { entryId, confirm: true, ttlSeconds: 900 });
+              await change("tunnels/start", { entryId, confirm: true, ttlSeconds });
             })
           }
           onStop={(leaseId) =>

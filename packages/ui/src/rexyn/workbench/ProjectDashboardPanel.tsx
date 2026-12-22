@@ -1,44 +1,25 @@
 import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import {
-  Activity,
-  ArrowDownRight,
-  ArrowUpRight,
-  CheckCircle2,
-  CircleDollarSign,
-  CloudCog,
-  RefreshCw,
-  Server,
-  Sparkles,
-  TriangleAlert,
-} from "lucide-react";
+import { Activity, CheckCircle2, RefreshCw, Server, Sparkles, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { sshBadge, useProbeClock } from "../machineStatus.js";
 import { Notice } from "../ui.js";
 import { ProjectDependenciesPanel } from "./ProjectDependenciesPanel.js";
-import {
-  Callout,
-  ChoiceChips,
-  Eyebrow,
-  FactSheet,
-  MetricStrip,
-  ScoreRing,
-  Section,
-  StatusPill,
-  TrendChart,
-  type Tone,
-} from "./cards.js";
+import { Callout, Eyebrow, FactSheet, MetricStrip, ScoreRing, Section, StatusPill, type Tone } from "./cards.js";
 
 /**
  * 项目仪表盘。
  *
- * 一屏回答四个问题，顺序就是人关心的顺序：
+ * 一屏回答三个问题，顺序就是人关心的顺序：
  *   1. 现在健康吗？—— 健康分与信号（分数由后端从事实推导，不存过期结论）
  *   2. 我该做什么？—— 待办队列，每条都能一句话交给 Agent
- *   3. 在花多少钱？—— 月成本、趋势、按类型/环境分解
- *   4. 最近发生了什么？—— 运行卡片与环境分布
+ *   3. 最近发生了什么？—— 受管交付进度与实际资源分布
+ *
+ * 成本面板已移除：云资源的准确账单只能走计费 API（需财务只读权限），
+ * 当前部署身份无权读取；资源清单中只展示购买时可确定的精确报价（如按量
+ * 单价），对象存储等按量资源明确标注“按使用量计费”。
  *
  * 这里没有输入框：需要改什么，点一条待办或说一句话，Agent 去改计划。
  */
@@ -47,11 +28,16 @@ interface DashboardResource {
   id: string;
   environmentId: string;
   kind: string;
+  label?: string;
+  name?: string;
   provider?: string;
   region?: string;
   externalId?: string;
   state: string;
-  costCents?: number;
+  detail?: string;
+  hourlyCents?: number;
+  projectedCents?: number;
+  costBasis?: string;
 }
 
 interface DashboardMachine {
@@ -81,26 +67,17 @@ interface DashboardTodo {
   action?: string;
 }
 
-interface RunCard {
+interface DeliveryCard {
   id: string;
-  planId: string;
-  goal?: string;
-  environmentId: string;
-  environmentName?: string;
+  application: string;
   state: string;
   stateLabel: string;
-  createdAt: string;
-  durationMs: number;
+  environmentId: string;
+  environmentName?: string;
+  current?: string;
   stepsTotal: number;
   stepsDone: number;
-  failedStep?: string;
-}
-
-interface CostSlice {
-  key: string;
-  label: string;
-  cents: number;
-  count: number;
+  updatedAt: string;
 }
 
 interface Dashboard {
@@ -108,6 +85,7 @@ interface Dashboard {
   generatedAt: string;
   environments: { id: string; name: string; profile: string }[];
   resources: DashboardResource[];
+  inventory: DashboardResource[];
   shared: DashboardResource[];
   machines: DashboardMachine[];
   health: {
@@ -116,17 +94,8 @@ interface Dashboard {
     headline: string;
     signals: HealthSignal[];
   };
-  cost: {
-    currency: string;
-    monthlyCents: number;
-    deltaCents: number;
-    trend: { date: string; cents: number }[];
-    byKind: CostSlice[];
-    byEnvironment: CostSlice[];
-    unpriced: number;
-  };
   todos: DashboardTodo[];
-  runs: RunCard[];
+  deliveries: DeliveryCard[];
   counts: {
     resources: number;
     shared: number;
@@ -138,7 +107,6 @@ interface Dashboard {
     monthlyCents: number;
     todos: number;
   };
-  costDays: number;
 }
 
 const PROFILE_NAME: Record<string, string> = {
@@ -170,11 +138,14 @@ const SIGNAL_DOT: Record<string, string> = {
   neutral: "bg-foreground/25",
 };
 
-const RUN_TONE: Record<string, Tone> = {
-  succeeded: "success",
-  failed: "danger",
+const DELIVERY_TONE: Record<string, Tone> = {
+  complete: "success",
   running: "primary",
-  paused: "warning",
+  waiting: "warning",
+  blocked: "warning",
+  failed: "danger",
+  review: "warning",
+  rejected: "neutral",
   pending: "neutral",
 };
 
@@ -183,13 +154,6 @@ const SEVERITY_DOT: Record<string, string> = {
   warning: "bg-amber-500",
   info: "bg-primary/60",
 };
-
-/** 金额按“分”存储；仪表盘只展示到元，超过一千加千分位。 */
-function yuan(cents: number): string {
-  const value = cents / 100;
-  const text = Math.abs(value) >= 1000 ? Math.round(value).toLocaleString("zh-CN") : value.toFixed(value % 1 === 0 ? 0 : 2);
-  return `${value < 0 ? "-" : ""}¥${text.replace("-", "")}`;
-}
 
 function fromNow(value?: string): string {
   if (!value) return "—";
@@ -221,7 +185,6 @@ export function ProjectDashboardPanel(props: {
   const { onAsk, projectId, projectName } = props;
   const now = useProbeClock();
   const [data, setData] = useState<Dashboard | null>(null);
-  const [days, setDays] = useState<"7" | "14" | "30">("14");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
@@ -230,31 +193,26 @@ export function ProjectDashboardPanel(props: {
     setError("");
     try {
       const payload = await bridge<Dashboard>(
-        `/api/v2/projects/${encodeURIComponent(projectId)}/dashboard?days=${days}`,
+        `/api/v2/projects/${encodeURIComponent(projectId)}/dashboard`,
       );
       if (payload.project.id !== projectId) throw Error("仪表盘项目归属不符");
       setData({
         ...payload,
         resources: payload.resources ?? [],
+        inventory: payload.inventory?.length ? payload.inventory : (payload.resources ?? []),
         environments: payload.environments ?? [],
         machines: payload.machines ?? [],
         shared: payload.shared ?? [],
         todos: payload.todos ?? [],
-        runs: payload.runs ?? [],
+        deliveries: payload.deliveries ?? [],
         health: { ...payload.health, signals: payload.health.signals ?? [] },
-        cost: {
-          ...payload.cost,
-          byKind: payload.cost.byKind ?? [],
-          byEnvironment: payload.cost.byEnvironment ?? [],
-          trend: payload.cost.trend ?? [],
-        },
       });
     } catch (cause) {
       setError(errorText(cause));
     } finally {
       setBusy("");
     }
-  }, [projectId, days]);
+  }, [projectId]);
 
   useEffect(() => {
     void load();
@@ -287,12 +245,9 @@ export function ProjectDashboardPanel(props: {
     return <div className="py-12 text-center text-xs text-foreground-subtle">正在汇总本项目的健康、成本与待办…</div>;
   }
 
-  const { health, cost, todos, runs, counts } = data;
-  const costTone: Tone = cost.deltaCents > 0 ? "warning" : cost.deltaCents < 0 ? "success" : "neutral";
+  const { health, todos, deliveries, counts } = data;
   const healthTone = HEALTH_TONE[health.state] ?? "neutral";
   const readyMachines = data.machines.filter((machine) => sshBadge(machine, now).tone === "success").length;
-  const maxKind = Math.max(1, ...cost.byKind.map((slice) => slice.cents));
-  const envCost = new Map(cost.byEnvironment.map((slice) => [slice.key, slice]));
 
   const askAllTodos = (): void => {
     if (todos.length === 0) {
@@ -413,12 +368,6 @@ export function ProjectDashboardPanel(props: {
       <MetricStrip
         items={[
           {
-            label: "月运行成本",
-            value: yuan(counts.monthlyCents),
-            hint: cost.unpriced ? `${cost.unpriced} 项资源未定价` : `按 ${data.costDays} 天窗口统计`,
-            tone: cost.unpriced ? "warning" : undefined,
-          },
-          {
             label: "资源",
             value: String(counts.resources),
             hint: counts.shared ? `${counts.shared} 项从其它项目共享` : "全部为本项目拥有",
@@ -438,134 +387,71 @@ export function ProjectDashboardPanel(props: {
         ]}
       />
 
-      <Section
-        title="成本"
-        description="月运行成本与窗口内变化；未定价资源单独标注，不按零元计入趋势。"
-        actions={
-          <ChoiceChips
-            label="成本窗口"
-            value={days}
-            onSelect={(value) => setDays(value as "7" | "14" | "30")}
-            options={[
-              { id: "7", label: "7 天" },
-              { id: "14", label: "14 天" },
-              { id: "30", label: "30 天" },
-            ]}
-          />
-        }
-      >
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div className="rounded-2xl border border-border bg-background p-4">
-            <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
-              <span className="text-3xl font-semibold tracking-tight tabular-nums text-foreground">
-                {yuan(cost.monthlyCents)}
-              </span>
-              <span className="pb-1 text-[11px] text-foreground-subtle">/ 月</span>
-              <StatusPill tone={costTone}>
-                {cost.deltaCents === 0 ? (
-                  "窗口内持平"
-                ) : (
-                  <>
-                    {cost.deltaCents > 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
-                    {yuan(Math.abs(cost.deltaCents))} · 较 {data.costDays} 天前
-                  </>
-                )}
-              </StatusPill>
-              {cost.unpriced ? (
-                <span className="pb-1 text-[10px] text-foreground-subtle">{cost.unpriced} 项未定价</span>
-              ) : null}
-            </div>
-            <TrendChart
-              className="mt-3"
-              height={140}
-              tone={cost.deltaCents > 0 ? "warning" : "primary"}
-              points={cost.trend.map((point) => ({ label: point.date, value: point.cents / 100 }))}
-              formatValue={(value) => `¥${Math.round(value).toLocaleString("zh-CN")}`}
-            />
-          </div>
-          <div className="rounded-2xl border border-border bg-background p-4">
-            <div className="flex items-center gap-1.5">
-              <CircleDollarSign className="size-3.5 text-foreground-subtle" />
-              <Eyebrow>按类型</Eyebrow>
-            </div>
-            {cost.byKind.length === 0 ? (
-              <p className="mt-3 text-[11px] leading-relaxed text-foreground-subtle">
-                还没有可计价的资源。接入或采购后，这里按类型拆分。
-              </p>
-            ) : (
-              <div className="mt-2.5 space-y-2">
-                {cost.byKind.map((slice) => (
-                  <div key={slice.key}>
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="truncate text-foreground">{slice.label}</span>
-                      <span className="shrink-0 tabular-nums text-foreground-subtle">
-                        {yuan(slice.cents)} · {slice.count}
-                      </span>
-                    </div>
-                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface">
-                      <div
-                        className="h-full rounded-full bg-primary/70 transition-[width] duration-500"
-                        style={{ width: `${Math.max(4, (slice.cents / maxKind) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </Section>
-
       <div className="grid gap-4 xl:grid-cols-2">
-        <Section title="最近运行" description="一次运行对应一张计划与一次审批；失败会直接进待办。">
+        <Section title="最近交付" description="受管交付任务的实时进度；失败或等待确认会直接进入待办。">
           <div className="overflow-hidden rounded-2xl border border-border bg-background">
-            {runs.length === 0 ? (
+            {deliveries.length === 0 ? (
               <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-                <CloudCog className="size-5 text-foreground-subtle" />
-                <p className="text-xs text-foreground">还没有运行记录</p>
+                <p className="text-xs text-foreground">还没有受管交付记录</p>
                 <p className="max-w-xs text-[11px] leading-relaxed text-foreground-subtle">
-                  先评估形态并生成第一张计划；执行前会看到影响面与费用。
+                  在会话中发起部署交付后，这里会显示应用、环境、步骤进度与最近更新时间。
                 </p>
-                <Button size="sm" variant="outline" onClick={() => ask("评估当前项目该用哪种形态，给出成本与风险，再生成计划等我审批。")}>
-                  让 Agent 评估
+                <Button size="sm" variant="outline" onClick={() => ask("查看本项目最近的交付任务，并给出下一步建议。")}>
+                  让 Agent 检查
                 </Button>
               </div>
             ) : (
               <ul className="divide-y divide-border/70">
-                {runs.map((run) => {
-                  const percent = run.stepsTotal ? Math.round((run.stepsDone / run.stepsTotal) * 100) : 0;
+                {deliveries.map((delivery) => {
+                  const percent = delivery.stepsTotal
+                    ? Math.round((delivery.stepsDone / delivery.stepsTotal) * 100)
+                    : 0;
                   return (
-                    <li key={run.id} className="flex items-start gap-3 px-4 py-2.5">
-                      <StatusPill tone={RUN_TONE[run.state] ?? "neutral"} dot className="mt-0.5 shrink-0">
-                        {run.stateLabel}
+                    <li key={delivery.id} className="flex items-start gap-3 px-4 py-2.5">
+                      <StatusPill tone={DELIVERY_TONE[delivery.state] ?? "neutral"} dot className="mt-0.5 shrink-0">
+                        {delivery.stateLabel}
                       </StatusPill>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-baseline gap-1.5">
-                          <span className="truncate text-xs font-medium text-foreground">{run.goal || run.planId}</span>
-                          {run.environmentName ? (
-                            <span className="shrink-0 text-[10px] text-foreground-subtle">· {run.environmentName}</span>
+                          <span className="truncate text-xs font-medium text-foreground">
+                            {delivery.application || "应用交付"}
+                          </span>
+                          {delivery.environmentName ? (
+                            <span className="shrink-0 text-[10px] text-foreground-subtle">
+                              · {delivery.environmentName}
+                            </span>
                           ) : null}
-                          <span className="ml-auto shrink-0 text-[10px] text-foreground-subtle">{fromNow(run.createdAt)}</span>
+                          <span className="ml-auto shrink-0 text-[10px] text-foreground-subtle">
+                            {fromNow(delivery.updatedAt)}
+                          </span>
                         </div>
                         <div className="mt-1 flex items-center gap-2">
                           <div className="h-1 w-20 shrink-0 overflow-hidden rounded-full bg-surface">
                             <div
                               className={cn(
                                 "h-full rounded-full",
-                                run.state === "failed" ? "bg-destructive/70" : run.state === "succeeded" ? "bg-emerald-500/80" : "bg-primary/70",
+                                delivery.state === "failed"
+                                  ? "bg-destructive/70"
+                                  : delivery.state === "complete"
+                                    ? "bg-emerald-500/80"
+                                    : "bg-primary/70",
                               )}
                               style={{ width: `${Math.max(percent, 3)}%` }}
                             />
                           </div>
                           <span className="truncate text-[10px] text-foreground-subtle">
-                            {run.stepsDone}/{run.stepsTotal} 步
-                            {run.durationMs ? ` · ${formatDuration(run.durationMs)}` : ""}
-                            {run.failedStep ? ` · 失败于 ${run.failedStep}` : ""}
+                            {delivery.stepsDone}/{delivery.stepsTotal} 步
+                            {delivery.state !== "complete" && delivery.current ? ` · 当前 ${delivery.current}` : ""}
                           </span>
                         </div>
                       </div>
-                      <Button variant="ghost" size="xs" className="shrink-0" onClick={() => ask(`分析运行 ${run.id}，定位结果与下一步。`)}>
-                        分析
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="shrink-0"
+                        onClick={() => ask(`查看交付 ${delivery.id} 的最新状态、剩余步骤与下一步。`)}
+                      >
+                        查看
                       </Button>
                     </li>
                   );
@@ -577,9 +463,9 @@ export function ProjectDashboardPanel(props: {
 
         <Section
           title="资源分布"
-          description="按环境分组；共享进来的资源所有权仍在原项目。"
+          description="按环境列出受管交付实际创建的云资源与项目登记资源；共享资源所有权仍在原项目。"
           actions={
-            <Button variant="ghost" size="sm" onClick={() => ask("盘点本项目资源：按环境列出用途、状态与月成本，指出可回收项。")}>
+            <Button variant="ghost" size="sm" onClick={() => ask("盘点本项目资源：按环境列出资源用途、状态与计费方式，指出可回收项。")}>
               盘点
             </Button>
           }
@@ -600,31 +486,75 @@ export function ProjectDashboardPanel(props: {
                 部署需要一个落点。先建 dev，验证通过后再建 prod。
               </Callout>
             ) : (
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {data.environments.map((environment) => {
-                  const slice = envCost.get(environment.id);
-                  const owned = data.resources.filter((resource) => resource.environmentId === environment.id);
-                  const share = counts.resources ? owned.length / counts.resources : 0;
+                  const items = data.inventory.filter((resource) => resource.environmentId === environment.id);
                   return (
-                    <div key={environment.id}>
+                    <div key={environment.id} className="space-y-1.5">
                       <div className="flex items-baseline gap-2 text-[11px]">
                         <span className="text-xs font-medium text-foreground">{environment.name}</span>
-                        <Button size="sm" variant="ghost" onClick={() =>
-                          useAccessNavigation.getState().navigate?.({ projectId, environmentId: environment.id, source: "dashboard" })
-                        }>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            useAccessNavigation.getState().navigate?.({
+                              projectId,
+                              environmentId: environment.id,
+                              source: "dashboard",
+                            })
+                          }
+                        >
                           访问服务
                         </Button>
-                        <span className="text-foreground-subtle">{PROFILE_NAME[environment.profile] ?? environment.profile}</span>
+                        <span className="text-foreground-subtle">
+                          {PROFILE_NAME[environment.profile] ?? environment.profile}
+                        </span>
                         <span className="ml-auto shrink-0 tabular-nums text-foreground-subtle">
-                          {owned.length} 项 · {yuan(slice?.cents ?? 0)}/月
+                          {items.length} 项资源
                         </span>
                       </div>
-                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface">
-                        <div
-                          className="h-full rounded-full bg-primary/60"
-                          style={{ width: `${Math.max(owned.length ? 4 : 0, share * 100)}%` }}
-                        />
-                      </div>
+                      {items.length ? (
+                        <ul className="divide-y divide-border/60 rounded-lg border border-border/70">
+                          {items.map((resource) => {
+                            const costText =
+                              resource.hourlyCents && resource.hourlyCents > 0
+                                ? `${(resource.hourlyCents / 100).toFixed(2)} 元/小时${
+                                    resource.projectedCents
+                                      ? ` · 约 ¥${(resource.projectedCents / 100).toFixed(2)}/月（730h）`
+                                      : ""
+                                  }`
+                                : resource.costBasis === "usage"
+                                  ? "按使用量计费"
+                                  : "";
+                            return (
+                              <li
+                                key={resource.id}
+                                className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-[11px]"
+                              >
+                                <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10px] text-foreground-subtle">
+                                  {resource.label ?? resource.kind}
+                                </span>
+                                <span className="min-w-0 flex-1 truncate font-mono text-foreground">
+                                  {resource.name ?? resource.externalId ?? resource.id}
+                                </span>
+                                {resource.detail ? (
+                                  <span className="truncate text-foreground-subtle">{resource.detail}</span>
+                                ) : null}
+                                {resource.provider || resource.region ? (
+                                  <span className="shrink-0 text-foreground-subtle">
+                                    {[resource.provider, resource.region].filter(Boolean).join(" · ")}
+                                  </span>
+                                ) : null}
+                                {costText ? (
+                                  <span className="shrink-0 tabular-nums text-foreground">{costText}</span>
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : (
+                        <p className="text-[11px] text-foreground-subtle">该环境尚未登记资源。</p>
+                      )}
                     </div>
                   );
                 })}

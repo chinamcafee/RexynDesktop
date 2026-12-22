@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Copy, ExternalLink, Network, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
@@ -5,7 +6,14 @@ import type { Candidate, Lease } from "@/rexyn/access/rexynAccessStore.js";
 import { time } from "./accessPresentation.js";
 
 const TUNNEL_PROTOCOLS = new Set(["web", "http", "registry", "headlamp", "grafana"]);
-const TUNNEL_TTL_SECONDS = 900;
+const DEFAULT_TUNNEL_TTL_SECONDS = 900;
+const TUNNEL_TTL_OPTIONS = [
+  { seconds: 900, label: "15 分钟" },
+  { seconds: 1800, label: "30 分钟" },
+  { seconds: 3600, label: "1 小时" },
+  { seconds: 7200, label: "2 小时" },
+  { seconds: 10800, label: "3 小时" },
+];
 
 /**
  * Workbench SSH local-access quick tunnel: any delivered web service with an
@@ -25,10 +33,11 @@ export function AccessTunnelsPanel({
   leases: Lease[];
   busy: boolean;
   disabled: boolean;
-  onStart: (entryId: string) => void;
+  onStart: (entryId: string, ttlSeconds: number) => void;
   onStop: (leaseId: string) => void;
 }) {
   const platform = usePlatform();
+  const [ttlSeconds, setTTLSeconds] = useState(DEFAULT_TUNNEL_TTL_SECONDS);
   const tunnelable = entries.filter(
     (entry) =>
       entry.status !== "retired" && entry.route === "ssh" && TUNNEL_PROTOCOLS.has(entry.protocol),
@@ -44,9 +53,24 @@ export function AccessTunnelsPanel({
           <Network size={15} />
           SSH 本地隧道
         </div>
-        <span className="text-ui-caption text-foreground-subtle">
-          临时本地端口 · 最多 {Math.round(TUNNEL_TTL_SECONDS / 60)} 分钟 · 可随时停止
-        </span>
+        <div className="flex flex-wrap items-center gap-2 text-ui-caption text-foreground-subtle">
+          <span>临时本地端口 · 可随时停止</span>
+          <label className="flex items-center gap-1">
+            最长开启
+            <select
+              aria-label="SSH 隧道最大时长"
+              className="rounded-md border border-border bg-background px-1.5 py-1 text-ui-caption"
+              value={ttlSeconds}
+              onChange={(event) => setTTLSeconds(Number(event.target.value))}
+            >
+              {TUNNEL_TTL_OPTIONS.map((option) => (
+                <option key={option.seconds} value={option.seconds}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
       {tunnelable.map((entry) => {
         const lease = leases.find(
@@ -118,7 +142,7 @@ export function AccessTunnelsPanel({
                 <Button
                   size="sm"
                   disabled={busy || disabled}
-                  onClick={() => onStart(entry.id)}
+                  onClick={() => onStart(entry.id, ttlSeconds)}
                 >
                   <Play size={12} />
                   启动 SSH 隧道
