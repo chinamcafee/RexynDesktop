@@ -7,6 +7,7 @@ import {
   isZCodeGoalContinuationReminderText,
   isZCodeModelOnlySyntheticUserMessage,
   resolveWorkspaceKey,
+  textFromZCodeMessageParts,
   ZCODE_AGENT_PROVIDER_NOT_READY_CODE,
   type ZCodeTaskGoal,
   type ZCodeTaskMode,
@@ -44,6 +45,13 @@ import type {
 } from "./zcodeAgent.js";
 import { ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE } from "./zcodeAgent.js";
 import { formatTaskMetaModelSelectionFromSnapshot } from "./zcodeConfigOptions.js";
+import {
+  buildTaskTitleMessages,
+  fallbackTaskTitle,
+  parseGeneratedTaskTitle,
+  prepareTaskPromptForTitle,
+  TASK_TITLE_QUERY_SOURCE,
+} from "./taskTitleExtraction.js";
 
 import { createTaskFacts, type TaskFactMutation } from "#src/task-facts/index.js";
 import {
@@ -664,6 +672,82 @@ export function createZCodeTaskIndexSyncer(
   }
 
   /** 标题变化 → sqlite title patch；行缺失回源完整 snapshot（对齐旧 first_input 语义）。 */
+  // 首条消息发送后的任务标题提取（见 taskTitleExtraction.ts）。每个会话最多两次尝试；
+  // 结果经 renameSession 写回（与手动重命名同链路），之后 titleSource=custom 不会再触发。
+  const titleExtractionAttempts = new Map<string, number>();
+  const TITLE_EXTRACTION_DELAY_MS = 900;
+  const MAX_TITLE_EXTRACTION_ATTEMPTS = 2;
+
+  function maybeExtractTaskTitle(target: ZCodeAgentSessionTarget, summary: SessionSummary): void {
+    if (disposed || summary.parentSessionId) return;
+    const source = summary.titleSource;
+    // 用户已手动重命名或内核已生成标题时不覆盖。
+    if (source === "custom" || source === "generated") return;
+    if (!summary.title.trim()) return;
+    const key = `${resolveWorkspaceKey(target)}\u0000${summary.sessionId}`;
+    const attempts = titleExtractionAttempts.get(key) ?? 0;
+    if (attempts >= MAX_TITLE_EXTRACTION_ATTEMPTS) return;
+    titleExtractionAttempts.set(key, attempts + 1);
+    void extractTaskTitle(target).catch((error: unknown) => {
+      logger.warn(undefined, `任务标题提取失败 taskId=${target.sessionId}`, error);
+    });
+  }
+
+  async function extractTaskTitle(target: ZCodeAgentSessionTarget): Promise<void> {
+    // 让首条主请求先进入执行，标题提取错峰一个短暂延迟，避免争抢模型连接。
+    await new Promise((resolve) => setTimeout(resolve, TITLE_EXTRACTION_DELAY_MS));
+    if (disposed) return;
+    const snapshot = await agentService.readSession({
+      ...target,
+      runtimePolicy: "existing-only",
+      contentProfile: "index",
+    });
+    const info = snapshot.session;
+    if (info.titleSource === "custom" || info.titleSource === "generated" || info.parentSessionId) {
+      return;
+    }
+    const firstUser = getZCodeUserVisibleMessages(snapshot.messages ?? []).find(
+      (message) => message.info.role === "user",
+    );
+    const raw = firstUser ? textFromZCodeMessageParts(firstUser.parts) : "";
+    // 不用 info.title 兜底：first_input 标题是首条 prompt 的 60 字截断，正好停在规则块里。
+    const body = prepareTaskPromptForTitle(raw);
+    if (!body) return;
+    // 标题请求跟随会话当前模型，但不继承高推理档位（reasoningLevel=max 会让标题请求
+    // 又慢又贵）；恢复的历史会话可能未绑定模型，直接跳过。
+    const current = snapshot.settings?.model?.current ?? info.model;
+    if (!current) return;
+    const selection = { providerId: current.providerId, modelId: current.modelId };
+    const generated = await agentService.generateWorkspaceText({
+      workspacePath: target.workspacePath,
+      ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+      ...(target.remoteSessionId ? { remoteSessionId: target.remoteSessionId } : {}),
+      selection,
+      messages: buildTaskTitleMessages(body),
+      querySource: TASK_TITLE_QUERY_SOURCE,
+      maxOutputTokens: 256,
+      signal: AbortSignal.timeout(30_000),
+    });
+    const title = parseGeneratedTaskTitle(generated.text ?? "") ?? fallbackTaskTitle(body);
+    if (!title) return;
+    // 延迟/模型调用期间用户可能已手动重命名，写回前再确认一次仍是自动标题。
+    const latest = await agentService.readSession({
+      ...target,
+      runtimePolicy: "existing-only",
+      contentProfile: "index",
+    });
+    if (latest.session.titleSource === "custom" || latest.session.parentSessionId) return;
+    await taskFacts.mutate(
+      {
+        workspacePath: target.workspacePath,
+        ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+        taskId: target.sessionId,
+      },
+      { type: "rename", title },
+    );
+    logger.debug(undefined, `任务标题已提取 taskId=${target.sessionId} title=${title}`);
+  }
+
   function applyTitleChange(target: ZCodeAgentSessionTarget, summary: SessionSummary): void {
     void mirrorSummary(target, summary)
       .then((meta) => {
@@ -714,6 +798,8 @@ export function createZCodeTaskIndexSyncer(
       return;
     }
     if (becameVisibleTask) {
+      // 首条消息落盘后摘要首次出现：此时是最早能看到 first_input 标题的实时时机。
+      maybeExtractTaskTitle(target, next);
       // 摘要已足以创建真实行；等待完整正文回源会再次依赖 TurnStarted，且误发 status
       // 无法表达行集合新增。先提交同一 facts 镜像，再广播既有 task_created。
       void mirrorSummary(target, next)
@@ -725,6 +811,7 @@ export function createZCodeTaskIndexSyncer(
     }
     const title = next.title.trim();
     if (title && (previous === undefined || previous.title !== next.title)) {
+      maybeExtractTaskTitle(target, next);
       applyTitleChange(target, next);
     } else {
       void mirrorSummary(target, next).catch((error) =>
