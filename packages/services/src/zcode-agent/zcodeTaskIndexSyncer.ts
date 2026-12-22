@@ -347,6 +347,57 @@ export function buildTaskTitleMessages(promptBody: string): TaskTitleMessage[] {
   ];
 }
 
+export interface TaskTitleSelectionSource {
+  providerId: string;
+  modelId: string;
+  options?: { reasoningLevel?: string };
+}
+
+export interface TaskTitleSettingsLike {
+  model?: {
+    available?: Array<{
+      ref: TaskTitleSelectionSource;
+      reasoning?: { levels?: Array<{ value: string }>; defaultLevel?: string };
+    }>;
+  };
+  thoughtLevel?: {
+    enabled?: boolean;
+    current?: string;
+    defaultLevel?: string;
+    available?: Array<{ value: string }>;
+  };
+}
+
+/**
+ * 标题生成请求的模型选择。部分模型（如 deepseek-flash）强制要求 reasoningLevel，
+ * 缺档位会被 CLI 直接拒绝；同时标题只需要浅层总结，因此优先取该模型支持的最低保真档位，
+ * 不继承会话的高推理档位。模型没有档位定义时退回会话当前档位，再没有就保持无 options。
+ */
+export function resolveTaskTitleSelection(
+  current: TaskTitleSelectionSource,
+  settings?: TaskTitleSettingsLike,
+): TaskTitleSelectionSource {
+  const option = settings?.model?.available?.find(
+    (candidate) =>
+      candidate.ref.providerId === current.providerId && candidate.ref.modelId === current.modelId,
+  );
+  const levels = option?.reasoning?.levels ?? [];
+  const reasoningLevel =
+    levels[0]?.value ??
+    option?.reasoning?.defaultLevel ??
+    current.options?.reasoningLevel ??
+    (settings?.thoughtLevel?.enabled
+      ? (settings.thoughtLevel.current ??
+        settings.thoughtLevel.defaultLevel ??
+        settings.thoughtLevel.available?.[0]?.value)
+      : undefined);
+  return {
+    providerId: current.providerId,
+    modelId: current.modelId,
+    ...(reasoningLevel ? { options: { reasoningLevel } } : {}),
+  };
+}
+
 /**
  * 清洗模型输出的标题：兼容纯文本、{"title":"..."} JSON、markdown fence、
  * reasoning 段落与常见前缀/引号；无法得到非空标题时返回 null。
@@ -872,7 +923,7 @@ export function createZCodeTaskIndexSyncer(
     // 又慢又贵）；恢复的历史会话可能未绑定模型，直接跳过。
     const current = snapshot.settings?.model?.current ?? info.model;
     if (!current) return;
-    const selection = { providerId: current.providerId, modelId: current.modelId };
+    const selection = resolveTaskTitleSelection(current, snapshot.settings);
     const generated = await agentService.generateWorkspaceText({
       workspacePath: target.workspacePath,
       ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),

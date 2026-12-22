@@ -51,6 +51,7 @@ import {
   fallbackTaskTitle,
   parseGeneratedTaskTitle,
   prepareTaskPromptForTitle,
+  resolveTaskTitleSelection,
   TASK_TITLE_QUERY_SOURCE,
 } from "./zcodeTaskIndexSyncer.js";
 import {
@@ -8136,17 +8137,29 @@ export function createZCodeAgentService(
       logger.info(undefined, `任务标题提取跳过 taskId=${target.sessionId} reason=no_model`);
       return;
     }
-    const generated = await service.generateWorkspaceText({
-      workspacePath: target.workspacePath,
-      ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
-      ...(target.remoteSessionId ? { remoteSessionId: target.remoteSessionId } : {}),
-      selection: { providerId: current.providerId, modelId: current.modelId },
-      messages: buildTaskTitleMessages(body),
-      querySource: TASK_TITLE_QUERY_SOURCE,
-      maxOutputTokens: 256,
-      signal: AbortSignal.timeout(30_000),
-    });
-    const title = parseGeneratedTaskTitle(generated.text ?? "") ?? fallbackTaskTitle(body);
+    let generatedText = "";
+    try {
+      const generated = await service.generateWorkspaceText({
+        workspacePath: target.workspacePath,
+        ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+        ...(target.remoteSessionId ? { remoteSessionId: target.remoteSessionId } : {}),
+        selection: resolveTaskTitleSelection(current, snapshot.settings),
+        messages: buildTaskTitleMessages(body),
+        querySource: TASK_TITLE_QUERY_SOURCE,
+        maxOutputTokens: 256,
+        signal: AbortSignal.timeout(30_000),
+      });
+      generatedText = generated.text ?? "";
+    } catch (error) {
+      // 模型调用失败（缺档位/网络/超时）不能让标题继续停留在【对话约定】截断串，
+      // 退回本地兜底标题（首句限长），保证首条消息后一定有可读任务名。
+      logger.warn(
+        undefined,
+        `任务标题模型生成失败，改用兜底标题 taskId=${target.sessionId}`,
+        error,
+      );
+    }
+    const title = parseGeneratedTaskTitle(generatedText) ?? fallbackTaskTitle(body);
     if (!title) {
       logger.info(undefined, `任务标题提取跳过 taskId=${target.sessionId} reason=empty_title`);
       return;

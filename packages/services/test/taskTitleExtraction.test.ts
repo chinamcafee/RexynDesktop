@@ -4,6 +4,7 @@ import {
   fallbackTaskTitle,
   parseGeneratedTaskTitle,
   prepareTaskPromptForTitle,
+  resolveTaskTitleSelection,
 } from "../src/zcode-agent/zcodeTaskIndexSyncer.js";
 
 describe("prepareTaskPromptForTitle", () => {
@@ -77,5 +78,48 @@ describe("buildTaskTitleMessages / fallbackTaskTitle", () => {
     );
     expect(fallbackTaskTitle("\n\n- 检查日志并修复超时问题。")).toBe("检查日志并修复超时问题");
     expect(fallbackTaskTitle("")).toBeNull();
+  });
+});
+
+describe("resolveTaskTitleSelection", () => {
+  it("必需档位的模型补上该模型支持的最低档位，不继承会话高档位", () => {
+    const selection = resolveTaskTitleSelection(
+      {
+        providerId: "deepseek",
+        modelId: "deepseek-flash",
+        options: { reasoningLevel: "max" },
+      },
+      {
+        model: {
+          available: [
+            {
+              ref: { providerId: "deepseek", modelId: "deepseek-flash" },
+              reasoning: {
+                levels: [{ value: "low" }, { value: "medium" }, { value: "high" }],
+                defaultLevel: "high",
+              },
+            },
+          ],
+        },
+      },
+    );
+    expect(selection).toEqual({
+      providerId: "deepseek",
+      modelId: "deepseek-flash",
+      options: { reasoningLevel: "low" },
+    });
+  });
+
+  it("模型无档位配置时使用会话当前档位，再没有就不带 options", () => {
+    expect(
+      resolveTaskTitleSelection(
+        { providerId: "p", modelId: "m" },
+        { thoughtLevel: { enabled: true, current: "medium", available: [] } },
+      ),
+    ).toEqual({ providerId: "p", modelId: "m", options: { reasoningLevel: "medium" } });
+    expect(resolveTaskTitleSelection({ providerId: "p", modelId: "m" })).toEqual({
+      providerId: "p",
+      modelId: "m",
+    });
   });
 });
