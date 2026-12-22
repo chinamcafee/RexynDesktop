@@ -29,6 +29,7 @@ import {
 } from "@zcode/shared/conversation-telemetry";
 import { resolveWorkspaceTelemetryDetail, type RendererTelemetryEventPayload } from "@zcode/shared";
 import { isAuxiliarySessionKind } from "@zcode/shared";
+import { getZCodeUserVisibleMessages, textFromZCodeMessageParts } from "@zcode/shared";
 import { createAppControlReverseRpc } from "#src/app-control/index.js";
 import type { AppControlService } from "#src/app-control/contract.js";
 import { SessionControlError } from "@zcode/session-control/contracts";
@@ -44,6 +45,14 @@ import {
   supportsHighspeedCardOwner,
 } from "./independentPlanSupport.js";
 import { supportsResidentRowsRange } from "./resident-rows-range/contract.js";
+import { createHostCommandEnvelope } from "./zcodeV4HostCommand.js";
+import {
+  buildTaskTitleMessages,
+  fallbackTaskTitle,
+  parseGeneratedTaskTitle,
+  prepareTaskPromptForTitle,
+  TASK_TITLE_QUERY_SOURCE,
+} from "./zcodeTaskIndexSyncer.js";
 import {
   offPeakControlParamsSchema,
   offPeakControlResultSchema,
@@ -7263,6 +7272,8 @@ export function createZCodeAgentService(
       const ack: CommandAck = await measure("host.cli_ack", () =>
         client.request(V4_METHODS.command, envelope, commandAckSchema),
       );
+      // 首条用户消息受理后异步提取精简任务标题（不阻塞 ACK、失败不影响会话流程）。
+      maybeExtractTaskTitleAfterCommand(params, envelope, ack);
       if (
         envelope.type === "forkAssistant" &&
         envelope.sessionId &&
@@ -8029,6 +8040,134 @@ export function createZCodeAgentService(
       disposeLocalState();
     },
   };
+
+  // ── 首条消息发送后的任务标题提取 ───────────────────────────────────────────
+  // 见 zcodeTaskIndexSyncer.ts 顶部说明：内核原生标题 sidecar 只取首条 prompt 前 1200 字，
+  // Rexyn 会话开头数千字的【对话约定】规则块会把真实任务挤掉。这里在 v4 首条命令受理后
+  // 单独读取首条用户消息、剥离规则块，用会话当前模型生成短标题并以 renameSession 写回。
+  // 从发送命令直接触发（而非仅依赖 sessions-index 订阅），草稿工作区的新会话也能覆盖。
+  const titleExtractionScheduled = new Set<string>();
+  const TITLE_EXTRACTION_DELAY_MS = 900;
+
+  function maybeExtractTaskTitleAfterCommand(
+    params: ZCodeAgentConversationCommandParams,
+    envelope: { type: string; sessionId?: string | null; payload?: unknown },
+    ack: CommandAck,
+  ): void {
+    if (ack.status !== "accepted" && ack.status !== "duplicate") return;
+    let sessionId: string | undefined;
+    let sentText: string | undefined;
+    if (envelope.type === "sendText" && envelope.sessionId) {
+      const payload = (envelope.payload ?? {}) as { text?: unknown };
+      sessionId = envelope.sessionId;
+      sentText = typeof payload.text === "string" ? payload.text : undefined;
+    } else if (envelope.type === "createSession") {
+      const payload = (envelope.payload ?? {}) as {
+        sessionId?: string;
+        firstInput?: { text?: unknown };
+      };
+      const result = ack.result as { type?: string; sessionId?: string } | undefined;
+      sessionId = result?.type === "createSession" ? result.sessionId : (payload.sessionId ?? undefined);
+      sentText =
+        typeof payload.firstInput?.text === "string" ? payload.firstInput.text : undefined;
+    }
+    if (!sessionId || !sentText || !sentText.trim()) return;
+    const key = `${resolveWorkspaceKey(params)}\u0000${sessionId}`;
+    if (titleExtractionScheduled.has(key)) return;
+    titleExtractionScheduled.add(key);
+    const target = {
+      workspacePath: params.workspacePath,
+      ...(params.workspaceIdentity ? { workspaceIdentity: params.workspaceIdentity } : {}),
+      ...(params.remoteSessionId ? { remoteSessionId: params.remoteSessionId } : {}),
+      sessionId,
+    };
+    logger.info(undefined, `任务标题提取已调度 taskId=${sessionId}`);
+    void extractTaskTitleAfterFirstSend(target, sentText).catch((error: unknown) => {
+      logger.warn(undefined, `任务标题提取失败 taskId=${sessionId}`, error);
+    });
+  }
+
+  async function extractTaskTitleAfterFirstSend(
+    target: {
+      workspacePath: string;
+      workspaceIdentity?: string;
+      remoteSessionId?: string;
+      sessionId: string;
+    },
+    sentText: string,
+  ): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, TITLE_EXTRACTION_DELAY_MS));
+    const read = {
+      workspacePath: target.workspacePath,
+      ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+      ...(target.remoteSessionId ? { remoteSessionId: target.remoteSessionId } : {}),
+      sessionId: target.sessionId,
+      runtimePolicy: "existing-only" as const,
+      contentProfile: "index" as const,
+    };
+    const snapshot = await service.readSession(read);
+    const info = snapshot.session;
+    if (info.titleSource === "custom" || info.titleSource === "generated" || info.parentSessionId) {
+      logger.info(undefined, `任务标题提取跳过 taskId=${target.sessionId} reason=title_set`);
+      return;
+    }
+    const firstUser = getZCodeUserVisibleMessages(snapshot.messages ?? []).find(
+      (message) => message.info.role === "user",
+    );
+    const firstRaw = firstUser ? textFromZCodeMessageParts(firstUser.parts) : "";
+    const normalize = (value: string) => value.replace(/\r\n/g, "\n").trim();
+    const sentNorm = normalize(sentText);
+    // 仅当这次发送的是会话首条用户消息，或旧标题仍被【对话约定】规则块污染时提取；
+    // 其它后续消息不改写已定型的标题。
+    const isFirstMessage =
+      normalize(firstRaw) === sentNorm || normalize(firstRaw).startsWith(sentNorm.slice(0, 200));
+    const ruleContaminated = firstRaw.trimStart().startsWith("【对话约定】");
+    if (!firstRaw || (!isFirstMessage && !ruleContaminated)) {
+      logger.info(
+        undefined,
+        `任务标题提取跳过 taskId=${target.sessionId} reason=not_first_message`,
+      );
+      return;
+    }
+    const body = prepareTaskPromptForTitle(firstRaw);
+    if (!body) return;
+    const current = snapshot.settings?.model?.current ?? info.model;
+    if (!current) {
+      logger.info(undefined, `任务标题提取跳过 taskId=${target.sessionId} reason=no_model`);
+      return;
+    }
+    const generated = await service.generateWorkspaceText({
+      workspacePath: target.workspacePath,
+      ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+      ...(target.remoteSessionId ? { remoteSessionId: target.remoteSessionId } : {}),
+      selection: { providerId: current.providerId, modelId: current.modelId },
+      messages: buildTaskTitleMessages(body),
+      querySource: TASK_TITLE_QUERY_SOURCE,
+      maxOutputTokens: 256,
+      signal: AbortSignal.timeout(30_000),
+    });
+    const title = parseGeneratedTaskTitle(generated.text ?? "") ?? fallbackTaskTitle(body);
+    if (!title) {
+      logger.info(undefined, `任务标题提取跳过 taskId=${target.sessionId} reason=empty_title`);
+      return;
+    }
+    const latest = await service.readSession(read);
+    if (latest.session.titleSource === "custom" || latest.session.parentSessionId) {
+      logger.info(undefined, `任务标题提取放弃 taskId=${target.sessionId} reason=renamed`);
+      return;
+    }
+    await service.sendConversationCommandV4({
+      workspacePath: target.workspacePath,
+      ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+      ...(target.remoteSessionId ? { remoteSessionId: target.remoteSessionId } : {}),
+      envelope: createHostCommandEnvelope({
+        type: "renameSession",
+        sessionId: target.sessionId,
+        payload: { title },
+      }),
+    });
+    logger.info(undefined, `任务标题已提取 taskId=${target.sessionId} title=${title}`);
+  }
 
   // 删除 worktree 期间拒绝其中会话的新命令与冷订阅，避免在正被删除的目录里启动 turn 或恢复会话（§8.3）。
   const runSessionOperation = options?.runSessionOperation;
