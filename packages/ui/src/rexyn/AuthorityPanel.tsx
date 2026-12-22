@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useRef } from "react";
-import { ShieldCheck, Loader2, ShieldAlert } from "lucide-react";
+import { ShieldCheck, Loader2, ShieldAlert, ShieldMinus } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Checkbox } from "@/components/ui/checkbox.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -596,5 +596,65 @@ function Panel({ origin, trigger, onGate, onOpen, canPrepare = true }: Props) {
         </>
       ) : null}
     </section>
+  );
+}
+
+export interface BasePermissionStatus {
+  key: string;
+  title: string;
+  description?: string;
+  satisfied: boolean;
+  policy_presets?: string[];
+  missing_presets?: string[];
+  actions?: string[];
+  missing_actions?: string[];
+}
+
+export function BasePermissionSummary({ basePermissions }: { basePermissions?: BasePermissionStatus[] }) {
+  if (!basePermissions?.length) return null;
+  return (
+    <div className="rounded-lg border border-border/70 bg-background px-2.5 py-2">
+      <div className="text-[11px] font-medium text-foreground">基础默认权限（接管时即赋予）</div>
+      <ul className="mt-1.5 grid gap-1">
+        {basePermissions.map((base) => (
+          <li key={base.key} className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className={base.satisfied ? "inline-flex items-center rounded border border-emerald-500/40 bg-emerald-500/10 px-1 py-px text-[10px] text-emerald-600 dark:text-emerald-400" : "inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 py-px text-[10px] text-amber-700 dark:text-amber-400"}>
+              {base.satisfied ? "已具备" : "缺失"}
+            </span>
+            <span className="text-foreground">{base.title}</span>
+            {!base.satisfied ? (
+              <span className="text-foreground-subtle">
+                缺 {[...(base.missing_presets ?? []), ...(base.missing_actions ?? [])].join("、")}
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function PrunePermissionButton({ vendorId, identityId, onPrompt, onError }: {
+  vendorId: string;
+  identityId: string;
+  onPrompt: (prompt: string, vendorId: string) => void;
+  onError: (message: string) => void;
+}) {
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="h-7 cursor-pointer gap-1"
+      onClick={() => {
+        void bridge<{ prompt: string }>(
+          `/api/cloud/vendors/${vendorId}/identities/${encodeURIComponent(identityId)}/prune-prompt`,
+        )
+          .then((payload) => onPrompt(payload.prompt, vendorId))
+          .catch((cause) => onError(errorText(cause)));
+      }}
+    >
+      <ShieldMinus className="size-3" />
+      精简权限
+    </Button>
   );
 }

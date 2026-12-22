@@ -46,13 +46,9 @@ import {
 } from "@/components/ui/dialog.js";
 import { Input } from "@/components/ui/input.js";
 import { cn } from "@/components/lib/utils.js";
-import { ConsoleIdentityCheck } from "./AuthorityPanel.js";
+import { BasePermissionSummary, ConsoleIdentityCheck, PrunePermissionButton, type BasePermissionStatus } from "./AuthorityPanel.js";
 import { bridge, errorText } from "./bridge.js";
-import {
-  ENVIRONMENT_ORDER,
-  environmentLabel,
-  environmentTone,
-} from "./identityLabels.js";
+import { ENVIRONMENT_ORDER, environmentLabel, environmentTone } from "./identityLabels.js";
 
 interface CapabilityRow {
   capability: string;
@@ -70,6 +66,7 @@ interface IdentityBinding {
 }
 
 interface IdentityEntry {
+  base_permissions?: BasePermissionStatus[];
   identity: {
     id: string;
     name: string;
@@ -567,7 +564,7 @@ export function RexynIdentitiesPanel(props: {
                                 接管
                               </Button>
                             )}
-                            {hasKey && gaps.length > 0 ? (
+                            {hasKey && (gaps.length > 0 || (item.base_permissions ?? []).some((base) => !base.satisfied)) ? (
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -589,6 +586,7 @@ export function RexynIdentitiesPanel(props: {
                                 增权
                               </Button>
                             ) : null}
+                            {hasKey ? <PrunePermissionButton vendorId={group.vendor.id} identityId={item.identity.id} onPrompt={props.onAskGrant} onError={setError} /> : null}
                             {binding ? (
                               <Button
                                 size="sm"
@@ -671,6 +669,7 @@ export function RexynIdentitiesPanel(props: {
                                   </span>
                                 ) : null}
                               </div>
+                              <BasePermissionSummary basePermissions={item.base_permissions} />
                               {item.identity.state === "ACTIVE" ? (
                                 <ConsoleIdentityCheck key={binding?.project_id ?? "free"} vendor={group.vendor.id} identityId={item.identity.id} />
                               ) : null}

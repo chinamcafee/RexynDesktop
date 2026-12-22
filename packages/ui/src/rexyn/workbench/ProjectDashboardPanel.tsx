@@ -1,13 +1,34 @@
 import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Activity, CheckCircle2, RefreshCw, Server, Sparkles, TriangleAlert } from "lucide-react";
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowUpRight,
+  CheckCircle2,
+  CircleDollarSign,
+  RefreshCw,
+  Server,
+  Sparkles,
+  TriangleAlert,
+} from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText, formatTime } from "../bridge.js";
 import { sshBadge, useProbeClock } from "../machineStatus.js";
 import { Notice } from "../ui.js";
 import { ProjectDependenciesPanel } from "./ProjectDependenciesPanel.js";
-import { Callout, Eyebrow, FactSheet, MetricStrip, ScoreRing, Section, StatusPill, type Tone } from "./cards.js";
+import {
+  Callout,
+  ChoiceChips,
+  Eyebrow,
+  FactSheet,
+  MetricStrip,
+  ScoreRing,
+  Section,
+  StatusPill,
+  TrendChart,
+  type Tone,
+} from "./cards.js";
 
 /**
  * 项目仪表盘。
@@ -23,6 +44,26 @@ import { Callout, Eyebrow, FactSheet, MetricStrip, ScoreRing, Section, StatusPil
  *
  * 这里没有输入框：需要改什么，点一条待办或说一句话，Agent 去改计划。
  */
+
+interface CostSlice {
+  key: string;
+  label: string;
+  cents: number;
+  count: number;
+}
+
+interface DashboardCost {
+  available: boolean;
+  reason?: string;
+  month?: string;
+  currency: string;
+  monthlyCents: number;
+  deltaCents: number;
+  trend: { date: string; cents: number }[];
+  byKind: CostSlice[];
+  byEnvironment: CostSlice[];
+  unpriced: number;
+}
 
 interface DashboardResource {
   id: string;
@@ -96,6 +137,7 @@ interface Dashboard {
   };
   todos: DashboardTodo[];
   deliveries: DeliveryCard[];
+  cost: DashboardCost;
   counts: {
     resources: number;
     shared: number;
@@ -155,6 +197,13 @@ const SEVERITY_DOT: Record<string, string> = {
   info: "bg-primary/60",
 };
 
+/** 金额按“分”存储；仪表盘只展示到元，超过一千加千分位。 */
+function yuan(cents: number): string {
+  const value = cents / 100;
+  const text = Math.abs(value) >= 1000 ? Math.round(value).toLocaleString("zh-CN") : value.toFixed(value % 1 === 0 ? 0 : 2);
+  return `${value < 0 ? "-" : ""}¥${text.replace("-", "")}`;
+}
+
 function fromNow(value?: string): string {
   if (!value) return "—";
   const at = new Date(value).getTime();
@@ -185,6 +234,7 @@ export function ProjectDashboardPanel(props: {
   const { onAsk, projectId, projectName } = props;
   const now = useProbeClock();
   const [data, setData] = useState<Dashboard | null>(null);
+  const [days, setDays] = useState<"7" | "14" | "30">("14");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
@@ -193,7 +243,7 @@ export function ProjectDashboardPanel(props: {
     setError("");
     try {
       const payload = await bridge<Dashboard>(
-        `/api/v2/projects/${encodeURIComponent(projectId)}/dashboard`,
+        `/api/v2/projects/${encodeURIComponent(projectId)}/dashboard?days=${days}`,
       );
       if (payload.project.id !== projectId) throw Error("仪表盘项目归属不符");
       setData({
@@ -205,6 +255,12 @@ export function ProjectDashboardPanel(props: {
         shared: payload.shared ?? [],
         todos: payload.todos ?? [],
         deliveries: payload.deliveries ?? [],
+        cost: {
+          ...(payload.cost ?? { currency: "CNY", available: false, monthlyCents: 0, deltaCents: 0, unpriced: 0 }),
+          trend: payload.cost?.trend ?? [],
+          byKind: payload.cost?.byKind ?? [],
+          byEnvironment: payload.cost?.byEnvironment ?? [],
+        },
         health: { ...payload.health, signals: payload.health.signals ?? [] },
       });
     } catch (cause) {
@@ -212,7 +268,7 @@ export function ProjectDashboardPanel(props: {
     } finally {
       setBusy("");
     }
-  }, [projectId]);
+  }, [projectId, days]);
 
   useEffect(() => {
     void load();
@@ -245,9 +301,13 @@ export function ProjectDashboardPanel(props: {
     return <div className="py-12 text-center text-xs text-foreground-subtle">正在汇总本项目的健康、成本与待办…</div>;
   }
 
-  const { health, todos, deliveries, counts } = data;
+  const { health, todos, deliveries, counts, cost } = data;
+  const costAvailable = Boolean(cost.available);
+  const costTone: Tone = cost.deltaCents > 0 ? "warning" : cost.deltaCents < 0 ? "success" : "neutral";
   const healthTone = HEALTH_TONE[health.state] ?? "neutral";
   const readyMachines = data.machines.filter((machine) => sshBadge(machine, now).tone === "success").length;
+  const maxKind = Math.max(1, ...cost.byKind.map((slice) => slice.cents));
+  const envCost = new Map(cost.byEnvironment.map((slice) => [slice.key, slice]));
 
   const askAllTodos = (): void => {
     if (todos.length === 0) {
@@ -367,6 +427,16 @@ export function ProjectDashboardPanel(props: {
 
       <MetricStrip
         items={[
+          ...(costAvailable
+            ? [
+                {
+                  label: "月运行成本",
+                  value: yuan(cost.monthlyCents),
+                  hint: `${cost.month ?? "本月"} 账单实际出账（按小时延迟）`,
+                  tone: cost.monthlyCents > 0 ? ("success" as Tone) : undefined,
+                },
+              ]
+            : []),
           {
             label: "资源",
             value: String(counts.resources),
@@ -386,6 +456,92 @@ export function ProjectDashboardPanel(props: {
           },
         ]}
       />
+
+      {costAvailable ? (
+        <Section
+          title="成本"
+          description="账单 API 实际出账（按本项目资源匹配）；每日趋势来自账单明细，当日出账可能延迟。"
+          actions={
+            <ChoiceChips
+              label="成本窗口"
+              value={days}
+              onSelect={(value) => setDays(value as "7" | "14" | "30")}
+              options={[
+                { id: "7", label: "7 天" },
+                { id: "14", label: "14 天" },
+                { id: "30", label: "30 天" },
+              ]}
+            />
+          }
+        >
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
+            <div className="rounded-2xl border border-border bg-background p-4">
+              <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
+                <span className="text-3xl font-semibold tracking-tight tabular-nums text-foreground">
+                  {yuan(cost.monthlyCents)}
+                </span>
+                <span className="pb-1 text-[11px] text-foreground-subtle">/ 月</span>
+                <StatusPill tone={costTone}>
+                  {cost.deltaCents === 0 ? (
+                    "较昨日持平"
+                  ) : (
+                    <>
+                      {cost.deltaCents > 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
+                      {yuan(Math.abs(cost.deltaCents))} · 较昨日
+                    </>
+                  )}
+                </StatusPill>
+                {cost.month ? (
+                  <span className="pb-1 text-[10px] text-foreground-subtle">{cost.month} 实际出账</span>
+                ) : null}
+              </div>
+              {cost.trend.length ? (
+                <TrendChart
+                  className="mt-3"
+                  height={140}
+                  tone={cost.deltaCents > 0 ? "warning" : "primary"}
+                  points={cost.trend.map((point) => ({ label: point.date, value: point.cents / 100 }))}
+                  formatValue={(value) => `¥${value.toFixed(2)}`}
+                />
+              ) : (
+                <p className="mt-6 text-[11px] leading-relaxed text-foreground-subtle">
+                  暂无每日账单明细；账单 API 通常按小时延迟出账。
+                </p>
+              )}
+            </div>
+            <div className="rounded-2xl border border-border bg-background p-4">
+              <div className="flex items-center gap-1.5">
+                <CircleDollarSign className="size-3.5 text-foreground-subtle" />
+                <Eyebrow>按类型</Eyebrow>
+              </div>
+              {cost.byKind.length === 0 ? (
+                <p className="mt-3 text-[11px] leading-relaxed text-foreground-subtle">
+                  本月暂无已出账费用；新购资源通常在首个结算周期后出现。
+                </p>
+              ) : (
+                <div className="mt-2.5 space-y-2">
+                  {cost.byKind.map((slice) => (
+                    <div key={slice.key}>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate text-foreground">{slice.label}</span>
+                        <span className="shrink-0 tabular-nums text-foreground-subtle">
+                          {yuan(slice.cents)}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface">
+                        <div
+                          className="h-full rounded-full bg-primary/70 transition-[width] duration-500"
+                          style={{ width: `${Math.max(4, (slice.cents / maxKind) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </Section>
+      ) : null}
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Section title="最近交付" description="受管交付任务的实时进度；失败或等待确认会直接进入待办。">
@@ -511,6 +667,7 @@ export function ProjectDashboardPanel(props: {
                         </span>
                         <span className="ml-auto shrink-0 tabular-nums text-foreground-subtle">
                           {items.length} 项资源
+                          {costAvailable ? ` · 本月 ${yuan(envCost.get(environment.id)?.cents ?? 0)}` : ""}
                         </span>
                       </div>
                       {items.length ? (
