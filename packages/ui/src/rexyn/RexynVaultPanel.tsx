@@ -299,6 +299,7 @@ const KIND_LABEL: Record<string, string> = {
   "credential.cloud.subaccount_csv": "云子账号 CSV",
   "credential.app.login": "应用登录凭据",
   "credential.app.api_token": "应用 API Token",
+  "credential.app.summary": "应用部署凭据汇总",
   "credential.cloud.api_key": "云 API 密钥",
   "artifact.plan.json": "计划快照",
   "artifact.log.bootstrap": "引导日志",
