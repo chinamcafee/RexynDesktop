@@ -4,7 +4,7 @@ import {
   fallbackTaskTitle,
   parseGeneratedTaskTitle,
   prepareTaskPromptForTitle,
-} from "../src/zcode-agent/taskTitleExtraction.js";
+} from "../src/zcode-agent/zcodeTaskIndexSyncer.js";
 
 describe("prepareTaskPromptForTitle", () => {
   it("剥掉开头固定的【对话约定】规则块，只留下真正的任务正文", () => {
