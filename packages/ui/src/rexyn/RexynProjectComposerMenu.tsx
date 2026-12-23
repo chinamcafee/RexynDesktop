@@ -22,6 +22,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
 import { InputGroup, InputGroupAddon } from "@/components/ui/input-group.js";
+import type { RexynProjectTemplate } from "./creationPrompt.js";
 import type { DeploymentProject } from "./useDeploymentProjects.js";
 
 /**
@@ -40,13 +41,13 @@ export function RexynProjectComposerMenu(props: {
   projects: DeploymentProject[];
   activeProjectId?: string;
   /** 刚选了"新建部署项目"的模板、但项目还没被创建时的类型。 */
-  pendingTemplate?: "k3s" | "kkrepo" | "blank";
+  pendingTemplate?: RexynProjectTemplate;
   loading?: boolean;
   error?: string;
   disabled?: boolean;
   onSelectProject: (project: DeploymentProject) => void;
   /** 第二步：用户已经选了"新建部署项目"，这里只选模板。 */
-  onCreateProject: (template: "k3s" | "kkrepo" | "blank") => void;
+  onCreateProject: (template: RexynProjectTemplate) => void;
   /** 新建一个独立会话（本地 Demo / 一次性验证）。 */
   onStartScratch: () => void;
   onChooseBackupDir: () => void;
@@ -87,6 +88,7 @@ export function RexynProjectComposerMenu(props: {
           type="button"
           variant="ghost"
           size="default"
+          data-testid="rexyn-project-composer-trigger"
           disabled={props.disabled}
           title={
             active
@@ -122,6 +124,7 @@ export function RexynProjectComposerMenu(props: {
       <DropdownMenuContent
         align="start"
         side="top"
+        data-testid="rexyn-project-composer-menu"
         className="flex w-80 max-w-[calc(100vw-2rem)] flex-col p-0 [app-region:no-drag]"
       >
         {step === "template" ? (
@@ -140,6 +143,7 @@ export function RexynProjectComposerMenu(props: {
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="搜索部署项目"
+                  aria-label="搜索部署项目"
                   className="w-full text-ui-base/relaxed text-foreground outline-hidden placeholder:text-foreground-subtlest"
                 />
                 <InputGroupAddon>
@@ -191,6 +195,7 @@ export function RexynProjectComposerMenu(props: {
               {/* 打开第二步时不要把菜单关掉：模板是同一控件里的下一层，
                   不是一次"选择完成"。 */}
               <DropdownMenuItem
+                data-testid="rexyn-new-project-entry"
                 onSelect={(event) => {
                   event.preventDefault();
                   setStep("template");
@@ -231,11 +236,15 @@ export function RexynProjectComposerMenu(props: {
 /** 第二步：模板只是部署项目的形状，不是第三种项目类型。 */
 function NewProjectTemplates(props: {
   onBack: () => void;
-  onPick: (template: "k3s" | "kkrepo" | "blank") => void;
+  onPick: (template: RexynProjectTemplate) => void;
 }): ReactElement {
   const t=useDeliveryText();
   return (
-    <div className="p-1" onKeyDown={(event) => event.stopPropagation()}>
+    <div
+      className="p-1"
+      data-testid="rexyn-new-project-templates"
+      onKeyDown={(event) => event.stopPropagation()}
+    >
       <button
         type="button"
         onClick={props.onBack}
@@ -250,28 +259,55 @@ function NewProjectTemplates(props: {
           先选这次要部署什么。项目名与环境由 Agent 在对话里用卡片问，不需要在这里填。
         </p>
       </div>
-      <DropdownMenuItem onSelect={() => props.onPick("k3s")} className="items-start gap-2">
+      <DropdownMenuItem
+        data-testid="rexyn-new-project-template-k3s"
+        onSelect={() => props.onPick("k3s")}
+        className="items-start gap-2"
+      >
         <Server className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
         <span className="min-w-0 flex-1">
-          <span className="block">K3s 集群</span>
+          <span className="flex items-center gap-1.5">
+            <span className="block">K3s 集群</span>
+            <span className="rounded border border-border px-1 font-mono text-[10px] text-foreground-subtlest">
+              k3s
+            </span>
+          </span>
           <span className="block text-[11px] leading-relaxed text-foreground-subtle">
             采购或接入机器 → 初始化集群 → kubeconfig 入保险箱
           </span>
         </span>
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => props.onPick("kkrepo")} className="items-start gap-2">
+      <DropdownMenuItem
+        data-testid="rexyn-new-project-template-kkrepo"
+        onSelect={() => props.onPick("kkrepo")}
+        className="items-start gap-2"
+      >
         <Package className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
         <span className="min-w-0 flex-1">
-          <span className="block">kkRepo 制品源</span>
+          <span className="flex items-center gap-1.5">
+            <span className="block">kkRepo 制品源</span>
+            <span className="rounded border border-border px-1 font-mono text-[10px] text-foreground-subtlest">
+              kkrepo
+            </span>
+          </span>
           <span className="block text-[11px] leading-relaxed text-foreground-subtle">
             {t("tagline")}
           </span>
         </span>
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => props.onPick("blank")} className="items-start gap-2">
+      <DropdownMenuItem
+        data-testid="rexyn-new-project-template-blank"
+        onSelect={() => props.onPick("blank")}
+        className="items-start gap-2"
+      >
         <LayoutTemplate className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
         <span className="min-w-0 flex-1">
-          <span className="block">应用 / 空白</span>
+          <span className="flex items-center gap-1.5">
+            <span className="block">应用 / 空白</span>
+            <span className="rounded border border-border px-1 font-mono text-[10px] text-foreground-subtlest">
+              blank
+            </span>
+          </span>
           <span className="block text-[11px] leading-relaxed text-foreground-subtle">
             只建项目与环境，形态由评估器决定
           </span>

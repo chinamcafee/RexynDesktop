@@ -35,6 +35,7 @@ Call the **`RexynProjectCreate`** tool exactly once with the confirmed values:
 - `application_name` (user-supplied deployment target, or the project name; never a built-in preset)
 - `environment` (`dev|test|staging|prod`)
 - `provider` (the provider id supplied by the current Rexyn provider catalog/session; never invent one or substitute a default cloud)
+- `template` (structured template chosen by the user or the creation menu: `k3s|kkrepo|blank`; pass the selected value exactly. Omit only for legacy calls or when no template was chosen, which stores a blank template. Never parse it from prose or infer it from a project name or compatible repository)
 - `profile` (optional; only when the user supplied their own profile file/name, otherwise omit)
 - `cluster_id` (existing/import cluster id, or omit for a new DRAFT project)
 
@@ -55,3 +56,9 @@ Every paid-resource action still requires the existing explicit budget/price con
 - Never create a production project without explicit user confirmation of environment and provider.
 - Never use a provider that is not available; do not substitute a default cloud.
 - Do not write credentials, tokens, or private keys to the project body or chat.
+
+## 自主模式闭合会话（v1.3 K09）
+
+- 同一会话内从原始模板完成预检、来源卡（明确独立/已有 kkRepo/兼容服务/暂挂）、需求卡、采购模拟、建群、发布与受管访问，不另开新会话重试、不重复下单、不用旧版人工脚本旁路。
+- 仅真正必要决定（费用/范围审批、本人登录/MFA、真实身份冲突、不可逆销毁）进入唯一人工卡；技术性中断/权限缺口由同一会话自动诊断、原任务续办、受限任务领取与独立回读恢复。
+- 收尾必须产出服务、访问、费用、授权和退出回执及独立回读摘要；模型自述完成、代理本人签署或聊天删除均不能替代证据或绕过资源回收。全链日志与截图脱敏，不回显凭据、令牌、验证码或本机敏感路径。

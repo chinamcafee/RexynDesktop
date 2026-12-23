@@ -28,6 +28,7 @@ const REXYN_PROJECT_CREATE_DESCRIPTION = [
   "- For a managed new compute deployment, set collect_compute=true. The original desktop collects billing, budget, placement and SSH. Wait here and pass only the returned requirements_id to the delivery tool.",
   "- Create exactly one project for exactly one environment (dev/test/prod/staging).",
   "- `provider` must come from the current Rexyn provider catalog/session; never invent a provider or fall back to a cloud vendor.",
+  "- `template` is the structured template selected by the user or the creation menu (`k3s|kkrepo|blank`). Pass it exactly when selected; omit it for legacy calls or when no template was chosen (stored as blank). Never derive it from prompt text or names.",
   "- RexynDesktop is domain-agnostic: do not offer built-in application or profile presets. Use a user-supplied name, otherwise the project name, and omit `profile` when the user has not provided one.",
   "- Do not use Bash/curl as a substitute for this tool.",
   "- If the tool returns a Bridge error, report the error and stop; do not retry with different provider values.",
@@ -146,6 +147,8 @@ const rexynProjectCreateHandler: ToolHandler = async (input, context) => {
       environment: parsed.environment,
       provider: parsed.provider,
       profile: parsed.profile,
+      // 结构化模板字段原样转发；旧调用缺省时不发送，由 Bridge 保留空白模板。
+      ...(parsed.template !== undefined ? { template: parsed.template } : {}),
       // The shared sidebar keeps this Vibe conversation under the new project even
       // before it is rebound to the managed project workspace.
       source_session_id: context.sessionId,
@@ -228,6 +231,7 @@ function formatRexynProjectCreateModelContent(output: unknown): string {
     `Created deployment project "${project.name}".`,
     `Environment: ${project.environment}`,
     `Provider: ${project.provider ?? "unspecified"}`,
+    `Template: ${project.template || "blank"}`,
     `Profile: ${project.profile ?? "unspecified"}`,
     `Status: ${project.status}`,
     `Deployment ID: ${project.id}`,

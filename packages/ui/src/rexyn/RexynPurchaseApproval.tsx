@@ -13,6 +13,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useCloudProviders, getCloudProvider } from "./providers.js";
 import { hourlyAmount, useDeliveryText, useWorkspaceCursor } from "./delivery/useDelivery.js";
 import { bridge, errorText, formatTime } from "@/rexyn/bridge.js";
+import { TopologyCostPanel, type TopologyQuoteData } from "@/rexyn/delivery/TopologyCostPanel.js";
 
 /**
  * 采购审批卡片。
@@ -51,6 +52,7 @@ interface PurchaseApprovalRequest {
   requested_by: string;
   expires_at: string;
   status: string;
+  topology?: TopologyQuoteData;
 }
 
 const OPERATOR_ACTOR = "operator@desktop";
@@ -330,6 +332,8 @@ export function RexynPurchaseApproval() {
               {intl.formatMessage({ id: "rexyn.approval.plan" })} · {request.plan_id}
             </p>
           </div>
+
+          {request.topology ? <TopologyCostPanel data={request.topology} compact /> : null}
 
           {request.details?.length ? (
             <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm">

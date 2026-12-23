@@ -13,6 +13,9 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog.js";
 import { bridge, errorText } from "../bridge.js";
+import { DefaultConfigStatusLine } from "../access/defaultConfigProjection.js";
+import { ArtifactSourceCardPanel, buildDefaultSourceCard, type ArtifactSourceCardData } from "./ArtifactSourceCardPanel.js";
+import { TopologyCostPanel, type TopologyQuoteData } from "./TopologyCostPanel.js";
 import { useWorkspaceCursor, type Delivery } from "./useDelivery.js";
 
 type Item = { id: string; label: string };
@@ -28,6 +31,8 @@ type Card = {
   billing: { hourly: boolean; periodMonths?: number[] };
   identities: Item[];
   ssh: { methods: string[]; localKeys: { id: string; fingerprint: string; algorithm: string }[] };
+  sourceCard?: ArtifactSourceCardData;
+  topologyQuote?: TopologyQuoteData;
 };
 const root = "/api/v2/access/workspace/";
 const path = root + "requirements";
@@ -144,6 +149,18 @@ function Form({
   const [billing, bill] = useState(""),
     [period, months] = useState(""),
     [budget, limit] = useState("");
+  const [sourceCard, setSourceCard] = useState<ArtifactSourceCardData>(() =>
+    card.sourceCard ??
+    buildDefaultSourceCard({
+      projectId: card.id,
+      environmentId: card.stage,
+      provider: card.vendor,
+      slots: [{ slot: "artifact-primary", purpose: "主应用镜像", capability: "artifact-source", required: true }],
+    }),
+  );
+  const [quoteData, setQuoteData] = useState<TopologyQuoteData | undefined>(card.topologyQuote);
+  const [recheckCount, setRecheckCount] = useState(0);
+  const sourceReady = !card.sourceCard || sourceCard.confirmed === true;
   const [identityId, pick] = useState(""),
     [region, setRegion] = useState(""),
     [zone, setZone] = useState("");
@@ -176,6 +193,7 @@ function Form({
     !busy &&
     !loading &&
     !expired &&
+    sourceReady &&
     !!billing &&
     (!hasTerm || !!periodMonths) &&
     !!limitCents &&
@@ -270,6 +288,17 @@ function Form({
         onInteractOutside={(e) => e.preventDefault()}
         onEscapeKeyDown={(e) => e.preventDefault()}
       >
+        <DefaultConfigStatusLine
+          compact
+          raw={{
+            default_active: false,
+            tunnel_active: false,
+            available: true,
+            revision: "requirements-" + card.version,
+            shell: "managed-access",
+            managed_access: true,
+          }}
+        />
         <DialogHeader>
           <DialogTitle>{t("heading")}</DialogTitle>
           <DialogDescription className="break-all">
@@ -277,6 +306,14 @@ function Form({
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 space-y-4 overflow-y-auto px-1 py-1">
+          <ArtifactSourceCardPanel
+            card={sourceCard}
+            disabled={busy || expired}
+            onChange={(next) => {
+              setSourceCard(next);
+              fail("");
+            }}
+          />
           <Toggles
             label={t("billing")}
             items={[
@@ -386,6 +423,27 @@ function Form({
               }))}
               id={localKeyId}
               update={key}
+            />
+          ) : null}
+          {quoteData ? (
+            <TopologyCostPanel
+              data={quoteData}
+              disabled={busy || expired}
+              onSshChange={(method) => setQuoteData((old) => (old ? { ...old, sshMethod: method } : old))}
+              onBillingChange={(billing) => setQuoteData((old) => (old ? { ...old, billing } : old))}
+              onRecheck={() => {
+                setRecheckCount((n) => n + 1);
+                setQuoteData((old) =>
+                  old
+                    ? {
+                        ...old,
+                        stale: false,
+                        staleReason: undefined,
+                        quoteRevision: old.quoteRevision + 1,
+                      }
+                    : old,
+                );
+              }}
             />
           ) : null}
           <p className="text-ui-caption text-foreground-subtle">{t("note")}</p>

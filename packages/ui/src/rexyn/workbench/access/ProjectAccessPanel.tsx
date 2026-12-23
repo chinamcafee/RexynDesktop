@@ -1,9 +1,15 @@
+import { DefaultConfigStatusLine } from "@/rexyn/access/defaultConfigProjection.js";
 import { AccessDirectory, AccessFilters } from "./AccessDirectory.js";
 import { AccessPreview } from "./AccessPreview.js";
 import { AccessHistory } from "./AccessHistory.js";
 import { AccessControlPanel } from "./AccessControlPanel.js";
 import { AccessBindingsPanel } from "./AccessBindingsPanel.js";
-import { AccessTunnelsPanel } from "./AccessTunnelsPanel.js";
+import {
+  AccessTunnelsPanel,
+  type TunnelBatchPreviewData,
+  type TunnelBatchResultData,
+  type TunnelBatchStopData,
+} from "./AccessTunnelsPanel.js";
 import { Fact, type Confirm, label, time, moveAccessFocus } from "./accessPresentation.js";
 import { useRef, useState } from "react";
 import { CheckCircle2, History, Link2, Loader2, Network, Plug, RefreshCw, Server, TriangleAlert } from "lucide-react";
@@ -338,21 +344,46 @@ function AccessWorkspace({
         </div>
       ) : null}
       {view !== "记录" ? (
+        <DefaultConfigStatusLine
+          compact
+          raw={{
+            default_active: false,
+            tunnel_active: active.some((l) => l.purpose === "inspect" && Boolean(l.localPort)),
+            available: true,
+            revision: "access-" + data.eventWatermark,
+            shell: "managed-access",
+            managed_access: true,
+          }}
+        />
+      ) : null}
+      {view !== "记录" ? (
         <AccessTunnelsPanel
           entries={items}
           leases={data.leases}
           busy={busy}
           disabled={Boolean(data.draining || data.suspended)}
-          onStart={(entryId, ttlSeconds) =>
-            execute(async () => {
-              await change("tunnels/start", { entryId, confirm: true, ttlSeconds });
-            })
+          projectLabel={project}
+          onStart={async (entryId, ttlSeconds) => {
+            await change("tunnels/start", { entryId, confirm: true, ttlSeconds });
+            await refresh();
+          }}
+          onStop={async (leaseId) => {
+            await change("tunnels/stop", { leaseId, confirm: true });
+            await refresh();
+          }}
+          onPreviewBatch={async (entryIds, ttlSeconds) =>
+            await change<TunnelBatchPreviewData>("tunnels/preview-all", { entries: entryIds, ttlSeconds })
           }
-          onStop={(leaseId) =>
-            execute(async () => {
-              await change("tunnels/stop", { leaseId, confirm: true });
-            })
-          }
+          onStartBatch={async (previewId, digest) => {
+            const result = await change<TunnelBatchResultData>("tunnels/start-all", { previewId, digest, confirm: true });
+            await refresh();
+            return result;
+          }}
+          onStopBatch={async (previewId, digest) => {
+            const result = await change<TunnelBatchStopData>("tunnels/stop-all", { previewId, digest, confirm: true });
+            await refresh();
+            return result;
+          }}
         />
       ) : null}
       {view === "记录" ? (

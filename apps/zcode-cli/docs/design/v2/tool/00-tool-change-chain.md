@@ -3033,6 +3033,10 @@ Activity 实时物化补充：live、严格回放与批量回放统一按 delta 
 
 本机访问按[受托访问工具的输入约束](rexyn-access.md)在每次普通轮次临时注册。会话初始装配和搜索分支刷新不会默认开启。V4 实际输入链、模型请求和工具执行器须联合验证。
 
+## RexynProjectCreate 结构化模板（2026-12-23）
+
+`RexynProjectCreate` 输入 schema 与运行时 schema 增加可选结构化字段 `template: "k3s" | "kkrepo" | "blank"`。菜单选择的模板由提示词要求模型作为结构化参数传入；handler 只转发 `parsed.template`，禁止从提示词或项目名等自然语言文本猜测模板。省略该字段保持旧客户端行为（Bridge 存为空白模板），未知或伪造值在 schema 解析阶段拒绝且不发起任何请求。工具说明、模型结果模板行与 Bridge `POST /workspace/projects` 的 `template` 字段保持一致；Bridge 仍独立校验模板枚举并持久化到工作台项目记录。取消、工具错误或未知模板不得留下项目或伪就绪服务。
+
 ## 本机部署工具与项目归属（2026-12-13）
 
 - RexynProjectCreate 保持工具名、交互权限、单项目定义和会话归属。宿主请求键由 sessionId 与 toolCallId 派生，回执补充工作台的项目和环境引用，重复投递不得重复建项。只接收服务端返回的映射。

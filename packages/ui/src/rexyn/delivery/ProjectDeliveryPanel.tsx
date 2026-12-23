@@ -18,6 +18,7 @@ import { draftDelivery, RequirementsInbox, submitIntake, type IntakePlan } from 
 import { formatTime, errorText } from "../bridge.js";
 import { useCloudTools } from "../providers.js";
 import { DeliveryTool, DeliveryEvidence, ReviewStatus } from "./DeliveryEvidence.js";
+import { UnifiedTodoPanel, type UnifiedTodoViewData } from "./UnifiedTodoPanel.js";
 import { DeploymentTiming } from "../DeploymentTiming.js";
 import { Panel } from "../ui.js";
 import {
@@ -38,6 +39,7 @@ interface Props {
   onAsk?: (prompt: string) => void;
   onAccess: () => void;
   onVault: () => void;
+  unifiedTodo?: UnifiedTodoViewData;
 }
 
 const icon = {
@@ -546,6 +548,7 @@ export function ProjectDeliveryPanel({ environments, ...props }: Props) {
           </select>
         </label>
       )}
+      {props.unifiedTodo ? <UnifiedTodoPanel data={props.unifiedTodo} /> : null}
       {env ? (
         <DeliveryBody
           key={JSON.stringify([props.projectId, env.id])}

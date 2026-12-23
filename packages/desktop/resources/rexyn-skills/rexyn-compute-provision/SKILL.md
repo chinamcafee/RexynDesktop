@@ -210,3 +210,9 @@ bash scripts/headlamp-install.sh \
 - `follow_retirement` 立即转到 `rexyn_retirement_status`，使用退役的 `taskId` 和 `version`。申请回收专用资源后禁止续跑采购。`reconcile_order` 仅用 `rexyn_order_reconcile` 核对原单一次；无新增证据就保留原任务，禁止反复提交续跑。`verify_release` 由用户核准回查，不重复释放。
 - `review_egress` 和 `verify_egress` 只在原桌面核对精确 SSH 来源。禁止代填出口、放宽网段和改其它规则。`grant_permission`/`*_authorization` 用 `rexyn_cloud_grant(delivery_id)` 取 `console_policy`（覆盖剩余全部缺口的一份策略），由你用 `$control-browser`/Computer Use 在右侧内置浏览器创建并绑定一次，再 claim→`rexyn_cloud_grants_sync`→`rexyn_delivery_resume`；桌面不再自动点击网页，只有真实冲突/拒绝/扩权才交本人。
 - `terminal=true` 读取回执和保留项。局部回收、申请已提交、权限到期都不能视为全部核销。部署登记和会话保留方式由本人另行选择，保留调试资料。
+
+## 自主模式闭合会话（v1.3 K09）
+
+- 同一会话内从原始模板完成预检、来源卡（明确独立/已有 kkRepo/兼容服务/暂挂）、需求卡、采购模拟、建群、发布与受管访问，不另开新会话重试、不重复下单、不用旧版人工脚本旁路。
+- 仅真正必要决定（费用/范围审批、本人登录/MFA、真实身份冲突、不可逆销毁）进入唯一人工卡；技术性中断/权限缺口由同一会话自动诊断、原任务续办、受限任务领取与独立回读恢复。
+- 收尾必须产出服务、访问、费用、授权和退出回执及独立回读摘要；模型自述完成、代理本人签署或聊天删除均不能替代证据或绕过资源回收。全链日志与截图脱敏，不回显凭据、令牌、验证码或本机敏感路径。

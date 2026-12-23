@@ -1,4 +1,5 @@
 import { useAccessNavigation } from "@/rexyn/access/rexynAccessStore.js";
+import { DefaultConfigStatusLine, projectDefaultConfig, type DefaultConfigRawStatus } from "./access/defaultConfigProjection.js";
 import { VaultAccessLink, useVaultAccessImpact } from "@/rexyn/workbench/access/VaultAccessLink.js";
 /* eslint-disable max-lines -- 凭据保险箱是独立一级板块：概览、本机、部署项目、独立会话、未归属五个分区共享同一份索引与弹窗状态；拆文件会把这套状态机拆散。 */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
@@ -402,6 +403,7 @@ export function KubeconfigActionButtons({
   const [defaultActive, setDefaultActive] = useState(false);
   const [revision,setRevision] = useState("");
   const [tunnelActive, setTunnelActive] = useState(false);
+  const [projectionRaw, setProjectionRaw] = useState<DefaultConfigRawStatus>({ default_active: false, tunnel_active: false, available: true, managed_access: true });
 
   useEffect(() => {
     const target = entryAbsolutePath(vaultRoot, entry);
@@ -412,12 +414,13 @@ export function KubeconfigActionButtons({
     let cancelled = false;
     setStatusLoading(true);
     setRevision("");
-    void bridge<{ default_active: boolean; tunnel_active: boolean; revision?: string }>("/local/kubeconfig/status", "POST", { path: target })
+    void bridge<{ default_active: boolean; tunnel_active: boolean; revision?: string; shell?: string; available?: boolean; expired?: boolean; conflict?: boolean }>("/local/kubeconfig/status", "POST", { path: target })
       .then((result) => {
         if (cancelled) return;
         setDefaultActive(Boolean(result.default_active));
         setRevision(result.revision??"");
         setTunnelActive(Boolean(result.tunnel_active));
+        setProjectionRaw({ default_active: Boolean(result.default_active), tunnel_active: Boolean(result.tunnel_active), revision: result.revision, shell: result.shell, available: result.available ?? true, expired: result.expired, conflict: result.conflict, managed_access: true });
       })
       .catch(() => undefined)
       .finally(() => {
@@ -441,11 +444,11 @@ export function KubeconfigActionButtons({
       .then((result) => {
         setDefaultActive(result.active);
         setRevision(result.revision);
+        setProjectionRaw((prev) => ({ ...prev, default_active: result.active, tunnel_active: tunnelActive, revision: result.revision, shell: result.shell, available: true }));
+        const p = projectDefaultConfig({ default_active: result.active, tunnel_active: tunnelActive, revision: result.revision, shell: result.shell, available: true, managed_access: true });
         window.alert(
-          (result.active
-            ? `已设为默认 kubeconfig（${result.shell}：${result.rc_path}），新开终端生效。`
-            : `已取消默认 kubeconfig（${result.rc_path}），新开终端生效。`) +
-            (result.warning ? `\n\n${result.warning}` : ""),
+          (result.active ? "已设为默认 kubeconfig。" : "已取消默认 kubeconfig。") +
+            p.hint + "\n" + p.command + (result.warning ? `\n\n${result.warning}` : ""),
         );
       })
       .catch((error) => window.alert(`切换失败：${errorText(error)}`))
@@ -489,6 +492,7 @@ export function KubeconfigActionButtons({
       </button>
       <VaultAccessLink key={entryRefKey(entry)} entryRef={entryRefKey(entry)} />
       {tunnelActive?<span className="text-xs text-amber-200">旧版隧道待核对</span>:null}
+      <span className="basis-full"><DefaultConfigStatusLine raw={projectionRaw} compact /></span>
     </span>
   );
 }

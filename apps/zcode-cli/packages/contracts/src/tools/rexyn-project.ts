@@ -3,6 +3,11 @@ import { toToolJsonSchema } from "./json-schema.js";
 
 export const REXYN_PROJECT_CREATE_TOOL_NAME = "RexynProjectCreate";
 
+/** Structured templates accepted by the project-creation menu and tool. */
+export const REXYN_PROJECT_TEMPLATES = ["k3s", "kkrepo", "blank"] as const;
+export type RexynProjectTemplate = (typeof REXYN_PROJECT_TEMPLATES)[number];
+export const RexynProjectTemplateSchema = z.enum(REXYN_PROJECT_TEMPLATES);
+
 /**
  * 创建 DeploymentProject 元数据。provider 只接受会话/Provider catalog 提供的 id，
  * 本工具不编码任何云厂商控制台或资源规格；采购与集群绑定属于后续阶段。
@@ -31,6 +36,9 @@ export const RexynProjectCreateInputSchema = z
       .describe(
         "Provider id supplied by the current Rexyn provider catalog/session. Never invent or silently fall back to a provider.",
       ),
+    template: RexynProjectTemplateSchema.optional().describe(
+      "Structured template selected by the creation menu or the user (k3s | kkrepo | blank). Pass the selected value exactly; omit for legacy clients or when no template was chosen (stored as blank). Never parse it from prompt text or infer it from names.",
+    ),
     profile: z
       .string()
       .max(120)
@@ -66,6 +74,7 @@ export const RexynProjectSchema = z
     environment: z.string(),
     provider: z.string().optional(),
     profile: z.string().optional(),
+    template: z.string().optional(),
     cluster_id: z.string().optional(),
     workspace_path: z.string().optional(),
     status: z.string(),

@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSessionId,
   REXYN_DESKTOP_INPUT,
+  RexynProjectCreateInputSchema,
+  RexynProjectCreateRuntimeInputSchema,
   type TurnInputIntentMetadata,
 } from "@zcode/contracts";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
@@ -397,6 +399,75 @@ describe("AgentRuntime tool delivery", () => {
 });
 
 describe("managed project creation", () => {
+  it("forwards structured template selections and rejects unknown templates before any request", async () => {
+    vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:13456");
+    vi.stubEnv("REXYN_BRIDGE_TOKEN", "isolated-synthetic");
+    vi.stubEnv("ZCODE_REXYN_MCP_ENTRY", "/fixture/embedded/rexyn-mcp.mjs");
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, options: RequestInit) => {
+        if (url.endsWith("/api/providers"))
+          return Response.json({ providers: [{ id: "test", status: "available" }] });
+        const body = JSON.parse(String(options.body)) as Record<string, unknown>;
+        bodies.push(body);
+        return Response.json({
+          project: {
+            id: "d1",
+            name: body.name,
+            provider: "test",
+            environment: "dev",
+            status: "DRAFT",
+            template: body.template,
+          },
+          workspace: { deploymentId: "d1", projectId: "p1", environmentId: "e1" },
+        });
+      }),
+    );
+    const args = {
+      name: "tpl-sample",
+      application_name: "tpl-sample",
+      environment: "dev",
+      provider: "test",
+    };
+    for (const template of ["k3s", "kkrepo", "blank"] as const) {
+      expect(RexynProjectCreateInputSchema.parse({ ...args, template }).template).toBe(template);
+      expect(RexynProjectCreateRuntimeInputSchema.parse({ ...args, template }).template).toBe(
+        template,
+      );
+    }
+    const tool = registered().get("RexynProjectCreate")!;
+    for (const template of ["k3s", "kkrepo", "blank"] as const) {
+      const result = await tool.handler({ ...args, template }, context("tpl-" + template));
+      expect(result).toMatchObject({ project: { template } });
+    }
+    expect(bodies.map((body) => body.template)).toEqual(["k3s", "kkrepo", "blank"]);
+    // Legacy call without template omits the field and keeps the blank default.
+    const legacy = await tool.handler(args, context("legacy-call"));
+    expect((legacy as { project: { template?: string } }).project.template).toBeUndefined();
+    expect("template" in bodies[3]!).toBe(false);
+    // Unknown or forged templates fail schema validation before any HTTP request.
+    for (const template of ["k3s-injected", "K3S", "blank;drop", ""]) {
+      await expect(tool.handler({ ...args, template }, context("bad-call"))).rejects.toThrow();
+    }
+    expect(bodies).toHaveLength(4);
+    // Bridge rejection (unknown template / server error) surfaces as a tool error.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/api/providers"))
+          return Response.json({ providers: [{ id: "test", status: "available" }] });
+        return Response.json(
+          { error: { code: "invalid_template", message: "项目模板无效", nextStep: "选择模板" } },
+          { status: 400 },
+        );
+      }),
+    );
+    await expect(tool.handler({ ...args, template: "k3s" }, context("rejected"))).rejects.toThrow(
+      /invalid_template/u,
+    );
+  });
+
   it("links both views in one idempotent request and never falls back after an incomplete receipt", async () => {
     vi.stubEnv("REXYN_BRIDGE_URL", "http://127.0.0.1:13456");
     vi.stubEnv("REXYN_BRIDGE_TOKEN", "isolated-synthetic");

@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { bridge, errorText } from "../bridge.js";
 import { Notice } from "../ui.js";
+import { ArtifactSourceCardPanel, buildDefaultSourceCard } from "../delivery/ArtifactSourceCardPanel.js";
 import {
   Callout,
   ChoiceDeck,
@@ -197,6 +198,19 @@ export function ProjectDependenciesPanel(props: {
     return <div className="py-8 text-center text-xs text-foreground-subtle">正在读取项目依赖…</div>;
   }
 
+  const sourceCard = buildDefaultSourceCard({
+    projectId: view.project?.id ?? projectId,
+    environmentId: "workbench",
+    provider: "managed",
+    slots: [{ slot: "artifact-source", purpose: "制品源依赖槽", capability: "artifact-source", required: true }],
+  });
+  const sections = [
+    { key: "slot", label: "依赖槽", state: "待选择" },
+    { key: "upstream", label: "上游依赖", state: view.requirements.length ? `${view.requirements.length} 项` : "无" },
+    { key: "downstream", label: "下游依赖", state: view.downstream.length ? `${view.downstream.length} 项` : "无" },
+    { key: "provide", label: "我提供的服务", state: view.services.length ? `${view.services.length} 项` : "无" },
+    { key: "blocked", label: "阻塞与空态", state: view.requirements.some((r) => !r.satisfied) ? "待补齐" : "无阻塞" },
+  ];
   const publishing = view.canProvide.filter((capability) => capability.available);
   const publishable = publishing[0];
   const hasAny =
@@ -208,16 +222,30 @@ export function ProjectDependenciesPanel(props: {
   if (!hasAny) {
     return (
       <Section title="依赖" description="项目之间只共享能力与端点，不共享凭据。">
-        <EmptyAsk
-          icon={<Unplug className="size-4" />}
-          title="没有依赖关系"
-          description="这个项目既不依赖其它项目，也不对外提供服务。需要时让 Agent 在对话里建立。"
-          action={
-            <Button size="sm" variant="outline" onClick={() => ask("检查这个项目的部署是否缺少前置依赖，例如制品源或对象存储。")}>
-              让 Agent 检查
-            </Button>
-          }
-        />
+        <div className="space-y-3">
+          <ArtifactSourceCardPanel
+            card={sourceCard}
+            heading="依赖槽与制品源（五段 · 1/5）"
+          />
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5" role="list" aria-label="依赖面板五段">
+            {sections.map((section) => (
+              <div key={section.key} role="listitem" className="rounded-xl border border-border bg-background px-3 py-2">
+                <div className="text-ui-caption text-foreground-subtle">{section.label}</div>
+                <div className="text-ui-sm text-foreground">{section.state}</div>
+              </div>
+            ))}
+          </div>
+          <EmptyAsk
+            icon={<Unplug className="size-4" />}
+            title="没有依赖关系"
+            description="这个项目既不依赖其它项目，也不对外提供服务。依赖槽、上游、下游、我提供的服务与阻塞五项均空；需要时让 Agent 在对话里建立。"
+            action={
+              <Button size="sm" variant="outline" onClick={() => ask("检查这个项目的部署是否缺少前置依赖，例如制品源或对象存储。")}>
+                让 Agent 检查
+              </Button>
+            }
+          />
+        </div>
       </Section>
     );
   }
@@ -235,6 +263,15 @@ export function ProjectDependenciesPanel(props: {
     >
       <div className="space-y-3">
         {error ? <Notice tone="error">{error}</Notice> : null}
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5" role="list" aria-label="依赖面板五段">
+          {sections.map((section) => (
+            <div key={section.key} role="listitem" className="rounded-xl border border-border bg-background px-3 py-2">
+              <div className="text-ui-caption text-foreground-subtle">{section.label}</div>
+              <div className="text-ui-sm text-foreground">{section.state}</div>
+            </div>
+          ))}
+        </div>
+        <ArtifactSourceCardPanel card={sourceCard} heading="制品源与依赖槽" />
 
         {view.requirements.length ? (
           <div className="rounded-2xl border border-border bg-background">

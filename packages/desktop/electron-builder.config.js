@@ -1078,6 +1078,7 @@ export default {
     { from: resolve(workspaceRoot, "..", "scripts", "headlamp-install.sh"), to: "scripts/headlamp-install.sh" },
     { from: resolve(workspaceRoot, "..", "scripts", "k3s-artifact-sync.sh"), to: "scripts/k3s-artifact-sync.sh" },
     { from: resolve(workspaceRoot, "..", "scripts", "k3s-list-versions.sh"), to: "scripts/k3s-list-versions.sh" },
+    { from: resolve(workspaceRoot, "..", "scripts", "k3s-install-barrier.sh"), to: "scripts/k3s-install-barrier.sh" },
     { from: resolve(workspaceRoot, "..", "configs", "artifact-sources.conf"), to: "configs/artifact-sources.conf" },
     // 只安装受控入口和同代清单。干净安装不能依赖开发仓库或个人 MCP 配置。
     // 制品输入由构建者显式提供。Bridge 在采购前及执行前再次核对摘要和目标架构。

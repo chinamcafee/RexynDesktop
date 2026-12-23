@@ -1,4 +1,5 @@
 import { OrderReconcile } from "./OrderReconcile.js";
+import { UnifiedTodoPanel, type UnifiedTodoViewData } from "../delivery/UnifiedTodoPanel.js";
 import { DeploymentTiming } from "../DeploymentTiming.js";
 import { AUTHORITY_FOCUS, AuthorityPanel } from "../AuthorityPanel.js";
 import { queueSessionPrompt } from "../sessionPromptBus.js";
@@ -148,8 +149,9 @@ type Props = {
   project: DeploymentProject;
   close: () => void;
   remove: () => void;
+  unifiedTodo?: UnifiedTodoViewData;
 };
-export function RetirementDialog({ project, close, remove, finish }: Props) {
+export function RetirementDialog({ project, close, remove, finish, unifiedTodo }: Props) {
   const t = useRetirementText();
   const { busy, failure, plan, run, retry, notice } = useRetirement(project);
   const platform = useOptionalPlatform();
@@ -320,6 +322,7 @@ export function RetirementDialog({ project, close, remove, finish }: Props) {
           className="min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-1 text-ui-caption"
           key={challenge ? "confirmation" : (plan?.id ?? "start")}
         >
+          {unifiedTodo ? <UnifiedTodoPanel data={unifiedTodo} /> : null}
           {busy ? (
             <div role="status" className="flex items-center gap-2 py-6 text-foreground-subtle">
               <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />

@@ -277,7 +277,7 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
    * 新建部署项目（standard，再选模板）或新建独立会话（scratch）。
    * 模板不是第三种项目类型，因此不作为顶层动作。
    */
-  onCreateRexynProject: (template: "k3s" | "kkrepo" | "blank") => void;
+  onCreateRexynProject: (template: import("@/rexyn/creationPrompt.js").RexynProjectTemplate) => void;
   onStartRexynScratch: () => void;
   onOpenRexynProjectVibe: (
     project: import("@/rexyn/RexynProjectSections.js").DeploymentProject,

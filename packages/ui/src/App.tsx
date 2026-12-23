@@ -68,6 +68,7 @@ import {
   REXYN_PROJECT_CREATE_VIBE_SKILL_MENTIONS,
   rexynProjectCreatePrompt,
   withRexynConversationRules,
+  type RexynProjectTemplate,
 } from "@/rexyn/creationPrompt.js";
 import type { DeploymentProject } from "@/rexyn/RexynProjectSections.js";
 import type { RexynConsoleOpenRequest } from "@/rexyn/bridge.js";
@@ -930,7 +931,7 @@ export function App({
   const [activeRexynProjectId, setActiveRexynProjectId] = useState<string>("");
   // 选了"新建部署项目"的模板后、项目还没创建前的类型；只用于输入框旁的口径，
   // 不参与执行。项目一旦绑定就清空，避免出现"两个归属"的说法。
-  const [pendingRexynTemplate, setPendingRexynTemplate] = useState<"k3s" | "kkrepo" | "blank" | "">("");
+  const [pendingRexynTemplate, setPendingRexynTemplate] = useState<RexynProjectTemplate | "">("");
   // 项目一旦落到当前会话（Agent 创建后按 workspace 精确匹配），"待创建"就该让位给真名。
   useEffect(() => {
     if (activeRexynProjectId) setPendingRexynTemplate("");
@@ -1219,7 +1220,7 @@ export function App({
    * 选择写进提示词，Agent 不再重复问类型与模板。
    */
   const handleCreateRexynProject = useCallback(
-    (template: "k3s" | "kkrepo" | "blank") => {
+    (template: RexynProjectTemplate) => {
       setPendingRexynTemplate(template);
       if (template === "kkrepo") {
         handleDeployRexynKkRepo();

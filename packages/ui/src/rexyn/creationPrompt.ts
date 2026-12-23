@@ -4,6 +4,9 @@ import type { ComposerMentionPrefill } from "@/store/zcodeSessionStoreTypes.js";
 const REXYN_PROJECT_CREATE_SKILL = "rexyn-project-create";
 const REXYN_COMPUTE_PROVISION_SKILL = "rexyn-compute-provision";
 
+/** 建项菜单、提示词与工作台共用同一组结构化模板标识。 */
+export type RexynProjectTemplate = "k3s" | "kkrepo" | "blank";
+
 /**
  * 每条 Rexyn 会话开场都先注入这段约定。
  *
@@ -51,7 +54,7 @@ export const REXYN_CONVERSATION_RULES = `【对话约定】
 - 逐步采购的审批（仅在没有提交受管交付任务时适用）：报价后不要把审批推给我去别的页面，也不要用 AskUserQuestion 问“怎么审批”。直接调 rexyn_cloud_approve——RexynDesktop 会在当前会话之上弹出审批卡片，我在卡片上点「批准并购买」或「拒绝」。工具会先等 20 秒；返回 PENDING 就用 rexyn_cloud_approval_status（wait_seconds=20）继续等，**不要重复提交审批，也不要重新报价**；多次仍是 PENDING 就提醒我点弹窗后停下。批准后立刻 rexyn_cloud_buy；被拒绝就停下来问我要改什么，不要重试购买，也不要伪造审批。报价金额仍要先读给我听。可用区、可售机型、镜像用 API 查（quote / instances），不要把购买页当查询工具。需要浏览器兜底下单时用 quote 返回的 purchase_url，不要自己拼购买地址（各云购买页路径不同，猜错就是 404）。
 - 依赖阻塞时调用 rexyn_project_providers 查看候选。由我选择提供方后用 rexyn_project_bind_dependency 绑定并重试原计划。缺少制品源时经我确认后用 kkRepo 模板完成受管交付，核对自动发布的服务回执，不自行标记 ready。
 - 本机内置工具缺失或未连接时，核对受管 Bridge 状态和已启用的工具，说明缺口。不得读取令牌、手工编辑数据或使用开发目录补写项目。已提交的操作先核对原回执，禁止重复购买。
-- 部署项目使用 RexynProjectCreate 建立同一条侧栏和工作台关联。确认返回的 workspace.deploymentId、workspace.projectId、workspace.environmentId。回执缺失时先调用 rexyn_workspace_list 核对。只有旧记录时先提示待接入和需要核对的范围，不要按名称自动接管。
+- 部署项目使用 RexynProjectCreate 建立同一条侧栏和工作台关联。确认返回的 workspace.deploymentId、workspace.projectId、workspace.environmentId。调用时把已选模板作为结构化参数 template（k3s / kkrepo / blank）传入，不要只在正文写或从提示词猜测；旧调用省略即保留空白模板。回执缺失时先调用 rexyn_workspace_list 核对。只有旧记录时先提示待接入和需要核对的范围，不要按名称自动接管。
 - 项目采购的 project_id 使用 deploymentId。传明示的 identity_id、environment、网络、密钥与登录配置，按最终报价提交审批。工作台目录、订单核对、依赖和访问使用对应的 projectId 与 environmentId。遇到 purchase_unknown 或登记未完成时，先用 rexyn_workspace_orders 查回执并核对云实例，不重下单。
 - 登录失败或超时时，先用 rexyn_machine_diagnose 做只读诊断。需要临时入站时由受管桌面展示预览、操作员审批、独立执行器核销。禁止扩大授权或用重建绕开问题。短时复测通过不代表已有持续的部署通路。`;
 
@@ -87,19 +90,24 @@ ${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} **通用底层规则：云资源命名与�
 
 建项只调用 RexynProjectCreate 一次。创建后核对工作台环境与部署来源。部署完成时核对保险箱登记，只报告凭据归属与安全引用，不读取或复述密钥。
 
-请按技能文档执行：先用选项卡片问清项目类型（部署项目 standard / 本地 Demo scratch）；若选部署项目，再问模板（K3s 集群 / kkRepo 制品源 / 空白）。然后问应用名、环境与计算资源来源，创建项目元数据；需要计算资源时在同一会话里按技能的步骤继续。具体流程以技能为准，这里不重复。`;
+请按技能文档执行：先用选项卡片问清项目类型（部署项目 standard / 本地 Demo scratch）；若选部署项目，再问模板（K3s 集群 / kkRepo 制品源 / 空白）。建项与选地域/采购前必须先打开同一张制品源卡：展示明确独立（不读取任何制品库）、已有 kkRepo、其他兼容服务、暂挂及各自提供环境、用途、版本、可选原因与硬约束；仅在我明确授权自动选择且只有一个可用外部候选时才能预选，选择未确认前不得进入地域或采购。明确独立不得读取仓库；私有服务不得泄露；忽略或空回答不得转为公网源；选择失效时给出修复与换绑。调用 RexynProjectCreate 时必须把已选模板作为结构化参数 template（k3s / kkrepo / blank）传入，不能只在文字里写或从提示词文本推断；旧调用省略时保留空白模板。然后问应用名、环境与计算资源来源，创建项目元数据；需要计算资源时在同一会话里按技能的步骤继续。具体流程以技能为准，这里不重复。`;
 /**
  * 菜单里已经选过模板时用的提示词。
  *
  * 模板是"新建部署项目"的第二步，选择本身就是一个事实；如果提示词再问一遍
- * 类型与模板，用户会觉得刚才点的没生效。所以这里把选择写成"已确定"。
+ * 类型与模板，用户会觉得刚才点的没生效。所以这里把选择写成"已确定"，并要求
+ * 模型把同一值放进 RexynProjectCreate 的结构化 template 字段。
  */
-export function rexynProjectCreatePrompt(template: "k3s" | "blank"): string {
+export function rexynProjectCreatePrompt(template: RexynProjectTemplate): string {
   const chosen =
-    template === "k3s" ? "K3s 集群（template=k3s）" : "空白（template=blank，形态由评估器决定）";
+    template === "k3s"
+      ? "K3s 集群（template=k3s）"
+      : template === "kkrepo"
+        ? "kkRepo 制品源（template=kkrepo）"
+        : "空白（template=blank，形态由评估器决定）";
   return `${REXYN_PROJECT_CREATE_VIBE_PROMPT}
 
-【已由界面确定，不要再问】项目类型 = 部署项目（standard），模板 = ${chosen}。现在只问应用名与目标环境（dev / test / staging / prod 里选一个），然后创建项目元数据并建第一个环境；需要计算资源时按技能继续采购或接入。`;
+【已由界面确定，不要再问】项目类型 = 部署项目（standard），模板 = ${chosen}。调用 RexynProjectCreate 时必须传结构化参数 template=${template}，不要只在文字里写，也不要从提示词文本猜测模板。现在只问应用名与目标环境（dev / test / staging / prod 里选一个），然后创建项目元数据并建第一个环境；需要计算资源时按技能继续采购或接入。`;
 }
 
 export const REXYN_PROJECT_CREATE_VIBE_MENTION: ComposerMentionPrefill = {
@@ -160,7 +168,7 @@ export const REXYN_KKREPO_DEPLOY_VIBE_PROMPT = `${REXYN_CONVERSATION_RULES}
 
 请在本会话自动完成 kkRepo 制品源交付。已选 standard、kkrepo，默认 mode=all，按主机部署、仓库初始化、受管访问连续执行。除非我明确限定阶段，不要分段问我是否继续。
 
-1. 先用 rexyn_workspace_list 核对原项目和环境，再用 rexyn_delivery_preflight 核对默认镜像、清单和历史状态。旧项目传工作台项目与环境两个编号，follow_job 继续原任务，review_original 先查 latest.id 并按未完成步骤续跑，review_orphan、verify_machine 或 reconcile_order 时保留现场并先对账，不重购、不手改项目库。用 rexyn_cloud_vendors 核对云厂商。只合并询问缺失的项目名、环境和云。用 rexyn_cloud_identities 核对该云现有身份。identity_required 时先核对环境与绑定，仅确有需要且经授权时用 rexyn_console_takeover 接管并验证。身份清单读取失败先恢复读取。新建项目调用 ${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 中的 RexynProjectCreate 一次。新购必须传 collect_compute=true，等待原桌面需求卡。无需重复发起预算或 SSH 的聊天问答。
+1. 先用 rexyn_workspace_list 核对原项目和环境，再用 rexyn_delivery_preflight 核对默认镜像、清单和历史状态。旧项目传工作台项目与环境两个编号，follow_job 继续原任务，review_original 先查 latest.id 并按未完成步骤续跑，review_orphan、verify_machine 或 reconcile_order 时保留现场并先对账，不重购、不手改项目库。用 rexyn_cloud_vendors 核对云厂商。只合并询问缺失的项目名、环境和云。用 rexyn_cloud_identities 核对该云现有身份。identity_required 时先核对环境与绑定，仅确有需要且经授权时用 rexyn_console_takeover 接管并验证。身份清单读取失败先恢复读取。新建项目调用 ${REXYN_PROJECT_CREATE_VIBE_MARKDOWN} 中的 RexynProjectCreate 一次，并传结构化参数 template=kkrepo。新购必须传 collect_compute=true，等待原桌面需求卡。无需重复发起预算或 SSH 的聊天问答。
 2. 参考 ${REXYN_COMPUTE_PROVISION_MARKDOWN} 的受管交付分支。计费方式、按量的元/小时上限或包年包月时长与元/月上限、云身份、地域、可用区和 SSH 登录方式由需求卡一次采集。仅有合格公钥才提供本机已有密钥，取消或过期不继续。已建空项目用 rexyn_delivery_intake 获取同一需求卡，等待原 id，复用已有机器或安装不新购。
 3. 用工作台 projectId、environmentId 作为 project_id、environment_id，工作台 deploymentId 仅作为 source_deployment_id。新购只传需求回执 requirements_id，不传 compute、identity_id、region 等覆盖值。一次调用 rexyn_delivery_start，application=kkrepo、mode=all。未指定存储时采用同地域专用私有桶、最小控制和运行权限。由 Bridge 在范围确认和费用审批后执行。不要额外发起采购、建网、安装、裸 SSH 转发或手工发布。保持身份不变，不读取凭据文件。
 4. 原任务的 delivery_id、版本和摘要保持不变，使用 rexyn_delivery_status 的 nextAction；按 class 分发（wait/agent_task/human_gate/terminal），class=agent_task 时先 rexyn_agent_task_claim(id=agentTaskId, version=agentTaskVersion)，按任务 allowedActions/channels/requiredEvidence 执行并 rexyn_agent_task_report。*_authorization/grant_permission 时立即 rexyn_cloud_grant 取 console_policy（一份覆盖全部剩余缺口的策略），用 $control-browser/Computer Use 自己创建并绑定一次后 claim→grants_sync→resume；不要拆成多次补权，不要解绑/删除已有策略，不要等桌面自动点击。不要把 nextAction 当停止指令——按“最高原则”持续自主迭代推进。

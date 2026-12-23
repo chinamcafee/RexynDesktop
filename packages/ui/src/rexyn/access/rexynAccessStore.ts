@@ -67,6 +67,7 @@ export interface Lease {
   cleanup: Record<string, string>;
   reason?: string;
   operationId: string;
+  batchId?: string;
 }
 export interface Preview extends Candidate {
   previewId: string;
